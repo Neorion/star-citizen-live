@@ -9,3 +9,13 @@ publish.workspace = true
 
 [dependencies]
 gc-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+getrandom = "0.4"
+zeroize = "1.8"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
