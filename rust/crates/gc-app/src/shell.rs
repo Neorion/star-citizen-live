@@ -8,7 +8,7 @@
 
 use crate::overlay_view::{overlay_id, SharedOverlay};
 use crate::settings::AppSettings;
-use egui::{Align, Align2, Layout, RichText, Ui};
+use egui::{Align, Layout, RichText, Ui};
 use gc_model::{BusMessage, Counts, LocalApi};
 use gc_overlay::{OverlayAction, OverlayPlacement};
 use gc_screen::{
@@ -860,8 +860,10 @@ impl Shell {
             self.banner(ui, now);
             self.tab_strip(ui);
             self.st.active_tab = self.active_tab();
+            // The dock is a bottom panel laid out before the content, so the
+            // content ends above it and the button never covers rows.
+            self.dock(ui, now);
             self.content(ui, now);
-            self.dock(&ctx, now);
             self.settings_modal(&ctx, now);
         }
         self.toasts.show(&ctx);
@@ -1052,7 +1054,7 @@ impl Shell {
         }
     }
 
-    fn dock(&mut self, ctx: &egui::Context, now: Instant) {
+    fn dock(&mut self, ui: &mut Ui, now: Instant) {
         let g = self.st.gates.clone();
         if !self
             .screens
@@ -1063,15 +1065,27 @@ impl Shell {
             return;
         }
         let (screens, st) = (&mut self.screens, &mut self.st);
-        egui::Area::new(egui::Id::new("gc-dock"))
-            .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -16.0))
-            .show(ctx, |ui| {
-                for (slot, s) in screens.chrome.iter_mut() {
-                    if *slot == Slot::Dock && shows(s.as_ref(), &g) {
-                        let mut cx = st.cx(now);
-                        s.show(ui, &mut cx);
-                    }
-                }
+        egui::Panel::bottom("gc-dock")
+            .resizable(false)
+            .show_separator_line(true)
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                // Right-aligned and at most 420 pt wide, like the old corner
+                // widget, but in its own strip under the content.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
+                    ui.add_space(8.0);
+                    ui.allocate_ui(egui::vec2(ui.available_width().min(420.0), 0.0), |ui| {
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                            for (slot, s) in screens.chrome.iter_mut() {
+                                if *slot == Slot::Dock && shows(s.as_ref(), &g) {
+                                    let mut cx = st.cx(now);
+                                    s.show(ui, &mut cx);
+                                }
+                            }
+                        });
+                    });
+                });
+                ui.add_space(4.0);
             });
     }
 

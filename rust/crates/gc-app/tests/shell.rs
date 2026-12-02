@@ -399,6 +399,37 @@ impl Screen for ActiveProbe {
     }
 }
 
+/// A tab whose last row sits at the very bottom of its area.
+struct FillsHeight;
+
+impl Screen for FillsHeight {
+    fn id(&self) -> &str {
+        "tall"
+    }
+    fn title(&self) -> &str {
+        "Tall"
+    }
+    fn show(&mut self, ui: &mut egui::Ui, _cx: &mut Cx<'_>) {
+        ui.add_space((ui.available_height() - 24.0).max(0.0));
+        ui.label("last row");
+    }
+}
+
+#[test]
+fn dock_never_covers_the_content() {
+    let mut r = Registry::default();
+    r.tab(0, FillsHeight);
+    r.chrome(Slot::Dock, ActiveProbe);
+    let mut e = Env::new(r);
+    e.h.run();
+    let row = e.h.get_by_label("last row").rect();
+    let dock = e.h.get_by_label("active:[tall]").rect();
+    assert!(
+        row.bottom() <= dock.top(),
+        "content row {row:?} runs under the dock {dock:?}"
+    );
+}
+
 #[test]
 fn screens_are_told_the_active_tab() {
     let mut r = Registry::default();
