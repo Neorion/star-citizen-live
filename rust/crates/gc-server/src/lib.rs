@@ -44,7 +44,7 @@ pub const SPEC: &str = "docs/port-specs/server.md";
 /// The app's existing port (server.md section 0).
 pub const DEFAULT_PORT: u16 = 3041;
 /// Request header that carries the per-launch token to the sidecar.
-pub const SIDECAR_TOKEN_HEADER: &str = "x-gc-sidecar-token";
+pub const SIDECAR_TOKEN_HEADER: &str = "x-sidecar-token";
 
 #[derive(Debug, Clone)]
 pub struct SidecarConfig {

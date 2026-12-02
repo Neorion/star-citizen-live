@@ -61,6 +61,28 @@ Newest first. "Open" items wait for Neo.
   are behind the `snapshots` feature; generate them on a PC with
   `UPDATE_SNAPSHOTS=1 cargo test -p gc-ui-kit --features snapshots`.
 
+## Wave 2a notes (2026-12-02)
+
+- gc-core runs the engine: live tail, one store worker, archive backfill and
+  the `LocalApi` routes. It keeps `corpus.json` and `live-log.json` in the
+  data folder. A rotated live log is matched to the live file's identity and
+  not counted again (open item 9). The activity-tree root uses the JS
+  fallback hash, not the Fabric tree root.
+- gc-server binds `127.0.0.1:3041` (then +1, +2, then any free port), refuses
+  non-loopback binds unless asked, and proxies non-log routes to the sidecar.
+- Sidecar token header: `X-Sidecar-Token` on both sides (gc-server was
+  aligned at merge). gc-server strips any copy a client sends, and drops
+  `Origin`, before forwarding.
+- Snapshot index: `index.json`, an array of `{id, ts, file, bytes, width,
+  height}`, `ts` ISO 8601 UTC. gc-capture writes it, gc-server reads it.
+- gc-bridge supervises the JS sidecar (`SC_MODE=sidecar`, loopback only,
+  per-launch token, low priority, restart with backoff). Its history is in
+  memory only, so the sidecar's game summary covers the current run.
+- gc-capture's DXGI (DirectX Graphics Infrastructure) capture is type-checked
+  for Windows but has not run on a real PC yet. It captures output 0 of
+  adapter 0, full screen only.
+- Overlay opacity still uses the kit's `OVERLAY_BG` (open item 10).
+
 ## Open
 
 1. (Decided 2026-12-02: yes, see above.)
@@ -84,6 +106,9 @@ Newest first. "Open" items wait for Neo.
 10. **Status colours and overlay opacity** chosen by the design-kit agent
    (friendly teal, crimestat orange-red, overlay about 45% opaque versus 22%
    today) need Neo's eye on a screenshot.
+11. **Lagging subscribers.** `BusMessage` has no `Lagged` variant; gc-core
+   resends the latest `LogStatus` and `HistoryUpdated` instead. Add a proper
+   variant only if a screen needs it.
 7. **@fabric packages.** The pinned git commits must stay fetchable for the
    sidecar build; confirm with Eric.
 
