@@ -1366,7 +1366,10 @@ dependencies = [
 name = "gc-capture"
 version = "0.1.0"
 dependencies = [
- "gc-model",
+ "image",
+ "serde",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]
@@ -1400,7 +1403,12 @@ dependencies = [
 name = "gc-overlay"
 version = "0.1.0"
 dependencies = [
+ "egui",
+ "egui_kittest",
  "gc-model",
+ "gc-ui-kit",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1799,6 +1807,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

@@ -9,3 +9,10 @@ publish.workspace = true
 
 [dependencies]
 gc-model.workspace = true
+gc-ui-kit = { path = "../gc-ui-kit" }
+egui = "0.36"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+egui_kittest = "0.36"
