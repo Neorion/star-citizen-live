@@ -1,0 +1,11 @@
+[package]
+name = "gc-server"
+description = "Local compatibility HTTP server on the same routes as the current app, plus live updates."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gc-model.workspace = true

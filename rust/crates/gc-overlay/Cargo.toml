@@ -1,0 +1,11 @@
+[package]
+name = "gc-overlay"
+description = "The in-game overlay window: small, transparent and click-through."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gc-model.workspace = true

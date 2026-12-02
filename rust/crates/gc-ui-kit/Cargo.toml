@@ -1,0 +1,11 @@
+[package]
+name = "gc-ui-kit"
+description = "ArtCraft-style design tokens and shared widgets for the native UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gc-model.workspace = true

@@ -1,0 +1,88 @@
+{
+  "counts": {
+    "abandoned": 1,
+    "completed": 1,
+    "crimestat": 0,
+    "deactivated": 0,
+    "deaths": 2,
+    "failed": 1,
+    "incap": 0,
+    "missions": 3,
+    "players": 1,
+    "quantum": 0,
+    "quantumArrive": 0,
+    "quantumSelect": 0,
+    "sessions": 1
+  },
+  "history": {
+    "crimestat": [],
+    "deaths": [
+      {
+        "bodyId": "200128671231",
+        "id": "e6d10701db451878756f4c9e55f7dc83",
+        "player": "TestPilot",
+        "source": "local",
+        "ts": "2026-06-17T07:49:59.187Z"
+      },
+      {
+        "bodyId": "200128671299",
+        "id": "ac06a53fee86b3e896a2e4bdd0d15614",
+        "player": "TestPilot",
+        "source": "local",
+        "ts": "2026-06-17T08:41:01.103Z"
+      }
+    ],
+    "heat": {
+      "2026-06|2|6": 2,
+      "2026-06|2|7": 11,
+      "2026-06|2|8": 1
+    },
+    "incap": [],
+    "missions": [
+      {
+        "faction": "Unknown",
+        "id": "21881b736efae611cff39f6c26315c25",
+        "missionId": "aaaa1111-d438-4996-9755-1c3fc9532e85",
+        "outcome": "Complete",
+        "player": "TestPilot",
+        "source": "local",
+        "ts": "2026-06-17T07:30:40.457Z",
+        "type": "Other"
+      },
+      {
+        "faction": "Unknown",
+        "id": "507912b4a8f2428dcacebac8004ae1e7",
+        "missionId": "bbbb2222-150d-4ec1-bd99-670bbf60d4f4",
+        "outcome": "Abandon",
+        "player": "TestPilot",
+        "source": "local",
+        "ts": "2026-06-17T07:33:09.335Z",
+        "type": "Other"
+      },
+      {
+        "faction": "Unknown",
+        "id": "741a554de0124d3a636d2d52e1337b1d",
+        "missionId": "cccc3333-0319-4a6a-8b2b-ece75082c848",
+        "outcome": "Fail",
+        "player": "TestPilot",
+        "source": "local",
+        "ts": "2026-06-17T07:45:21.067Z",
+        "type": "Other"
+      }
+    ],
+    "players": [
+      "TestPilot"
+    ],
+    "quantum": [],
+    "sessions": [
+      {
+        "id": "9e5932fd86fda6a38ad3e060bd3a2b13",
+        "player": "TestPilot",
+        "source": "local",
+        "ts": "2026-06-17T06:59:00.000Z"
+      }
+    ]
+  },
+  "ingestPath": "/tmp/gc-golden/Game.log",
+  "tz": "UTC"
+}

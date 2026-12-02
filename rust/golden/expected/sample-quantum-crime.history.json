@@ -1,0 +1,80 @@
+{
+  "counts": {
+    "abandoned": 0,
+    "completed": 0,
+    "crimestat": 1,
+    "deactivated": 0,
+    "deaths": 0,
+    "failed": 0,
+    "incap": 1,
+    "missions": 0,
+    "players": 1,
+    "quantum": 2,
+    "quantumArrive": 1,
+    "quantumSelect": 1,
+    "sessions": 1
+  },
+  "history": {
+    "crimestat": [
+      {
+        "delta": 1,
+        "id": "3f884784a8c7367b283d49163c323b67",
+        "player": "TestPilotTwo",
+        "rating": 23,
+        "source": "local",
+        "ts": "2026-07-27T14:39:43.477Z"
+      }
+    ],
+    "deaths": [],
+    "heat": {
+      "2026-07|0|14": 5,
+      "2026-07|1|0": 1,
+      "2026-07|3|23": 3,
+      "2026-07|6|19": 1,
+      "2026-07|6|5": 1
+    },
+    "incap": [
+      {
+        "id": "7614b1365053ac37dbc93116782d0f74",
+        "player": "TestPilotTwo",
+        "source": "local",
+        "text": "Incapacitated: While incapacitated…",
+        "ts": "2026-07-27T14:40:00.000Z"
+      }
+    ],
+    "missions": [],
+    "players": [
+      "TestPilotTwo"
+    ],
+    "quantum": [
+      {
+        "destination": "rs_ext_cru-leo1",
+        "id": "e108d3dac891fd6149accb9459fdaf66",
+        "phase": "select",
+        "player": "TestPilotTwo",
+        "source": "local",
+        "ts": "2026-07-23T23:55:53.091Z",
+        "vehicle": "DRAK_Clipper_734066837132[734066837132]"
+      },
+      {
+        "destination": null,
+        "id": "0574953e16159de88370f793fc8972ce",
+        "phase": "arrive",
+        "player": "TestPilotTwo",
+        "source": "local",
+        "ts": "2026-07-26T05:08:02.800Z",
+        "vehicle": "RSI_Mantis_738839128122[738839128122]"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "53de9a416436a37298a886543e182d91",
+        "player": "TestPilotTwo",
+        "source": "local",
+        "ts": null
+      }
+    ]
+  },
+  "ingestPath": "/tmp/gc-golden/Game.log",
+  "tz": "UTC"
+}

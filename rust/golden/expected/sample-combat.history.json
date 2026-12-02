@@ -1,0 +1,40 @@
+{
+  "counts": {
+    "abandoned": 0,
+    "completed": 0,
+    "crimestat": 0,
+    "deactivated": 0,
+    "deaths": 0,
+    "failed": 0,
+    "incap": 0,
+    "missions": 0,
+    "players": 1,
+    "quantum": 0,
+    "quantumArrive": 0,
+    "quantumSelect": 0,
+    "sessions": 1
+  },
+  "history": {
+    "crimestat": [],
+    "deaths": [],
+    "heat": {
+      "2026-06|6|10": 4
+    },
+    "incap": [],
+    "missions": [],
+    "players": [
+      "TestPilot"
+    ],
+    "quantum": [],
+    "sessions": [
+      {
+        "id": "7ff3a3860e4cfa4f29e4edc440a8733a",
+        "player": "TestPilot",
+        "source": "local",
+        "ts": null
+      }
+    ]
+  },
+  "ingestPath": "/tmp/gc-golden/Game.log",
+  "tz": "UTC"
+}

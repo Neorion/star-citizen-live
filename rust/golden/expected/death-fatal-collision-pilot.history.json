@@ -1,0 +1,73 @@
+{
+  "counts": {
+    "abandoned": 0,
+    "completed": 0,
+    "crimestat": 0,
+    "deactivated": 0,
+    "deaths": 1,
+    "failed": 0,
+    "incap": 2,
+    "missions": 0,
+    "players": 1,
+    "quantum": 1,
+    "quantumArrive": 0,
+    "quantumSelect": 1,
+    "sessions": 1
+  },
+  "history": {
+    "crimestat": [],
+    "deaths": [
+      {
+        "bodyId": "900000000102",
+        "id": "532e8d751f0473c72b47baf5e14c4fc9",
+        "player": "TestPilot",
+        "source": "local",
+        "ts": "2026-09-28T00:52:47.810Z"
+      }
+    ],
+    "heat": {
+      "2026-09|0|0": 625
+    },
+    "incap": [
+      {
+        "id": "1aca3f17718acc85f24fe80d5f9da0a5",
+        "player": "TestPilot",
+        "source": "local",
+        "text": "Incapacitated: While incapacitated, ask others in your party, in chat, or through rescue service beacons to revive you before the 'Time to Death' timer expires.",
+        "ts": "2026-09-28T00:52:18.252Z"
+      },
+      {
+        "id": "4fc8df15bad480c44030cbde537753b4",
+        "player": "TestPilot",
+        "source": "local",
+        "text": "Incapacitated: While incapacitated, ask others in your party, in chat, or through rescue service beacons to revive you before the 'Time to Death' timer expires.",
+        "ts": "2026-09-28T00:54:23.819Z"
+      }
+    ],
+    "missions": [],
+    "players": [
+      "TestPilot"
+    ],
+    "quantum": [
+      {
+        "destination": "NavPoint_Dynamic_900000000003",
+        "id": "5ab2f83767577328c6582c2eee273a16",
+        "phase": "select",
+        "player": "TestPilot",
+        "source": "local",
+        "ts": "2026-09-28T00:30:46.223Z",
+        "vehicle": "ANVL_Asgard_900000000002[900000000002]"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "7396f0ed201bbfcc429bac230024bd34",
+        "player": "TestPilot",
+        "source": "local",
+        "ts": "2026-09-28T00:21:50.046Z"
+      }
+    ]
+  },
+  "ingestPath": "/tmp/gc-golden/Game.log",
+  "tz": "UTC"
+}

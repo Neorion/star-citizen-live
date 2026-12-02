@@ -1,0 +1,14 @@
+[package]
+name = "gc-model"
+description = "Shared types for the GoonCitizen Rust port: parsed log events, cumulative history, counts and bus messages."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true

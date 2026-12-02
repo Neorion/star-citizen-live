@@ -1,0 +1,11 @@
+[package]
+name = "gc-tail"
+description = "Follows the live Game.log with file-system events, and finds archived logs without scanning every drive."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gc-model.workspace = true
