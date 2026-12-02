@@ -556,7 +556,7 @@ impl ProfilePage {
             panel(ui, "When you fly", |ui| {
                 Self::hint(
                     ui,
-                    "Day and hour; darker = busier. Publishing shares a weekday × hour grid \
+                    "Day and hour; brighter = busier. Publishing shares a weekday × hour grid \
                      with Federation groups, not missions or sessions.",
                 );
                 match &self.heat {

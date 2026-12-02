@@ -633,6 +633,18 @@ impl HomeScreen {
             ) {
                 toggled = Some((FilterKey::Types, t));
             }
+            let open = charts::open_count(&m.ms_bars);
+            if open > 0 {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Bars count every mission started; {open} have no outcome yet \
+                         (hollow tail). The donut above counts ended missions only."
+                    ))
+                    .size(11.0)
+                    .color(theme::FAINT),
+                );
+            }
         });
         ui.add_space(8.0);
         panel(ui, "By faction \u{2014} click a row to filter", |ui| {
@@ -1525,7 +1537,7 @@ impl Screen for HomeScreen {
                     View::Pilots => self.view_pilots(ui, &m),
                     View::Deaths => self.view_deaths(ui, cx, &m),
                     View::Heat => {
-                        panel(ui, "When you fly \u{2014} day & hour; darker = busier", |ui| {
+                        panel(ui, "When you fly \u{2014} day & hour; brighter = busier", |ui| {
                             charts::activity_heatmap(ui, &m.heat);
                         });
                     }

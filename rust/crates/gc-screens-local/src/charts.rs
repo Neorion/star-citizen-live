@@ -42,6 +42,15 @@ pub fn outcome_counts(missions: &[Mission]) -> Vec<(&'static str, usize)> {
         .collect()
 }
 
+/// Missions with no outcome yet (still open, or the log ended before one
+/// was written). The bars count them, the donut does not.
+pub fn open_count(missions: &[Mission]) -> usize {
+    missions
+        .iter()
+        .filter(|m| m.outcome.as_deref().is_none_or(|o| !OUTCOMES.contains(&o)))
+        .count()
+}
+
 fn wedge(center: Pos2, r: f32, a0: f32, a1: f32, fill: Color32) -> Vec<Shape> {
     // Split into convex pieces of at most 30 degrees.
     let steps = (((a1 - a0) / (PI / 6.0)).ceil() as usize).max(1);
@@ -102,7 +111,7 @@ pub fn outcomes_donut(
         p.text(
             c + vec2(0.0, 12.0),
             Align2::CENTER_CENTER,
-            "missions",
+            "ended",
             FontId::proportional(10.0),
             theme::MUTED,
         );
@@ -110,7 +119,7 @@ pub fn outcomes_donut(
             egui::WidgetInfo::labeled(
                 egui::WidgetType::Other,
                 true,
-                format!("Mission outcomes: {total} missions"),
+                format!("Mission outcomes: {total} ended missions"),
             )
         });
         if resp.clicked() {
@@ -243,6 +252,23 @@ pub fn outcome_bars(
                 x += bw;
             }
         }
+        // Missions with no outcome yet (still open, or the log ends first):
+        // counted in the total like the JS, drawn as a hollow tail so the
+        // bar length matches the number beside it.
+        let open = tot - counts.iter().sum::<usize>();
+        if open > 0 {
+            let bw = open as f32 / max * bar_w;
+            p.rect(
+                Rect::from_min_size(pos2(x, rect.center().y - 6.5), vec2(bw, 13.0)),
+                0.0,
+                theme::fade(theme::NEUTRAL, if on { 0.18 } else { 0.08 }),
+                Stroke::new(
+                    1.0,
+                    theme::fade(theme::NEUTRAL, if on { 0.6 } else { 0.25 }),
+                ),
+                StrokeKind::Inside,
+            );
+        }
         p.text(
             pos2(rect.left() + label_w + bar_w + 6.0, rect.center().y),
             Align2::LEFT_CENTER,
@@ -278,7 +304,18 @@ pub fn heat_grid(cells: &[HeatCell]) -> ([[f64; 24]; 7], f64) {
     (g, mx)
 }
 
-/// The "When you fly" week-by-hour heatmap (`renderHeatSvg`). Darker =
+/// Accent opacity of a heatmap cell (`renderHeatSvg`): 0 when empty, then
+/// 0.15 rising to 1.0 at the busiest cell. On the dark theme a busier cell
+/// is brighter, so the legend says "brighter = busier".
+pub fn heat_opacity(v: f64, mx: f64) -> f32 {
+    if v > 0.0 && mx > 0.0 {
+        0.15 + 0.85 * (v / mx) as f32
+    } else {
+        0.0
+    }
+}
+
+/// The "When you fly" week-by-hour heatmap (`renderHeatSvg`). Brighter =
 /// busier. Shows an empty note when there is no activity.
 pub fn activity_heatmap(ui: &mut Ui, cells: &[HeatCell]) -> Response {
     let (g, mx) = heat_grid(cells);
@@ -318,11 +355,7 @@ pub fn activity_heatmap(ui: &mut Ui, cells: &[HeatCell]) -> Response {
                 pos2(rect.left() + lw + h as f32 * cw, y),
                 vec2(cw - 2.0, ch - 2.0),
             );
-            let op = if *v > 0.0 {
-                0.15 + 0.85 * (*v / mx) as f32
-            } else {
-                0.0
-            };
+            let op = heat_opacity(*v, mx);
             p.rect(
                 cell,
                 2.0,
@@ -376,5 +409,34 @@ mod tests {
         };
         let c = outcome_counts(&[m("Fail"), m("Complete"), m("Fail")]);
         assert_eq!(c, vec![("Complete", 1), ("Fail", 2)]);
+    }
+
+    #[test]
+    fn busier_heat_cells_are_brighter() {
+        assert_eq!(heat_opacity(0.0, 4.0), 0.0);
+        assert!(heat_opacity(1.0, 4.0) < heat_opacity(2.0, 4.0));
+        assert_eq!(heat_opacity(4.0, 4.0), 1.0);
+        // On the dark panel the busiest cell is the brightest.
+        let lum = |c: Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
+        let cell = |v| {
+            theme::blend(
+                theme::PANEL,
+                theme::fade(theme::ACCENT, heat_opacity(v, 4.0)),
+            )
+        };
+        assert!(lum(cell(4.0)) > lum(cell(1.0)));
+    }
+
+    #[test]
+    fn donut_total_plus_open_equals_bar_total() {
+        let m = |o: Option<&str>| Mission {
+            outcome: o.map(Into::into),
+            ..Default::default()
+        };
+        let ms = [m(Some("Complete")), m(None), m(Some("Fail")), m(None)];
+        let ended: usize = outcome_counts(&ms).iter().map(|c| c.1).sum();
+        assert_eq!(ended, 2);
+        assert_eq!(open_count(&ms), 2);
+        assert_eq!(ended + open_count(&ms), ms.len());
     }
 }
