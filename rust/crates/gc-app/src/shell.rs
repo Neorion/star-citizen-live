@@ -241,6 +241,8 @@ fn shows(s: &dyn Screen, g: &Gates) -> bool {
 
 pub struct Shell {
     screens: Screens,
+    /// The banner strip drew something last frame (it keeps a frame then).
+    banner_drawn: bool,
     st: CxState,
     events: Receiver<AppEvent>,
     host: Sender<HostCmd>,
@@ -308,6 +310,7 @@ impl Shell {
             gc_update::Status::Off
         };
         Shell {
+            banner_drawn: false,
             screens: Screens {
                 tabs,
                 settings: settings_s,
@@ -973,14 +976,32 @@ impl Shell {
             return;
         }
         let (screens, st) = (&mut self.screens, &mut self.st);
-        egui::Panel::top("gc-banner").show(ui, |ui| {
-            for (slot, s) in screens.chrome.iter_mut() {
-                if *slot == Slot::Banner && shows(s.as_ref(), &g) {
-                    let mut cx = st.cx(now);
-                    s.show(ui, &mut cx);
+        // With nothing to show (no broadcasts) the strip collapses to zero
+        // height instead of leaving an empty framed band under the header.
+        let had = self.banner_drawn;
+        let mut panel = egui::Panel::top("gc-banner");
+        if !had {
+            panel = panel
+                .frame(egui::Frame::NONE)
+                .min_size(0.0)
+                .show_separator_line(false);
+        }
+        let drawn = panel
+            .show(ui, |ui| {
+                let top = ui.cursor().top();
+                for (slot, s) in screens.chrome.iter_mut() {
+                    if *slot == Slot::Banner && shows(s.as_ref(), &g) {
+                        let mut cx = st.cx(now);
+                        s.show(ui, &mut cx);
+                    }
                 }
-            }
-        });
+                ui.cursor().top() > top + 0.5
+            })
+            .inner;
+        if drawn != had {
+            self.banner_drawn = drawn;
+            ui.ctx().request_repaint();
+        }
     }
 
     fn tab_strip(&mut self, ui: &mut Ui) {
@@ -1071,17 +1092,26 @@ impl Shell {
             .show(ui, |ui| {
                 ui.add_space(4.0);
                 // Right-aligned and at most 420 pt wide, like the old corner
-                // widget, but in its own strip under the content.
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
-                    ui.add_space(8.0);
-                    ui.allocate_ui(egui::vec2(ui.available_width().min(420.0), 0.0), |ui| {
-                        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
-                            for (slot, s) in screens.chrome.iter_mut() {
-                                if *slot == Slot::Dock && shows(s.as_ref(), &g) {
-                                    let mut cx = st.cx(now);
-                                    s.show(ui, &mut cx);
-                                }
-                            }
+                // widget, but in its own strip under the content. Top-down:
+                // a right-to-left row here was bottom-aligned to the whole
+                // window and pushed the button off its lower edge.
+                let w = (ui.available_width() - 8.0).clamp(0.0, 420.0);
+                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            ui.add_space(8.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(w, 0.0),
+                                egui::Layout::top_down(egui::Align::Max),
+                                |ui| {
+                                    for (slot, s) in screens.chrome.iter_mut() {
+                                        if *slot == Slot::Dock && shows(s.as_ref(), &g) {
+                                            let mut cx = st.cx(now);
+                                            s.show(ui, &mut cx);
+                                        }
+                                    }
+                                },
+                            );
                         });
                     });
                 });
