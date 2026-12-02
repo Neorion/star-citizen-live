@@ -105,12 +105,57 @@ pub fn friendly_text(line: &str) -> String {
     if let Some(s) = start {
         out.push_str(&friendly_entity(&line[s..]));
     }
+    drop_bracket_ids(&out)
+}
+
+/// Drop bare numeric entity ids in brackets, the other way the game prints
+/// instance ids: `name [578314014802]` becomes `name`, and
+/// `[695599289798 (PC2 ...` becomes `[(PC2 ...`. Shorter numbers stay.
+fn drop_bracket_ids(line: &str) -> String {
+    let b = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'[' {
+            let digits = b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+            let end = i + 1 + digits;
+            if digits >= 6 && b.get(end) == Some(&b']') {
+                if out.ends_with(' ') {
+                    out.pop();
+                }
+                i = end + 1;
+                continue;
+            }
+            if digits >= 6 && b.get(end) == Some(&b' ') {
+                out.push('[');
+                i = end + 1;
+                continue;
+            }
+        }
+        let ch = line[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drops_bracketed_numeric_ids() {
+        assert_eq!(
+            friendly_text("platform 'Pad' [578314014802] found"),
+            "platform 'Pad' found"
+        );
+        assert_eq!(
+            friendly_text("Attachment [695599289798 (BEHR_PC2_Dual_S3_553658382053)"),
+            "Attachment [(PC2 Dual S3)"
+        );
+        assert_eq!(friendly_text("frame [12345] ok"), "frame [12345] ok");
+        assert_eq!(friendly_text("café [123456789]"), "café");
+    }
 
     #[test]
     fn strips_trailing_instance_ids_only() {

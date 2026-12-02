@@ -254,7 +254,9 @@ impl MiningScreen {
                     // first-frame width, which left these fields ~40 pt wide.
                     ui.add_sized(
                         [110.0, ui.spacing().interact_size.y],
-                        egui::TextEdit::singleline(v).hint_text("0"),
+                        egui::TextEdit::singleline(v)
+                            .hint_text("0")
+                            .vertical_align(egui::Align::Center),
                     )
                     .labelled_by(l.id);
                     ui.label(RichText::new(unit).color(theme::MUTED));
