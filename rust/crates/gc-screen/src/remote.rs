@@ -1,0 +1,300 @@
+//! Requests to the sidecar that never block the UI thread.
+//!
+//! The shell builds one [`Remote`] over a [`Transport`] (in the app: the
+//! gc-bridge `SidecarClient`, which adds the per-launch token). Two worker
+//! threads send the requests; each answer wakes the UI through the repaint
+//! callback. With no sidecar, [`Remote::offline`] answers every request
+//! with a 503 at once.
+
+use gc_model::{ApiError, ApiResult};
+use serde_json::Value;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+impl Method {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Put => "PUT",
+            Method::Patch => "PATCH",
+            Method::Delete => "DELETE",
+        }
+    }
+}
+
+/// Sends one request and returns `(status, body)`. Transport errors (no
+/// connection, timeout) are `Err` with a short message.
+pub trait Transport: Send + Sync + 'static {
+    fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&[u8]>,
+    ) -> Result<(u16, Vec<u8>), String>;
+}
+
+struct Job {
+    method: Method,
+    path: String,
+    body: Option<Vec<u8>>,
+    reply: Sender<ApiResult>,
+}
+
+type Repaint = Arc<dyn Fn() + Send + Sync>;
+
+/// Cheap to clone; all clones share the worker threads.
+#[derive(Clone)]
+pub struct Remote {
+    jobs: Option<Sender<Job>>,
+    repaint: Arc<Mutex<Option<Repaint>>>,
+}
+
+impl Remote {
+    /// A handle whose every request fails with 503 "sidecar not running".
+    pub fn offline() -> Self {
+        Remote {
+            jobs: None,
+            repaint: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Start `workers` threads (at least 1) sending over `transport`.
+    pub fn new(transport: Arc<dyn Transport>, workers: usize) -> Self {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let rx = Arc::new(Mutex::new(rx));
+        let repaint: Arc<Mutex<Option<Repaint>>> = Arc::new(Mutex::new(None));
+        for i in 0..workers.max(1) {
+            let rx = Arc::clone(&rx);
+            let t = Arc::clone(&transport);
+            let rp = Arc::clone(&repaint);
+            std::thread::Builder::new()
+                .name(format!("gc-remote-{i}"))
+                .spawn(move || loop {
+                    let job = match rx.lock() {
+                        Ok(r) => match r.recv() {
+                            Ok(j) => j,
+                            Err(_) => return,
+                        },
+                        Err(_) => return,
+                    };
+                    let res = decode(t.send(job.method, &job.path, job.body.as_deref()));
+                    let _ = job.reply.send(res);
+                    if let Some(f) = rp.lock().ok().and_then(|g| g.clone()) {
+                        f();
+                    }
+                })
+                .expect("spawn remote worker");
+        }
+        Remote {
+            jobs: Some(tx),
+            repaint,
+        }
+    }
+
+    /// Called after every answer (the shell passes `ctx.request_repaint`).
+    pub fn set_repaint(&self, f: impl Fn() + Send + Sync + 'static) {
+        if let Ok(mut g) = self.repaint.lock() {
+            *g = Some(Arc::new(f));
+        }
+    }
+
+    pub fn is_offline(&self) -> bool {
+        self.jobs.is_none()
+    }
+
+    /// Queue a request. `path` is absolute (`/services/star-citizen/...` or
+    /// a root alias like `/settings`).
+    pub fn request(&self, method: Method, path: &str, body: Option<&Value>) -> Pending {
+        let (tx, rx) = mpsc::channel();
+        match &self.jobs {
+            None => {
+                let _ = tx.send(Err(ApiError::new(503, "sidecar not running")));
+            }
+            Some(jobs) => {
+                let body = body.map(|b| serde_json::to_vec(b).unwrap_or_default());
+                let job = Job {
+                    method,
+                    path: path.to_string(),
+                    body,
+                    reply: tx.clone(),
+                };
+                if jobs.send(job).is_err() {
+                    let _ = tx.send(Err(ApiError::new(503, "sidecar client stopped")));
+                }
+            }
+        }
+        Pending { rx, done: None }
+    }
+
+    pub fn get(&self, path: &str) -> Pending {
+        self.request(Method::Get, path, None)
+    }
+    pub fn post(&self, path: &str, body: &Value) -> Pending {
+        self.request(Method::Post, path, Some(body))
+    }
+    pub fn put(&self, path: &str, body: &Value) -> Pending {
+        self.request(Method::Put, path, Some(body))
+    }
+    pub fn delete(&self, path: &str) -> Pending {
+        self.request(Method::Delete, path, None)
+    }
+}
+
+fn decode(r: Result<(u16, Vec<u8>), String>) -> ApiResult {
+    match r {
+        Err(e) => Err(ApiError::new(503, &e)),
+        Ok((status, body)) => {
+            let v: Value = if body.is_empty() {
+                Value::Null
+            } else {
+                serde_json::from_slice(&body)
+                    .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into()))
+            };
+            if (200..300).contains(&status) {
+                Ok(v)
+            } else {
+                let body = if v.get("error").is_some() {
+                    v
+                } else {
+                    serde_json::json!({ "error": format!("HTTP {status}") })
+                };
+                Err(ApiError { status, body })
+            }
+        }
+    }
+}
+
+/// One request in flight. Poll it from `show`; it never blocks.
+pub struct Pending {
+    rx: Receiver<ApiResult>,
+    done: Option<ApiResult>,
+}
+
+impl Pending {
+    /// The answer once it has arrived (kept, so later calls see it too).
+    pub fn poll(&mut self) -> Option<&ApiResult> {
+        if self.done.is_none() {
+            match self.rx.try_recv() {
+                Ok(r) => self.done = Some(r),
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    self.done = Some(Err(ApiError::new(503, "request dropped")))
+                }
+            }
+        }
+        self.done.as_ref()
+    }
+
+    /// Take the answer out once it has arrived.
+    pub fn take(&mut self) -> Option<ApiResult> {
+        self.poll();
+        self.done.take()
+    }
+
+    /// Wait up to `timeout` (tests only; never call from the UI thread).
+    pub fn wait(&mut self, timeout: Duration) -> Option<&ApiResult> {
+        if self.done.is_none() {
+            if let Ok(r) = self.rx.recv_timeout(timeout) {
+                self.done = Some(r);
+            }
+        }
+        self.done.as_ref()
+    }
+}
+
+/// Re-fetches one GET route every `every` while it is being shown, and
+/// keeps the last good answer. Call [`Poller::tick`] from `show` only.
+pub struct Poller {
+    path: String,
+    every: Duration,
+    last_sent: Option<Instant>,
+    inflight: Option<Pending>,
+    value: Option<Value>,
+    error: Option<ApiError>,
+    updated: Option<Instant>,
+}
+
+impl Poller {
+    pub fn new(path: impl Into<String>, every: Duration) -> Self {
+        Poller {
+            path: path.into(),
+            every,
+            last_sent: None,
+            inflight: None,
+            value: None,
+            error: None,
+            updated: None,
+        }
+    }
+
+    /// Change the route (a filter changed); fetches again on the next tick.
+    pub fn set_path(&mut self, path: impl Into<String>) {
+        let p = path.into();
+        if p != self.path {
+            self.path = p;
+            self.refresh();
+        }
+    }
+
+    /// Fetch on the next tick regardless of the interval.
+    pub fn refresh(&mut self) {
+        self.last_sent = None;
+    }
+
+    /// Send when due, collect the answer if it arrived. Returns true when a
+    /// new answer (good or bad) came in on this tick.
+    pub fn tick(&mut self, remote: &Remote, now: Instant) -> bool {
+        let mut changed = false;
+        if let Some(p) = self.inflight.as_mut() {
+            if let Some(r) = p.take() {
+                self.inflight = None;
+                self.updated = Some(now);
+                changed = true;
+                match r {
+                    Ok(v) => {
+                        self.value = Some(v);
+                        self.error = None;
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        }
+        let due = self
+            .last_sent
+            .is_none_or(|t| now.duration_since(t) >= self.every);
+        if self.inflight.is_none() && due {
+            self.inflight = Some(remote.get(&self.path));
+            self.last_sent = Some(now);
+        }
+        changed
+    }
+
+    /// Last good answer.
+    pub fn value(&self) -> Option<&Value> {
+        self.value.as_ref()
+    }
+    /// Error from the last answer, if it failed.
+    pub fn error(&self) -> Option<&ApiError> {
+        self.error.as_ref()
+    }
+    pub fn updated(&self) -> Option<Instant> {
+        self.updated
+    }
+    pub fn loading(&self) -> bool {
+        self.value.is_none() && self.error.is_none()
+    }
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}

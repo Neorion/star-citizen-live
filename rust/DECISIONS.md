@@ -81,9 +81,26 @@ Newest first. "Open" items wait for Neo.
 - gc-capture's DXGI (DirectX Graphics Infrastructure) capture is type-checked
   for Windows but has not run on a real PC yet. It captures output 0 of
   adapter 0, full screen only.
+- The sidecar's lower priority (nice 10) is verified on Linux CI only; macOS
+  CI reported 0 and is not explained yet. Windows uses below-normal priority
+  (not yet checked on a real PC).
 - Overlay opacity still uses the kit's `OVERLAY_BG` (open item 10).
 
-## Open
+## Wave 2b contract (2026-12-02)
+
+- New crate `gc-screen` (orchestrator-owned): the `Screen` trait, `Cx`
+  (LocalApi in process, `Remote` for sidecar routes on worker threads,
+  `Gates`, `Prefs`, `Action` outbox), `Registry`, `Poller`, and test fakes
+  behind the `testing` feature.
+- Screens poll the sidecar only while shown (`Poller` ticks from `show`), so
+  hidden tabs cost nothing. Game-log screens read gc-core in process and
+  refresh on `HistoryUpdated`, not on a timer.
+- Screens crates: `gc-screens-local` (Home and analysis, feed, logs,
+  library), `gc-screens-identity` (Passport, identity, wallet, peers,
+  notifications), `gc-screens-social` (chat, groups, contracts board).
+  `gc-app` is the shell and wires every crate. Map, fleets, files and
+  profiles follow in Wave 2c.
+
 
 1. (Decided 2026-12-02: yes, see above.)
 2. **Measure SNOWFLAKE first?** Run `tools/measure-electron.ps1` on Neo's PC

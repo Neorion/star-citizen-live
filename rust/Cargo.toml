@@ -20,3 +20,7 @@ hex = "0.4"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Keep debug builds small: no debug info for dependencies.
+[profile.dev.package."*"]
+debug = false

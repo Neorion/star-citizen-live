@@ -213,10 +213,11 @@ mod tests {
 
     #[test]
     fn sanitize_dedupes_and_absolutizes() {
-        let v = json!(["  /a/b  ", "", 3, "/a/b", "rel"]);
+        let abs = if cfg!(windows) { r"C:\a\b" } else { "/a/b" };
+        let v = json!([format!("  {abs}  "), "", 3, abs, "rel"]);
         let out = sanitize(Some(&v));
         assert_eq!(out.len(), 2);
-        assert_eq!(out[0], "/a/b");
+        assert_eq!(out[0], abs);
         assert!(Path::new(&out[1]).is_absolute());
     }
 
