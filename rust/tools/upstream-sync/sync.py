@@ -536,7 +536,18 @@ def parse_tap(text):
         found = re.findall(r"^# %s (\d+)$" % k, text, re.M)
         return int(found[-1]) if found else None
     failed = re.findall(r"^\s*not ok \d+ - (.+)$", text, re.M)
-    return {"tests": get("tests"), "pass": get("pass"), "fail": get("fail"), "failed": failed}
+    hooks = re.findall(r"failureType: 'hookFailed'\s*\n\s*error: '([^'\n]{0,160})'", text)
+    return {"tests": get("tests"), "pass": get("pass"), "fail": get("fail"), "cancelled": get("cancelled"),
+            "failed": failed, "hooks": hooks}
+
+
+def tap_line(t):
+    s = "%s pass, %s fail" % (t["pass"], t["fail"])
+    if t.get("cancelled"):
+        s += ", %s cancelled" % t["cancelled"]
+    if t.get("hooks"):
+        s += " (setup failed: %s)" % t["hooks"][0]
+    return s
 
 
 def parse_cargo(text):
@@ -575,6 +586,7 @@ class Scrubber:
         for p, label in self.pairs:
             text = text.replace(p, label)
         text = re.sub(r"/(?:home|Users)/[^/\s:'\"]+", "<home>", text)
+        text = re.sub(r"\b(127\.0\.0\.1|localhost|\[::1\]):\d{2,5}\b", r"\1:<port>", text)
         text = re.sub(r"[A-Za-z]:\\Users\\[^\\\s:'\"]+", "<home>", text)
         return text
 
@@ -936,7 +948,7 @@ def render(r, pm, notes):
         w("| Parser vs Rust port (golden) | gen.js exit %s; no line comparison |" % g.get("code"))
     if nt.get("ran"):
         t = nt["tap"]
-        w("| Sidecar Node test | %s pass, %s fail (%s) |" % (t["pass"], t["fail"], nt.get("node", "")))
+        w("| Sidecar Node test | %s (%s) |" % (md_escape(tap_line(t)), nt.get("node", "")))
     if ct.get("ran"):
         w("| Rust tests | %s |" % ("build failed" if ct["build_error"] else "%d passed, %d failed" % (ct["passed"], ct["failed"])))
     if r.get("branch"):
@@ -1218,9 +1230,9 @@ def render(r, pm, notes):
     if nt.get("ran"):
         t = nt["tap"]
         how = ("with `npm install --no-save` after `npm ci` failed" if nt.get("npm_install") else "with `npm ci`") if nt.get("npm_ci") else ("with NODE_PATH pointing at an existing node_modules (may not match the ref's package.json)" if nt.get("node_path") else "with the tree's own node_modules")
-        w("- Sidecar Node test `%s` on Node %s, %s: %s tests, %s pass, %s fail." % (SIDECAR_TEST, nt.get("node"), how, t["tests"], t["pass"], t["fail"]))
+        w("- Sidecar Node test `%s` on Node %s, %s: %s tests, %s." % (SIDECAR_TEST, nt.get("node"), how, t["tests"], md_escape(tap_line(t))))
         for f in t["failed"][:MAX_LIST]:
-            w("  - failed: %s" % md_escape(f))
+            w("  - not ok: %s" % md_escape(f))
         if nt.get("npm_ci") and nt["npm_ci"][0] != 0:
             err = re.findall(r"npm error (.*(?:in sync|Missing:|ERESOLVE|EBADENGINE).*)", nt["npm_ci"][1])
             w("  - `npm ci` failed (exit %s)%s. The installer build runs `npm ci` too, so it would fail the same way."

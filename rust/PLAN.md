@@ -27,6 +27,24 @@ A wave starts only when the previous wave's gates pass on CI.
 | 2 (done: 2a to 2d) | gc-app (live feed, history, Passport and Fabric screens), gc-overlay, gc-capture, gc-bridge + gc-server, local sidecar mode in the fork's JS | Every local route in `server.md` answers like the JS (route inventory test); sidecar starts and stops cleanly; screenshot tests per screen |
 | 3 | Installer (MSI) and updater, performance harness | Targets below met on a Windows runner and on Neo's PC |
 
+## Upstream sync
+
+Upstream GoonCitizen features reach the Rust build through
+`rust/tools/upstream-sync/` (details: its README and `DECISIONS.md`, "How
+upstream features flow in"):
+
+1. Fetch the upstream ref read-only (`upstream/master`, `upstream/feature/passport`).
+2. `python3 rust/tools/upstream-sync/sync.py sync <ref> --report <file>`:
+   builds a local sync branch (upstream tree + fork patch series + `rust/`)
+   and a Markdown report of what changed and what needs a Rust port.
+3. Resolve any patch conflict on the sync branch, then `sync.py export-patches`.
+4. Port what the report lists (parser and golden files, local routes,
+   screens), run the gate, and merge into `rust-rebuild` only with Neo's ok.
+
+The `upstream-drift` workflow runs step 2 weekly against `master` in dry-run
+mode and keeps the report as an artifact. Reports of record live in
+`rust/docs/upstream/`.
+
 ## Performance targets
 
 - Idle CPU under 1 percent with the game closed.
