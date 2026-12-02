@@ -24,22 +24,30 @@ impl Journal {
     /// Every entry that parses; broken lines (a crash mid-append) are
     /// skipped. Returns the entries and the number of lines read.
     pub fn read<T: DeserializeOwned>(&self) -> (Vec<T>, usize) {
-        let Ok(f) = fs::File::open(&self.path) else {
-            return (Vec::new(), 0);
-        };
         let mut out = Vec::new();
+        let lines = self.read_each(|v| out.push(v));
+        (out, lines)
+    }
+
+    /// Like [`Journal::read`], but hands each entry to `f` as it is parsed,
+    /// so a long journal is never held in memory whole. Returns the number
+    /// of non-empty lines read.
+    pub fn read_each<T: DeserializeOwned>(&self, mut f: impl FnMut(T)) -> usize {
+        let Ok(file) = fs::File::open(&self.path) else {
+            return 0;
+        };
         let mut lines = 0;
-        for line in BufReader::new(f).lines() {
+        for line in BufReader::new(file).lines() {
             let Ok(line) = line else { break };
             if line.trim().is_empty() {
                 continue;
             }
             lines += 1;
             if let Ok(v) = serde_json::from_str(&line) {
-                out.push(v);
+                f(v);
             }
         }
-        (out, lines)
+        lines
     }
 
     /// Append one entry.
