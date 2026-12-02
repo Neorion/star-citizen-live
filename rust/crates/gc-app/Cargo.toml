@@ -31,6 +31,7 @@ gc-insights = { path = "../gc-insights" }
 gc-ledger = { path = "../gc-ledger" }
 gc-screens-fleets = { path = "../gc-screens-fleets" }
 gc-screens-files = { path = "../gc-screens-files" }
+gc-update = { path = "../gc-update" }
 serde.workspace = true
 serde_json.workspace = true
 egui = "0.36"

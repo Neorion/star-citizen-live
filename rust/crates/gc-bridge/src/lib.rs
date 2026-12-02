@@ -29,7 +29,10 @@ mod process;
 mod secret;
 mod sidecar;
 
-pub use client::{Health, IngestReport, SidecarClient, API_BASE, INGEST_MAX_LINES};
+pub use client::{
+    Health, IngestReport, SidecarClient, API_BASE, INGEST_MAX_LINES, MAX_REQUEST_TIMEOUT,
+    REQUEST_TIMEOUT, UPLOAD_THRESHOLD_BYTES, UPLOAD_TIME_PER_MIB,
+};
 pub use config::{SidecarConfig, ENV_APP_DIR, ENV_NODE};
 pub use error::{BridgeError, Result};
 pub use ingest::IngestHandle;

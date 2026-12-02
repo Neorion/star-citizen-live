@@ -63,6 +63,11 @@ pub enum AppEvent {
         paths: Vec<String>,
     },
     Toast(Toast),
+    /// The updater's state changed.
+    Update(gc_update::Status),
+    /// The update was verified again and the installer is armed: the
+    /// shell closes the window and the app starts it on the way out.
+    UpdateInstalling,
 }
 
 /// A side effect the shell asks the host for. Nothing here blocks the UI.
@@ -97,6 +102,11 @@ pub enum HostCmd {
     DeleteSnapshots,
     /// Re-read the logs for one line observer (by name).
     Replay(String),
+    /// Check the release feed now ("Check now").
+    CheckForUpdates,
+    /// The user clicked "Restart to install": verify the waiting update
+    /// again and, if it passes, install it when the app exits.
+    InstallUpdate,
     /// Sent by the runtime at shutdown (after everything the shell queued);
     /// the shell never sends it.
     Stop,
@@ -118,6 +128,8 @@ impl HostCmd {
             HostCmd::CorpusRemove { .. } => "corpus-remove",
             HostCmd::DeleteSnapshots => "delete-snapshots",
             HostCmd::Replay(_) => "replay",
+            HostCmd::CheckForUpdates => "check-updates",
+            HostCmd::InstallUpdate => "install-update",
             HostCmd::Stop => "stop",
         }
     }
@@ -160,8 +172,12 @@ const LOCAL_SECTIONS: &[(&str, &str)] = &[
     ("app/log", "Game log"),
     ("app/snapshots", "Snapshots"),
     ("app/overlay", "Overlay"),
+    ("app/updates", "Updates"),
     ("app/data", "Data folder"),
 ];
+
+/// Toast shown once per version when an update is downloaded and verified.
+pub const UPDATE_READY_TOAST: &str = "Update ready, restart to install";
 
 struct Screens {
     tabs: Vec<(i32, Box<dyn Screen>)>,
@@ -255,6 +271,16 @@ pub struct Shell {
 
     overlay: Option<SharedOverlay>,
     overlay_interactive: bool,
+
+    update_status: gc_update::Status,
+    /// Version of a verified update waiting for the user's click.
+    update_ready: Option<String>,
+    /// The user clicked "Restart to install" and the host has not answered.
+    update_install_pending: bool,
+    /// The host armed the installer; the window closes.
+    update_installing: bool,
+    update_close_sent: bool,
+    update_feed_edit: String,
 }
 
 impl Shell {
@@ -275,6 +301,12 @@ impl Shell {
             .to_string();
         prefs.set("snapshotsDir", Value::String(snaps));
         let log_path_edit = p.settings.log_path.clone().unwrap_or_default();
+        let update_feed_edit = p.settings.updates.feed_url.clone();
+        let update_status = if p.settings.updates.enabled {
+            gc_update::Status::Idle
+        } else {
+            gc_update::Status::Off
+        };
         Shell {
             screens: Screens {
                 tabs,
@@ -318,6 +350,12 @@ impl Shell {
             log_path_edit,
             overlay: p.overlay,
             overlay_interactive: false,
+            update_status,
+            update_ready: None,
+            update_install_pending: false,
+            update_installing: false,
+            update_close_sent: false,
+            update_feed_edit,
         }
     }
 
@@ -353,6 +391,22 @@ impl Shell {
     }
     pub fn settings_open(&self) -> bool {
         self.settings_open
+    }
+    /// Open the settings modal at a section (e.g. `app/updates`).
+    pub fn open_settings(&mut self, section: &str) {
+        self.settings_open = true;
+        self.settings_section = section.to_string();
+    }
+    pub fn update_status(&self) -> &gc_update::Status {
+        &self.update_status
+    }
+    /// Version of a verified update waiting for the user, if any.
+    pub fn update_ready(&self) -> Option<&str> {
+        self.update_ready.as_deref()
+    }
+    /// The installer is armed and the window is closing.
+    pub fn update_installing(&self) -> bool {
+        self.update_installing
     }
     /// Selected tab id.
     pub fn selected(&self) -> &str {
@@ -554,6 +608,25 @@ impl Shell {
                 }
             }
             AppEvent::Toast(t) => self.push_toast(t),
+            AppEvent::Update(st) => {
+                if let gc_update::Status::Ready { version } = &st {
+                    if self.update_ready.as_deref() != Some(version.as_str()) {
+                        self.update_ready = Some(version.clone());
+                        self.toasts.success(UPDATE_READY_TOAST);
+                    }
+                }
+                if matches!(
+                    st,
+                    gc_update::Status::Failed(_) | gc_update::Status::Refused(_)
+                ) {
+                    self.update_install_pending = false;
+                }
+                self.update_status = st;
+            }
+            AppEvent::UpdateInstalling => {
+                self.update_install_pending = false;
+                self.update_installing = true;
+            }
         }
     }
 
@@ -794,6 +867,11 @@ impl Shell {
         self.toasts.show(&ctx);
         self.handle_overlay(&ctx);
         self.process_actions(&ctx);
+        if self.update_installing && !self.update_close_sent {
+            // The app starts the installer after its services stop.
+            self.update_close_sent = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if self.st.prefs.take_dirty() {
             let _ = self
                 .host
@@ -816,6 +894,7 @@ impl Shell {
         let (screens, st) = (&mut self.screens, &mut self.st);
         let counts = &self.counts;
         let mut open_settings = false;
+        let mut open_updates = false;
         egui::Panel::top("gc-header").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("GoonCitizen").heading());
@@ -858,6 +937,11 @@ impl Shell {
                     if widgets::ghost_button(ui, "Settings").clicked() {
                         open_settings = true;
                     }
+                    if self.update_ready.is_some()
+                        && widgets::secondary_button(ui, "Update ready").clicked()
+                    {
+                        open_updates = true;
+                    }
                     let g = st.gates.clone();
                     for (slot, s) in screens.chrome.iter_mut() {
                         if *slot == Slot::HeaderRight && shows(s.as_ref(), &g) {
@@ -870,6 +954,9 @@ impl Shell {
         });
         if open_settings {
             self.settings_open = true;
+        }
+        if open_updates {
+            self.open_settings("app/updates");
         }
     }
 
@@ -1051,6 +1138,7 @@ impl Shell {
             "app/log" => self.log_settings(ui),
             "app/snapshots" => self.snapshot_settings(ui),
             "app/overlay" => self.overlay_settings(ui, ctx),
+            "app/updates" => self.update_settings(ui),
             "app/data" => {
                 widgets::section_label(ui, "Data folder");
                 ui.label("Settings, history and snapshots live here, apart from the Electron app.");
@@ -1103,6 +1191,106 @@ impl Shell {
         if changed {
             self.save_settings();
         }
+    }
+
+    fn update_settings(&mut self, ui: &mut Ui) {
+        use gc_update::Status;
+        widgets::section_label(ui, "Updates");
+        if ui
+            .checkbox(
+                &mut self.settings.updates.enabled,
+                "Check for updates once a day",
+            )
+            .changed()
+        {
+            self.save_settings();
+        }
+        ui.label(
+            RichText::new(
+                "Off by default. Checks run in the background at low priority, never in the \
+                 first minutes after launch or while the game is writing its log. A new \
+                 version is downloaded and its signature checked; it installs only when you \
+                 click Restart to install.",
+            )
+            .small()
+            .color(theme::DIM),
+        );
+        ui.add_space(6.0);
+        ui.label("Release feed");
+        ui.horizontal(|ui| {
+            let r = ui.text_edit_singleline(&mut self.update_feed_edit);
+            if r.lost_focus() {
+                let v = self.update_feed_edit.trim().to_string();
+                if v == self.settings.updates.feed_url {
+                    // unchanged
+                } else if v.starts_with("https://") {
+                    self.settings.updates.feed_url = v;
+                    self.save_settings();
+                } else {
+                    self.toasts
+                        .error("The release feed must be an https address");
+                    self.update_feed_edit = self.settings.updates.feed_url.clone();
+                }
+            }
+            if ui.small_button("Reset").clicked() {
+                self.update_feed_edit = gc_update::DEFAULT_FEED_URL.to_string();
+                if self.settings.updates.feed_url != gc_update::DEFAULT_FEED_URL {
+                    self.settings.updates.feed_url = gc_update::DEFAULT_FEED_URL.to_string();
+                    self.save_settings();
+                }
+            }
+        });
+        ui.add_space(6.0);
+        let (text, color) = match &self.update_status {
+            Status::Off => ("Automatic checks are off.".to_string(), theme::DIM),
+            Status::Idle => ("Waiting for the next check.".to_string(), theme::DIM),
+            Status::Checking => ("Checking...".to_string(), theme::DIM),
+            Status::Downloading { version } => {
+                (format!("Downloading version {version}..."), theme::DIM)
+            }
+            Status::UpToDate { version } => (
+                format!("Up to date (latest release {version})."),
+                theme::SUCCESS,
+            ),
+            Status::Ready { version } => (
+                format!("Version {version} is downloaded and verified."),
+                theme::SUCCESS,
+            ),
+            Status::Failed(e) => (e.clone(), theme::WARNING),
+            Status::Refused(e) => (format!("Not installed: {e}."), theme::HOSTILE),
+        };
+        ui.label(RichText::new(text).color(color));
+        let busy = matches!(
+            self.update_status,
+            Status::Checking | Status::Downloading { .. }
+        );
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled_ui(!busy, |ui| widgets::secondary_button(ui, "Check now"))
+                .inner
+                .clicked()
+            {
+                let _ = self.host.send(HostCmd::CheckForUpdates);
+            }
+            if let Some(v) = self.update_ready.clone() {
+                let waiting = self.update_install_pending || self.update_installing;
+                let clicked = ui
+                    .add_enabled_ui(!waiting, |ui| {
+                        widgets::primary_button(ui, "Restart to install")
+                    })
+                    .inner
+                    .clicked();
+                if clicked {
+                    self.update_install_pending = true;
+                    let _ = self.host.send(HostCmd::InstallUpdate);
+                }
+                ui.label(
+                    RichText::new(format!("Installs version {v}, then closes the app."))
+                        .small()
+                        .color(theme::DIM),
+                );
+            }
+        });
     }
 
     fn log_settings(&mut self, ui: &mut Ui) {

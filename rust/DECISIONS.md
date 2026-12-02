@@ -186,6 +186,19 @@ Newest first. "Open" items wait for Neo.
    by the gc-screens-local Library test (the shell's part is played by the
    test).
 
+15. **Release signing key and where releases are published** (needs Neo's
+   yes; nothing is published until then). The updater (`gc-update`) only
+   installs an MSI signed with the Ed25519 key compiled into the app, and the
+   key in the code is a placeholder, so today every update is refused (fail
+   closed, tested). Two decisions: (a) who holds the private key and where it
+   lives (Neo's own machine, an offline drive, or a CI secret; a CI secret
+   means anyone who can change the workflow can sign); (b) whether to publish
+   releases (the MSI plus its `.sig`) on the fork's GitHub Releases, which is
+   the default feed (`Neorion/star-citizen-live`, `releases/latest`). Once
+   decided: `rust/tools/sign-release keygen`, paste the printed public key
+   over `RELEASE_PUBLIC_KEY` in `gc-update/src/lib.rs`, flip the test
+   `shipped_key_is_still_the_placeholder`.
+
 7. **@fabric packages.** The pinned git commits must stay fetchable for the
    sidecar build; confirm with Eric.
 
@@ -266,6 +279,42 @@ Newest first. "Open" items wait for Neo.
   additions outside gc-server for this: `gc_insights::http` (JSON shapes),
   `install` in gc-insights and gc-ledger returns its shared state, and the
   ledger counts files per replay (`State::replay_files`).
+
+## Wave 3 updater notes (2026-12-02)
+
+- **gc-update** (new crate): opt-in updater, off by default (Settings >
+  Updates). Feed: GitHub "latest release" JSON, default the fork's GitHub
+  Releases, URL is a setting (https only). One low-priority thread that
+  sleeps on a channel; first automatic check no sooner than 5 minutes after
+  launch, then at most once a day (`updates/state.json`), deferred while a
+  live log line arrived in the last 10 minutes (the "game busy" signal is
+  that proxy, inferred, not a process check). "Check now" runs at once.
+- **Verification:** exactly one `.msi` asset plus `<msi>.sig`; Ed25519
+  (strict) over a short text binding the version and the MSI's SHA-256, so
+  a signed old MSI cannot be re-tagged as new. Refused: placeholder key
+  (checked before any download), bad signature, downgrade, draft or
+  pre-release, non-https, asset hosts other than the feed's (GitHub API
+  feed: `github.com`), redirects except to the same host or GitHub's asset
+  CDN hosts, more than 5 redirects, MSI over 256 MiB (declared or
+  streamed), feed over 1 MiB, signature over 1 KiB. Verified (tests against
+  a fake loopback server; plain http is allowed for loopback in test builds
+  only). Not tested against the real GitHub API or CDN (nothing published).
+- **Apply:** the verified MSI waits in `<data>/updates`; toast "Update ready,
+  restart to install", a header button and Settings > Updates. Only the
+  click verifies again (hash and signature), closes the window and, after
+  services stop, runs `%SystemRoot%\System32\msiexec.exe /i <msi> /qb`.
+  Per-user comes from the MSI itself (installer crate). The msiexec run is
+  inferred only (Windows; not run in the container).
+- **New dependencies:** `ed25519-dalek` 2 (nothing in Cargo.lock had
+  Ed25519) and `ureq` 3 with rustls and the webpki root store (no HTTPS
+  client was in the lock; pulls rustls, ring, webpki-roots).
+- **sign-release:** a bin in gc-update, wrapped by `rust/tools/sign-release`
+  (keygen, sign, verify). Tested with a throwaway key in a temp folder; no
+  key committed.
+- **gc-bridge:** the request timeout is now per request: bodies of 256 KiB
+  or more get 4 s more per MiB, capped at 5 minutes (a 32 MiB file as
+  base64 gets about 3 minutes); small requests keep 10 s. Closes the Wave
+  2d gap on large uploads. Verified with a delayed fake sidecar.
 
 ## Findings to carry (verified in code, effect on SNOWFLAKE inferred)
 
