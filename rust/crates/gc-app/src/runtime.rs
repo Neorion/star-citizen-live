@@ -8,7 +8,11 @@
 //! - `gc-app-host`: carries out the shell's [`HostCmd`]s; anything that may
 //!   block (HTTP, dialogs, notifications) gets its own short thread.
 //!
-//! Shutdown order: snapshotter, overlay, server, sidecar, core.
+//! - `gc-update`: the updater's own low-priority thread (gc-update); it
+//!   sleeps until a check is due or the shell asks for one.
+//!
+//! Shutdown order: updater, snapshotter, overlay, server, sidecar, core.
+//! An update the user chose to install is started by `main` after that.
 
 use crate::overlay_view::SharedOverlay;
 use crate::settings::{AppSettings, Writer};
@@ -22,9 +26,9 @@ use gc_server::{Server, ServerConfig, ServerHandle};
 use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -32,6 +36,9 @@ use std::time::{Duration, Instant};
 pub const HEALTH_EVERY: Duration = Duration::from_secs(5);
 /// How long the sidecar gets to stop before it is killed.
 pub const SIDECAR_STOP: Duration = Duration::from_millis(1500);
+/// The game counts as being played while a live log line arrived within
+/// this long; automatic update checks wait meanwhile.
+pub const GAME_ACTIVE_WINDOW: Duration = Duration::from_secs(10 * 60);
 
 /// Wakes the UI. `main` repaints the main window, `overlay` the overlay.
 #[derive(Clone)]
@@ -191,6 +198,13 @@ struct Inner {
     waker: Waker,
     writer: Writer,
     overlay: SharedOverlay,
+    /// When the runtime started (for [`Inner::last_live_ms`]).
+    started: Instant,
+    /// Milliseconds after `started` of the last live log line (0: none).
+    last_live_ms: AtomicU64,
+    updater: Mutex<Option<gc_update::Updater>>,
+    /// The verified MSI to install once the app has stopped.
+    pending_install: Mutex<Option<PathBuf>>,
 }
 
 impl Inner {
@@ -209,6 +223,20 @@ impl Inner {
     }
     fn stopping(&self) -> bool {
         self.stopping.load(Ordering::Acquire)
+    }
+    fn mark_live(&self) {
+        let ms = self.started.elapsed().as_millis().max(1);
+        self.last_live_ms
+            .store(u64::try_from(ms).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+    /// A live log line arrived within [`GAME_ACTIVE_WINDOW`].
+    fn game_active(&self) -> bool {
+        let last = self.last_live_ms.load(Ordering::Relaxed);
+        if last == 0 {
+            return false;
+        }
+        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        now.saturating_sub(last) < GAME_ACTIVE_WINDOW.as_millis() as u64
     }
 }
 
@@ -288,8 +316,13 @@ impl Runtime {
             waker,
             writer: Writer::spawn(cfg.data_dir.clone()),
             overlay: overlay.clone(),
+            started: Instant::now(),
+            last_live_ms: AtomicU64::new(0),
+            updater: Mutex::new(None),
+            pending_install: Mutex::new(None),
         });
         apply_snapshots(&inner, &cfg.settings);
+        start_updater(&inner, &cfg.data_dir, &cfg.settings);
 
         let rx = local.subscribe();
         let i = Arc::clone(&inner);
@@ -328,11 +361,19 @@ impl Runtime {
         lock(&self.inner.server).as_ref().map(|s| s.base_url())
     }
 
-    /// Stop everything in order: snapshotter, overlay, server, sidecar,
-    /// core. Returns when done; the caller bounds the wait.
+    /// The update installer the user asked for ("Restart to install"),
+    /// verified and waiting to be started once the app has stopped.
+    pub fn take_pending_install(&self) -> Option<PathBuf> {
+        lock(&self.inner.pending_install).take()
+    }
+
+    /// Stop everything in order: updater, snapshotter, overlay, server,
+    /// sidecar, core. Returns when done; the caller bounds the wait.
     pub fn shutdown(mut self) {
         let inner = &self.inner;
         inner.stopping.store(true, Ordering::Release);
+        // Not joined: an in-flight download stops at its next chunk.
+        lock(&inner.updater).take();
         let _ = self.stop_tx.send(());
         // The host thread saves what the shell queued before this, then ends.
         let _ = self.host_tx.send(HostCmd::Stop);
@@ -388,6 +429,9 @@ fn bus_loop(inner: &Inner, rx: Receiver<BusMessage>) {
         let mut sent = false;
         let ingest = lock(&inner.ingest).clone();
         for msg in std::iter::once(first).chain(rx.try_iter().take(BUS_BATCH - 1)) {
+            if matches!(msg, BusMessage::LiveEvent(_)) {
+                inner.mark_live();
+            }
             if let Some(h) = &ingest {
                 match &msg {
                     BusMessage::LiveEvent(p) => h.push_line(p.raw.clone()),
@@ -524,6 +568,19 @@ fn host_loop(inner: &Arc<Inner>, local: &Arc<dyn LocalApi>, rx: Receiver<HostCmd
                     *sw = s.start_with_windows;
                     set_start_with_windows(s.start_with_windows);
                 }
+                if let Some(u) = lock(&inner.updater).as_ref() {
+                    u.configure(s.updates.enabled, s.updates.feed_url.clone());
+                }
+            }
+            HostCmd::CheckForUpdates => {
+                if let Some(u) = lock(&inner.updater).as_ref() {
+                    u.check_now();
+                }
+            }
+            HostCmd::InstallUpdate => {
+                let i = Arc::clone(inner);
+                // Re-hashing the MSI takes a moment: off the host thread.
+                let _ = spawn("gc-app-install", move || arm_install(&i));
             }
             HostCmd::Pick { id, kind } => {
                 let i = Arc::clone(inner);
@@ -581,6 +638,67 @@ fn host_loop(inner: &Arc<Inner>, local: &Arc<dyn LocalApi>, rx: Receiver<HostCmd
                     inner.toast(Toast::info("Already re-reading the logs"));
                 }
             }
+        }
+    }
+}
+
+/// Start the updater thread (it idles until a check is due). Its
+/// callbacks hold the runtime weakly, so they never keep it alive.
+fn start_updater(inner: &Arc<Inner>, data_dir: &Path, s: &AppSettings) {
+    let current = gc_update::parse_version(env!("CARGO_PKG_VERSION"))
+        .unwrap_or_else(|| gc_update::Version::new(0, 0, 0));
+    let cfg = gc_update::UpdaterConfig::new(
+        data_dir.join(gc_update::UPDATES_DIR),
+        current,
+        s.updates.enabled,
+        s.updates.feed_url.clone(),
+    );
+    let busy_ref: Weak<Inner> = Arc::downgrade(inner);
+    let status_ref: Weak<Inner> = Arc::downgrade(inner);
+    let started = gc_update::Updater::spawn(
+        cfg,
+        Box::new(move || busy_ref.upgrade().is_some_and(|i| i.game_active())),
+        Box::new(move |st| {
+            if let Some(i) = status_ref.upgrade() {
+                i.send(AppEvent::Update(st));
+            }
+        }),
+    );
+    match started {
+        Ok(u) => *lock(&inner.updater) = Some(u),
+        Err(e) => eprintln!("gc-app: updater not started: {e}"),
+    }
+}
+
+/// The user clicked "Restart to install": verify the waiting MSI again,
+/// keep its path for `main`, and let the shell close the window.
+fn arm_install(inner: &Arc<Inner>) {
+    let prepared = match lock(&inner.updater).as_ref() {
+        Some(u) => u.prepare_install(),
+        None => Err(gc_update::UpdateError::Failed(
+            "the updater is not running".into(),
+        )),
+    };
+    let fail = |msg: String| {
+        inner.toast(Toast::error(format!("Update not installed: {msg}")));
+    };
+    match prepared {
+        Ok(_) if !cfg!(windows) => {
+            let msg = "installing updates works on Windows only".to_string();
+            fail(msg.clone());
+            inner.send(AppEvent::Update(gc_update::Status::Failed(msg)));
+        }
+        Ok(msi) => {
+            *lock(&inner.pending_install) = Some(msi);
+            inner.send(AppEvent::UpdateInstalling);
+        }
+        Err(e) => {
+            fail(e.to_string());
+            let st = match e {
+                gc_update::UpdateError::Refused(r) => gc_update::Status::Refused(r.to_string()),
+                gc_update::UpdateError::Failed(m) => gc_update::Status::Failed(m),
+            };
+            inner.send(AppEvent::Update(st));
         }
     }
 }

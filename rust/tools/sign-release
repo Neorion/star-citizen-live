@@ -1,0 +1,37 @@
+#!/bin/sh
+# sign-release: sign a GoonCitizen-rs MSI for the in-app updater.
+#
+# Wraps the `sign-release` binary of the gc-update crate. It works the same
+# on Windows (PowerShell):  cargo run -p gc-update --bin sign-release -- <args>
+#
+# One-time setup (on the machine or vault that will hold the key; who holds
+# it is still Neo's call, see rust/DECISIONS.md):
+#
+#   rust/tools/sign-release keygen /secure/place/gc-release.key
+#
+#   Prints the public key as a Rust constant. Paste it over the placeholder
+#   RELEASE_PUBLIC_KEY in rust/crates/gc-update/src/lib.rs. Until then every
+#   update is refused (fail closed). The private key file is 64 hex digits;
+#   never commit it, never put it in CI logs. keygen refuses to overwrite.
+#
+# For each release:
+#
+#   rust/tools/sign-release sign --key /secure/place/gc-release.key \
+#       --msi GoonCitizen-rs-0.2.0-x86_64.msi --version 0.2.0
+#
+#   Writes GoonCitizen-rs-0.2.0-x86_64.msi.sig (128 hex digits): an Ed25519
+#   signature over "GoonCitizen-rs release signature v1", the version and
+#   the MSI's SHA-256. The version must equal the release tag (v0.2.0 or
+#   0.2.0) or the app refuses it. Upload the MSI and the .sig as assets of
+#   the same release; the .sig name must be the MSI name plus ".sig".
+#
+# Check before publishing:
+#
+#   rust/tools/sign-release verify --pubkey <64 hex> \
+#       --msi GoonCitizen-rs-0.2.0-x86_64.msi --version 0.2.0
+#
+# Nothing here uploads or publishes anything.
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+exec cargo run --quiet --release --manifest-path "$here/Cargo.toml" \
+    -p gc-update --bin sign-release -- "$@"

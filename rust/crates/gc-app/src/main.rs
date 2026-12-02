@@ -65,6 +65,9 @@ fn main() -> eframe::Result {
     );
 
     let rt = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+    // Set only by the user's "Restart to install" click, after the MSI was
+    // verified again.
+    let install = rt.as_ref().and_then(|rt| rt.take_pending_install());
     if let Some(rt) = rt {
         let (tx, rx) = mpsc::channel();
         let _ = std::thread::Builder::new()
@@ -75,6 +78,12 @@ fn main() -> eframe::Result {
             });
         if rx.recv_timeout(SHUTDOWN_BUDGET).is_err() {
             eprintln!("gc-app: services still stopping; exiting anyway");
+        }
+    }
+    if let Some(msi) = install {
+        // The installer replaces this app's files; we exit right after.
+        if let Err(e) = gc_update::launch_installer(&msi) {
+            eprintln!("gc-app: {e}");
         }
     }
     result

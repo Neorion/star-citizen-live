@@ -424,3 +424,62 @@ fn screens_are_told_the_active_tab() {
     assert_eq!(e.shell().active_tab(), "");
     assert!(e.h.query_by_label("active:[]").is_some());
 }
+
+#[test]
+fn update_prompt_installs_only_on_click() {
+    use gc_update::Status;
+    let mut r = Registry::default();
+    r.tab(0, TestScreen::new("home", "Home", ScreenClass::Local));
+    let mut e = Env::new(r);
+    assert_eq!(e.shell().update_status(), &Status::Off, "opt-in");
+    assert!(!e.shell().settings().updates.enabled);
+
+    // Settings > Updates: turn checks on, then check now.
+    e.h.get_by_label("Settings").click();
+    e.h.run();
+    e.h.get_by_label("Updates").click();
+    e.h.run();
+    e.h.get_by_label("Check for updates once a day").click();
+    e.h.run();
+    assert!(e.shell().settings().updates.enabled);
+    e.h.get_by_label("Check now").click();
+    e.h.run();
+    let cmds = e.host_cmds();
+    assert!(cmds.contains(&"save-settings"), "{cmds:?}");
+    assert!(cmds.contains(&"check-updates"), "{cmds:?}");
+    assert!(e.h.query_by_label("Restart to install").is_none());
+    e.h.get_by_label("Close").click();
+    e.h.run();
+
+    // A verified download arrives: a toast and a header button, no install.
+    e.send(AppEvent::Update(Status::Checking));
+    e.send(AppEvent::Update(Status::Ready {
+        version: "0.2.0".into(),
+    }));
+    assert_eq!(e.shell().update_ready(), Some("0.2.0"));
+    assert!(e
+        .h
+        .query_by_label(gc_app::shell::UPDATE_READY_TOAST)
+        .is_some());
+    assert!(!e.host_cmds().contains(&"install-update"));
+    assert!(!e.shell().update_installing());
+
+    // The header button opens Settings > Updates; the click asks the host.
+    e.h.get_by_label("Update ready").click();
+    e.h.run();
+    assert!(e.shell().settings_open());
+    e.h.get_by_label("Restart to install").click();
+    e.h.run();
+    assert_eq!(e.host_cmds(), ["install-update"]);
+    assert!(!e.shell().update_installing(), "waits for the host's check");
+
+    // A failed re-check re-enables the button; an armed one closes.
+    e.send(AppEvent::Update(Status::Refused(
+        "the signature does not match".into(),
+    )));
+    e.h.get_by_label("Restart to install").click();
+    e.h.run();
+    assert_eq!(e.host_cmds(), ["install-update"]);
+    e.send(AppEvent::UpdateInstalling);
+    assert!(e.shell().update_installing());
+}

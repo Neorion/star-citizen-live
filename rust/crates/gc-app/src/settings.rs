@@ -90,6 +90,26 @@ impl Default for OverlaySettings {
     }
 }
 
+/// The in-app updater (gc-update).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UpdateSettings {
+    /// Check the release feed in the background, at most once a day. Off
+    /// by default; "Check now" works either way.
+    pub enabled: bool,
+    /// The release feed (GitHub "latest release" JSON; https only).
+    pub feed_url: String,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        UpdateSettings {
+            enabled: false,
+            feed_url: gc_update::DEFAULT_FEED_URL.to_string(),
+        }
+    }
+}
+
 /// `app-settings.json`: what only this machine needs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -108,6 +128,7 @@ pub struct AppSettings {
     pub sidecar: bool,
     /// Local web server port (the Electron app uses 3041 too; we fall back).
     pub server_port: u16,
+    pub updates: UpdateSettings,
 }
 
 impl Default for AppSettings {
@@ -122,6 +143,7 @@ impl Default for AppSettings {
             start_with_windows: false,
             sidecar: true,
             server_port: gc_server::DEFAULT_PORT,
+            updates: UpdateSettings::default(),
         }
     }
 }
@@ -269,6 +291,14 @@ mod tests {
         assert_eq!(AppSettings::load(dir.path()), AppSettings::default());
         assert!(!AppSettings::default().start_with_windows);
         assert!(!AppSettings::default().snapshots.enabled);
+        assert!(
+            !AppSettings::default().updates.enabled,
+            "updates are opt-in"
+        );
+        assert_eq!(
+            AppSettings::default().updates.feed_url,
+            gc_update::DEFAULT_FEED_URL
+        );
         let mut s = AppSettings::default();
         s.snapshots.enabled = true;
         s.corpus_dirs.push("archive".into());

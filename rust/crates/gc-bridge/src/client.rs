@@ -14,6 +14,17 @@ pub const API_BASE: &str = "/services/star-citizen";
 /// Most lines the sidecar takes in one `ingest/lines` request.
 pub const INGEST_MAX_LINES: usize = 500;
 
+/// Default timeout of one request (connect, each write, each read).
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Request bodies at least this large count as uploads (the Files screen
+/// sends files of up to 32 MiB as base64 JSON, about 43 MiB).
+pub const UPLOAD_THRESHOLD_BYTES: usize = 256 * 1024;
+/// Extra time an upload gets per started MiB of body, on top of the base
+/// timeout: the sidecar parses, hashes and stores the file before it answers.
+pub const UPLOAD_TIME_PER_MIB: Duration = Duration::from_secs(4);
+/// Longest timeout any one request gets.
+pub const MAX_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// `GET …/sidecar/health`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +80,7 @@ pub struct SidecarClient {
     port: u16,
     token: SidecarToken,
     timeout: Duration,
+    upload_per_mib: Duration,
 }
 
 impl SidecarClient {
@@ -77,14 +89,36 @@ impl SidecarClient {
         SidecarClient {
             port,
             token,
-            timeout: Duration::from_secs(10),
+            timeout: REQUEST_TIMEOUT,
+            upload_per_mib: UPLOAD_TIME_PER_MIB,
         }
     }
 
-    /// Change the per-request timeout (default 10 s).
+    /// Change the base per-request timeout (default [`REQUEST_TIMEOUT`]).
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
+    }
+
+    /// Change the extra time uploads get per MiB (default [`UPLOAD_TIME_PER_MIB`]).
+    pub fn with_upload_time_per_mib(mut self, per_mib: Duration) -> Self {
+        self.upload_per_mib = per_mib;
+        self
+    }
+
+    /// The timeout a request with a body of `body_len` bytes gets: the base
+    /// timeout, plus [`UPLOAD_TIME_PER_MIB`] per started MiB for bodies of
+    /// at least [`UPLOAD_THRESHOLD_BYTES`], at most [`MAX_REQUEST_TIMEOUT`]
+    /// (or the base timeout, if that is longer).
+    pub fn timeout_for(&self, body_len: usize) -> Duration {
+        if body_len < UPLOAD_THRESHOLD_BYTES {
+            return self.timeout;
+        }
+        let mib = u32::try_from(body_len.div_ceil(1024 * 1024)).unwrap_or(u32::MAX);
+        let extra = self.upload_per_mib.saturating_mul(mib);
+        self.timeout
+            .saturating_add(extra)
+            .min(MAX_REQUEST_TIMEOUT.max(self.timeout))
     }
 
     /// `http://127.0.0.1:<port>`: what gc-server proxies to.
@@ -108,14 +142,27 @@ impl SidecarClient {
 
     /// Send a request to `path` (absolute, e.g. `/services/star-citizen/groups`)
     /// and return the status and raw body. Non-2xx is not an error here.
+    /// The timeout follows the body size ([`SidecarClient::timeout_for`]).
     pub fn raw(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>)> {
+        let timeout = self.timeout_for(body.map_or(0, <[u8]>::len));
+        self.raw_with_timeout(method, path, body, timeout)
+    }
+
+    /// [`SidecarClient::raw`] with an explicit timeout for this one request.
+    pub fn raw_with_timeout(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        timeout: Duration,
+    ) -> Result<(u16, Vec<u8>)> {
         let r = http::request(
             self.addr(),
             method,
             path,
             self.token.as_str(),
             body,
-            self.timeout,
+            timeout,
         )?;
         Ok((r.status, r.body))
     }
@@ -187,5 +234,31 @@ impl SidecarClient {
     pub fn shutdown(&self) -> Result<()> {
         self.call("POST", "/sidecar/shutdown", None)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_grows_with_upload_size() {
+        let c = SidecarClient::new(1, SidecarToken::from_string("0".repeat(64)));
+        assert_eq!(c.timeout_for(0), REQUEST_TIMEOUT);
+        assert_eq!(c.timeout_for(UPLOAD_THRESHOLD_BYTES - 1), REQUEST_TIMEOUT);
+        assert_eq!(
+            c.timeout_for(UPLOAD_THRESHOLD_BYTES),
+            REQUEST_TIMEOUT + UPLOAD_TIME_PER_MIB
+        );
+        // A 32 MiB file as base64 JSON (about 43 MiB): about three minutes.
+        let upload = 32 * 1024 * 1024 * 4 / 3 + 1024;
+        let t = c.timeout_for(upload);
+        assert!(
+            t >= Duration::from_secs(150) && t <= MAX_REQUEST_TIMEOUT,
+            "{t:?}"
+        );
+        assert_eq!(c.timeout_for(usize::MAX), MAX_REQUEST_TIMEOUT);
+        let slow = c.with_timeout(Duration::from_secs(600));
+        assert_eq!(slow.timeout_for(usize::MAX), Duration::from_secs(600));
     }
 }

@@ -313,3 +313,45 @@ fn unlock_without_a_sidecar_fails_cleanly() {
     }
     rt.shutdown();
 }
+
+#[test]
+fn install_without_a_ready_update_does_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let cfg = RuntimeConfig {
+        data_dir: data.clone(),
+        core: CoreConfig {
+            data_dir: data.join("engine"),
+            log_path: Some(tmp.path().join("missing").join("Game.log")),
+            ..Default::default()
+        },
+        tuning: Some(Tuning {
+            scan_install_roots: false,
+            ..Tuning::default()
+        }),
+        server: None,
+        feeds: None,
+        sidecar: SidecarMode::Disabled("off".into()),
+        settings: AppSettings::default(),
+    };
+    let (rt, started) = Runtime::start(cfg, Waker::none()).unwrap();
+    started.host.send(HostCmd::InstallUpdate).unwrap();
+    let start = Instant::now();
+    loop {
+        match started.events.recv_timeout(WAIT) {
+            Ok(gc_app::AppEvent::Update(gc_update::Status::Failed(m))) => {
+                assert!(m.contains("no update is ready"), "{m}");
+                break;
+            }
+            Ok(gc_app::AppEvent::UpdateInstalling) => panic!("nothing was ready"),
+            Ok(_) => {}
+            Err(e) => panic!("no install answer: {e}"),
+        }
+        assert!(start.elapsed() < WAIT);
+    }
+    assert_eq!(rt.take_pending_install(), None);
+    // Updates are off by default: the updater never touched the network
+    // or the data folder.
+    assert!(!data.join(gc_update::UPDATES_DIR).exists());
+    rt.shutdown();
+}
