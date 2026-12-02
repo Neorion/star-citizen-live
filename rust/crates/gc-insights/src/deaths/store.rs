@@ -5,15 +5,23 @@
 //! Persistence differs from the JS (inferred design, not a port): the JS
 //! rewrote `death-reports.json` after a debounce; here every change is one
 //! appended line of `death-reports.jsonl` (`{"op":"put",...}` or
-//! `{"op":"remove","id":...}`), compacted on load and after a rescan.
+//! `{"op":"remove","id":...}`), compacted on load, after a rescan, and
+//! whenever the file has grown past [`COMPACT_LINES`] lines, so a long
+//! first scan of a large archive cannot leave a journal that is slow to load
+//! (the performance harness found one of about 110 MB after a 4 GiB scan).
+//! Loading streams the file and sorts once.
 
 use super::report::{list_row, ListRow, Report};
 use crate::journal::Journal;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 
 /// Newest reports kept; older ones roll off.
 pub const MAX_REPORTS: usize = 2000;
+/// The journal is rewritten (one line per kept report) once it holds more
+/// lines than this.
+pub const COMPACT_LINES: usize = 2 * MAX_REPORTS;
 pub const FILE_NAME: &str = "death-reports.jsonl";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +61,8 @@ pub struct DeathStore {
     /// Oldest first.
     pub reports: Vec<Report>,
     journal: Option<Journal>,
+    /// Lines in the journal file (as far as this store knows).
+    journal_lines: usize,
 }
 
 impl DeathStore {
@@ -65,22 +75,43 @@ impl DeathStore {
     /// compact it when it holds stale lines.
     pub fn open(dir: &Path) -> Self {
         let journal = Journal::new(dir.join(FILE_NAME));
-        let (entries, lines) = journal.read::<Entry>();
-        let mut s = DeathStore {
-            reports: Vec::new(),
-            journal: None,
-        };
-        for e in entries {
-            match e {
-                Entry::Put { report } => {
-                    s.upsert(*report);
+        // Replay the journal into a map (no per-line sort), then sort once
+        // and keep the newest MAX_REPORTS. Ties on time keep the order in
+        // which ids first appeared, as sequential upserts would.
+        let mut seq = 0u64;
+        let mut by_id: HashMap<String, (u64, Report)> = HashMap::new();
+        let lines = journal.read_each::<Entry>(|e| match e {
+            Entry::Put { report } => {
+                if report.id.is_empty() {
+                    return;
                 }
-                Entry::Remove { id } => {
-                    s.remove(&id);
+                match by_id.get_mut(&report.id) {
+                    Some((_, cur)) => {
+                        if richness(&report) > richness(cur) {
+                            *cur = *report;
+                        }
+                    }
+                    None => {
+                        seq += 1;
+                        by_id.insert(report.id.clone(), (seq, *report));
+                    }
                 }
             }
+            Entry::Remove { id } => {
+                by_id.remove(&id);
+            }
+        });
+        let mut loaded: Vec<(u64, Report)> = by_id.into_values().collect();
+        loaded.sort_by(|a, b| a.1.when().cmp(b.1.when()).then(a.0.cmp(&b.0)));
+        if loaded.len() > MAX_REPORTS {
+            let extra = loaded.len() - MAX_REPORTS;
+            loaded.drain(..extra);
         }
-        s.journal = Some(journal);
+        let mut s = DeathStore {
+            reports: loaded.into_iter().map(|(_, r)| r).collect(),
+            journal: Some(journal),
+            journal_lines: lines,
+        };
         if lines > s.reports.len() {
             s.compact();
         }
@@ -123,10 +154,18 @@ impl DeathStore {
         let id = report.id.clone();
         let out = self.upsert(report);
         if out != Upsert::Skipped {
-            if let (Some(j), Some(r)) = (&self.journal, self.get(&id)) {
-                let _ = j.append(&Entry::Put {
-                    report: Box::new(r.clone()),
-                });
+            let appended = match (&self.journal, self.get(&id)) {
+                (Some(j), Some(r)) => {
+                    let _ = j.append(&Entry::Put {
+                        report: Box::new(r.clone()),
+                    });
+                    true
+                }
+                _ => false,
+            };
+            if appended {
+                self.journal_lines += 1;
+                self.compact_if_long();
             }
         }
         out
@@ -153,13 +192,21 @@ impl DeathStore {
         if out {
             if let Some(j) = &self.journal {
                 let _ = j.append(&Entry::Remove { id: id.to_string() });
+                self.journal_lines += 1;
             }
+            self.compact_if_long();
         }
         out
     }
 
+    fn compact_if_long(&mut self) {
+        if self.journal_lines > COMPACT_LINES {
+            self.compact();
+        }
+    }
+
     /// Rewrite the file with one line per kept report.
-    pub fn compact(&self) {
+    pub fn compact(&mut self) {
         let Some(j) = &self.journal else { return };
         let entries: Vec<Entry> = self
             .reports
@@ -168,7 +215,9 @@ impl DeathStore {
                 report: Box::new(r.clone()),
             })
             .collect();
-        let _ = j.rewrite(&entries);
+        if j.rewrite(&entries).is_ok() {
+            self.journal_lines = entries.len();
+        }
     }
 
     /// Filtered rows, newest first (all of them, unpaged).

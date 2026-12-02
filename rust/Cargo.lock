@@ -1560,6 +1560,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
@@ -1665,6 +1666,16 @@ dependencies = [
  "gc-model",
  "regex",
  "serde_json",
+]
+
+[[package]]
+name = "gc-perf"
+version = "0.1.0"
+dependencies = [
+ "gc-model",
+ "gc-parse",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

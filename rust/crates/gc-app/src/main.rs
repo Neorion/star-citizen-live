@@ -5,6 +5,9 @@
 //!
 //! `--version` and `--self-check` print and exit without opening a window
 //! (see `gc_app::self_check`).
+//!
+//! `gc-app --perf-report <file.json>` runs the headless measurement mode
+//! instead of opening a window (see `gc_app::perf`).
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
@@ -20,6 +23,7 @@ use std::time::Duration;
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(2600);
 
 fn main() -> eframe::Result {
+    let t0 = std::time::Instant::now();
     if let Some(cmd) = self_check::command_from_args(std::env::args().skip(1)) {
         let mut out = std::io::stdout().lock();
         let ok = match cmd {
@@ -32,6 +36,15 @@ fn main() -> eframe::Result {
         };
         drop(out);
         std::process::exit(if ok { 0 } else { 1 });
+    }
+    let args: Vec<String> = std::env::args().collect();
+    match gc_app::perf::parse_args(&args) {
+        Ok(None) => {}
+        Ok(Some(opts)) => std::process::exit(gc_app::perf::run(t0, opts)),
+        Err(e) => {
+            eprintln!("gc-app: {e}");
+            std::process::exit(2);
+        }
     }
     let data_dir = settings::data_dir();
     let _ = std::fs::create_dir_all(&data_dir);

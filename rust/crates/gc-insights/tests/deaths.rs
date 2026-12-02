@@ -13,7 +13,7 @@ use gc_insights::deaths::signals::{
     match_signal, signal_names, split_timestamp, Collision, KillFields, Kind, Vec3,
     VehicleDestroyedFields,
 };
-use gc_insights::deaths::store::{DeathStore, Query, Upsert};
+use gc_insights::deaths::store::{DeathStore, Entry, Query, Upsert, COMPACT_LINES, MAX_REPORTS};
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -1166,6 +1166,84 @@ fn store_round_trips_through_its_file_and_a_second_scan_adds_nothing() {
     )
     .unwrap();
     assert!(DeathStore::open(dir.path()).reports.is_empty());
+}
+
+/// Report number `n`, `n` seconds into 2026.
+fn numbered(n: usize, evidence: usize) -> Report {
+    let at = format!(
+        "2026-01-{:02}T{:02}:{:02}:{:02}.000Z",
+        1 + n / 86_400,
+        n / 3600 % 24,
+        n / 60 % 60,
+        n % 60
+    );
+    let mut r = stub('x', "unconfirmed", &at, "unknown", evidence);
+    r.id = format!("{n:032x}");
+    r
+}
+
+#[test]
+fn store_journal_stays_bounded_and_reloads_the_newest() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = DeathStore::open(dir.path());
+    // A long first scan: many deaths, each written again when richer.
+    for n in 0..3 * MAX_REPORTS {
+        s.upsert_saved(numbered(n, 1));
+        s.upsert_saved(numbered(n, 2));
+    }
+    let file = dir.path().join("death-reports.jsonl");
+    let lines = std::fs::read_to_string(&file).unwrap().lines().count();
+    assert!(lines <= COMPACT_LINES, "journal has {lines} lines");
+    assert_eq!(s.reports.len(), MAX_REPORTS);
+    let loaded = DeathStore::open(dir.path());
+    assert_eq!(
+        loaded.reports, s.reports,
+        "the newest reports, oldest first"
+    );
+    assert_eq!(loaded.reports[0].id, format!("{:032x}", 2 * MAX_REPORTS));
+    assert!(loaded.reports.iter().all(|r| r.evidence.len() == 2));
+}
+
+#[test]
+fn store_open_replays_puts_updates_and_removes_like_upserts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut expected = DeathStore::memory();
+    let put = |r: Report, entries: &mut Vec<Entry>, expected: &mut DeathStore| {
+        expected.upsert(r.clone());
+        entries.push(Entry::Put {
+            report: Box::new(r),
+        });
+    };
+    // Out of time order, with richer and poorer copies, equal times and removals.
+    for n in [5usize, 1, 9, 3, 7] {
+        put(numbered(n, 1), &mut entries, &mut expected);
+    }
+    put(numbered(3, 4), &mut entries, &mut expected);
+    put(numbered(3, 0), &mut entries, &mut expected);
+    let mut twin = numbered(9, 1);
+    twin.id = "f".repeat(32);
+    put(twin, &mut entries, &mut expected);
+    expected.remove(&format!("{:032x}", 7));
+    entries.push(Entry::Remove {
+        id: format!("{:032x}", 7),
+    });
+    let mut no_id = numbered(2, 1);
+    no_id.id.clear();
+    put(no_id, &mut entries, &mut expected);
+    let body: String = entries
+        .iter()
+        .map(|e| serde_json::to_string(e).unwrap() + "\n")
+        .collect();
+    std::fs::write(dir.path().join("death-reports.jsonl"), body).unwrap();
+    let loaded = DeathStore::open(dir.path());
+    assert_eq!(loaded.reports, expected.reports);
+    // Compacted on load: one line per report.
+    let lines = std::fs::read_to_string(dir.path().join("death-reports.jsonl"))
+        .unwrap()
+        .lines()
+        .count();
+    assert_eq!(lines, expected.reports.len());
 }
 
 #[test]

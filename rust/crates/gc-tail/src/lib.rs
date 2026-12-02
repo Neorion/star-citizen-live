@@ -16,7 +16,7 @@ mod line;
 mod locate;
 mod tail;
 
-pub use archive::{ArchiveReader, READ_BUF_BYTES};
+pub use archive::{read_stats, ArchiveReader, ReadStats, READ_BUF_BYTES};
 pub use corpus::{discover_corpus, sort_oldest_first, CorpusFile, CorpusIter, CorpusOptions};
 pub use ident::{canonical_key, stat, FileId, Stat};
 pub use line::{LineSplitter, SplitLine, MAX_LINE_BYTES};

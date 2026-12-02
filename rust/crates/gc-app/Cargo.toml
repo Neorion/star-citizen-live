@@ -32,6 +32,7 @@ gc-ledger = { path = "../gc-ledger" }
 gc-screens-fleets = { path = "../gc-screens-fleets" }
 gc-screens-files = { path = "../gc-screens-files" }
 gc-update = { path = "../gc-update" }
+gc-tail = { path = "../gc-tail" }
 serde.workspace = true
 serde_json.workspace = true
 egui = "0.36"
@@ -44,9 +45,12 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 notify-rust = "4"
 
+# Process CPU, memory and read counters for the measurement mode (`perf`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
 [dev-dependencies]
 gc-parse = { path = "../gc-parse" }
-gc-tail = { path = "../gc-tail" }
 gc-store = { path = "../gc-store" }
 gc-screen = { path = "../gc-screen", features = ["testing"] }
 egui_kittest = "0.36"
