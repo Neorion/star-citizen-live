@@ -11,7 +11,9 @@ publish.workspace = true
 gc-model.workspace = true
 gc-core = { path = "../gc-core" }
 gc-screen = { path = "../gc-screen" }
+gc-ui-kit = { path = "../gc-ui-kit" }
 egui = "0.36"
+image = { version = "0.25", default-features = false, features = ["png"] }
 serde.workspace = true
 serde_json.workspace = true
 
