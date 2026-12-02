@@ -9,6 +9,9 @@ publish.workspace = true
 
 [dependencies]
 gc-model.workspace = true
+regex = "1.11"
+fancy-regex = "0.14"
+serde_json.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

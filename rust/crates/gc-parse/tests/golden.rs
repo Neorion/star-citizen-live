@@ -1,12 +1,10 @@
-//! Wave 1 gate for gc-parse. Ignored until the parser exists; the Wave 1
-//! worker removes the `#[ignore]` and makes it pass without editing goldens.
+//! Wave 1 gate for gc-parse: every fixture line must match the JS parser
 
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 
 #[test]
-#[ignore = "Wave 1: gc-parse not built yet"]
 fn every_fixture_line_matches_the_js_parser() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../golden");
     let mut fixtures: Vec<_> = fs::read_dir(root.join("fixtures"))
