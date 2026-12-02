@@ -510,8 +510,11 @@ fn fs_list_stays_inside_allowed_roots() {
         assert_eq!(err.status, 403);
     }
     // `..` cannot climb out of an allowed folder.
-    let tmp_root = l.root.parent().unwrap();
-    let inside_home = home.as_ref().is_some_and(|h| tmp_root.starts_with(h));
+    // Compare real paths: Windows runners give temp folders as 8.3 short
+    // names (`RUNNER~1`) while home is the long name.
+    let real = |p: &std::path::Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let tmp_root = real(l.root.parent().unwrap());
+    let inside_home = home.as_ref().is_some_and(|h| tmp_root.starts_with(real(h)));
     if !inside_home {
         let sneaky = l.root.join("..");
         let err = api.fs_list(&sneaky.to_string_lossy()).unwrap_err();
