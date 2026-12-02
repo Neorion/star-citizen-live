@@ -25,32 +25,84 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
         .response
 }
 
-/// A KPI tile: small caps label over a big value.
-pub fn kpi(ui: &mut Ui, label: &str, value: &str, color: Color32, note: Option<&str>) {
+/// Narrowest KPI tile content; with its 12 pt side margins a tile is 174 pt.
+pub const KPI_MIN_W: f32 = 150.0;
+const KPI_MARGIN_X: f32 = 12.0;
+
+/// A KPI tile (small caps label over a big value) for [`kpi_tiles`].
+#[derive(Debug, Clone)]
+pub struct Kpi {
+    pub label: String,
+    pub value: String,
+    pub color: Color32,
+    pub note: Option<String>,
+}
+
+impl Kpi {
+    pub fn new(label: &str, value: &str, color: Color32, note: Option<&str>) -> Self {
+        Kpi {
+            label: label.into(),
+            value: value.into(),
+            color,
+            note: note.map(str::to_string),
+        }
+    }
+}
+
+fn kpi_sized(ui: &mut Ui, content_w: f32, k: &Kpi) {
     egui::Frame::new()
         .fill(theme::WASH)
         .stroke(theme::hairline())
         .corner_radius(theme::RADIUS)
-        .inner_margin(egui::Margin::symmetric(12, 8))
+        .inner_margin(egui::Margin::symmetric(KPI_MARGIN_X as i8, 8))
         .show(ui, |ui| {
-            ui.set_min_width(150.0);
+            ui.set_min_width(content_w);
+            ui.set_max_width(content_w);
             ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(label.to_uppercase())
-                        .size(theme::HUD_SIZE)
-                        .color(theme::MUTED),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(k.label.to_uppercase())
+                            .size(theme::HUD_SIZE)
+                            .color(theme::MUTED),
+                    )
+                    .wrap(),
                 );
                 ui.label(
-                    RichText::new(value)
+                    RichText::new(&k.value)
                         .size(17.0)
                         .family(theme::medium())
-                        .color(color),
+                        .color(k.color),
                 );
-                if let Some(n) = note {
-                    ui.label(RichText::new(n).size(11.0).color(theme::FAINT));
+                if let Some(n) = &k.note {
+                    ui.add(
+                        egui::Label::new(RichText::new(n).size(11.0).color(theme::FAINT)).wrap(),
+                    );
                 }
             });
         });
+}
+
+/// How many tiles of at least [`KPI_MIN_W`] fit per row in `width`, and
+/// the content width each gets so a full row fills `width` exactly.
+pub fn kpi_layout(width: f32, gap: f32, n: usize) -> (usize, f32) {
+    let outer_min = KPI_MIN_W + 2.0 * KPI_MARGIN_X;
+    let per_row = (((width + gap) / (outer_min + gap)).floor() as usize).clamp(1, n.max(1));
+    let outer = ((width - gap * (per_row as f32 - 1.0)) / per_row as f32).max(outer_min);
+    (per_row, outer - 2.0 * KPI_MARGIN_X)
+}
+
+/// KPI tiles in rows that wrap to the available width (a Frame inside
+/// `horizontal_wrapped` does not wrap, it runs off the right edge).
+pub fn kpi_tiles(ui: &mut Ui, tiles: &[Kpi]) {
+    let gap = ui.spacing().item_spacing.x;
+    let (per_row, w) = kpi_layout(ui.available_width(), gap, tiles.len());
+    for row in tiles.chunks(per_row) {
+        ui.horizontal_top(|ui| {
+            for k in row {
+                kpi_sized(ui, w, k);
+            }
+        });
+    }
 }
 
 /// A section heading with an optional muted subtitle.

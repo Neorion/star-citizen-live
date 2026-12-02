@@ -147,7 +147,7 @@ fn home_shows_missions_and_donut_from_engine() {
     until(&mut h, "the donut legend", |h| has(h, "Completed: 1"));
     assert!(has(&h, "Abandoned: 1"));
     assert!(has(&h, "Failed: 1"));
-    assert!(has(&h, "Mission outcomes: 3 missions"));
+    assert!(has(&h, "Mission outcomes: 3 ended missions"));
     assert!(has(&h, "Missions done: 1"));
     let m = h.state().screen.model().unwrap();
     assert_eq!(m.missions, 3);

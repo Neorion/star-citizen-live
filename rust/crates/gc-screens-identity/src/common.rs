@@ -52,7 +52,12 @@ pub(crate) fn ghost(ui: &mut Ui, text: &str, enabled: bool) -> bool {
 }
 
 pub(crate) fn error(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::HOSTILE));
+    ui.add(egui::Label::new(RichText::new(text).color(theme::HOSTILE)).wrap());
+}
+
+/// A wrapped warning line (a service is down, not a mistake of the user's).
+pub(crate) fn warning(ui: &mut Ui, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).color(theme::WARNING)).wrap());
 }
 
 pub(crate) fn notice(ui: &mut Ui, text: &str) {

@@ -399,6 +399,47 @@ impl Screen for ActiveProbe {
     }
 }
 
+/// A tab whose last row sits at the very bottom of its area.
+struct FillsHeight;
+
+impl Screen for FillsHeight {
+    fn id(&self) -> &str {
+        "tall"
+    }
+    fn title(&self) -> &str {
+        "Tall"
+    }
+    fn show(&mut self, ui: &mut egui::Ui, _cx: &mut Cx<'_>) {
+        ui.add_space((ui.available_height() - 24.0).max(0.0));
+        ui.label("last row");
+    }
+}
+
+#[test]
+fn dock_never_covers_the_content() {
+    let mut r = Registry::default();
+    r.tab(0, FillsHeight);
+    r.chrome(Slot::Dock, ActiveProbe);
+    let mut e = Env::new(r);
+    e.h.run();
+    let row = e.h.get_by_label("last row").rect();
+    let dock = e.h.get_by_label("active:[tall]").rect();
+    assert!(
+        row.bottom() <= dock.top(),
+        "content row {row:?} runs under the dock {dock:?}"
+    );
+    // The strip is as tall as what it holds and shows all of it.
+    assert!(dock.bottom() <= 800.0, "dock {dock:?} runs off the window");
+    assert!(
+        dock.top() >= 800.0 - 60.0,
+        "dock {dock:?} is taller than its content"
+    );
+    assert!(
+        dock.right() >= 1200.0 - 40.0,
+        "dock {dock:?} is not right-aligned"
+    );
+}
+
 #[test]
 fn screens_are_told_the_active_tab() {
     let mut r = Registry::default();
@@ -482,4 +523,36 @@ fn update_prompt_installs_only_on_click() {
     assert_eq!(e.host_cmds(), ["install-update"]);
     e.send(AppEvent::UpdateInstalling);
     assert!(e.shell().update_installing());
+}
+
+/// A banner with nothing to say (no broadcasts), like BroadcastBanner.
+struct QuietBanner;
+
+impl Screen for QuietBanner {
+    fn id(&self) -> &str {
+        "quiet"
+    }
+    fn title(&self) -> &str {
+        "Quiet"
+    }
+    fn show(&mut self, _ui: &mut egui::Ui, _cx: &mut Cx<'_>) {}
+}
+
+#[test]
+fn an_empty_banner_takes_no_room() {
+    let tab_top = |banner: bool| {
+        let mut r = Registry::default();
+        r.tab(0, TestScreen::new("home", "Home", ScreenClass::Local));
+        if banner {
+            r.chrome(Slot::Banner, QuietBanner);
+        }
+        let mut e = Env::new(r);
+        e.h.run();
+        e.h.get_by_label("Home").rect().top()
+    };
+    let (without, with) = (tab_top(false), tab_top(true));
+    assert!(
+        (with - without).abs() < 0.5,
+        "an empty banner pushed the tabs down from {without} to {with}"
+    );
 }

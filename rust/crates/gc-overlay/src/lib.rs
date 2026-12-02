@@ -16,6 +16,7 @@ use std::collections::VecDeque;
 
 use egui::{vec2, Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui, ViewportBuilder};
 use gc_model::{BusMessage, Counts, ParsedLine};
+use gc_ui_kit::names::friendly_entity;
 use gc_ui_kit::theme;
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,10 @@ pub const SPEC: &str = "docs/port-specs/overlay-capture.md";
 pub const DEFAULT_SIZE: [f32; 2] = [300.0, 420.0];
 /// Most lines kept per list.
 pub const MAX_LINES: usize = 6;
+/// Longest name shown in a list line before it is cut with an ellipsis.
+pub const MAX_NAME_CHARS: usize = 24;
+/// A corpse line this soon after the player was killed is the same death.
+const SAME_DEATH_SECS: u32 = 15;
 
 /// Where the overlay window sits; persist it as JSON between runs.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -119,6 +124,13 @@ pub struct OverlayModel {
     pub archive: Option<(u32, u32)>,
     /// Raw timestamp of the latest `session:start`.
     pub session_started: Option<String>,
+    /// The signed-in player's handle (`player:login`, or set by the host
+    /// with [`OverlayModel::set_player`]). A kill whose victim is this
+    /// player is a death, as the JS feed labels it (`involves: 'death'`).
+    pub player: Option<String>,
+    /// Clock seconds of the last death by a kill (to fold the corpse line
+    /// that follows it into the same death).
+    last_killed_at: Option<u32>,
 }
 
 fn push(list: &mut VecDeque<String>, line: String) {
@@ -131,6 +143,26 @@ fn short_time(ts: Option<&str>) -> String {
     ts.and_then(|t| t.split('T').nth(1))
         .map(|t| t.chars().take(8).collect())
         .unwrap_or_default()
+}
+
+/// Seconds into the day of a raw log stamp.
+fn clock_secs(ts: Option<&str>) -> Option<u32> {
+    let t = short_time(ts);
+    let mut it = t.split(':').map(|x| x.parse::<u32>().ok());
+    Some(it.next()?? * 3600 + it.next()?? * 60 + it.next()??)
+}
+
+/// A friendly, length-capped name for a list line: instance ids dropped
+/// (`gc_ui_kit::names`), then cut at [`MAX_NAME_CHARS`] with an ellipsis.
+pub fn short_name(raw: &str) -> String {
+    let n = friendly_entity(raw);
+    if n.chars().count() <= MAX_NAME_CHARS {
+        return n;
+    }
+    let mut out: String = n.chars().take(MAX_NAME_CHARS - 1).collect();
+    out.truncate(out.trim_end().len());
+    out.push('\u{2026}');
+    out
 }
 
 fn with_time(ts: Option<&str>, text: String) -> String {
@@ -158,19 +190,47 @@ impl OverlayModel {
         }
     }
 
+    /// Set the player's handle when the host knows it (the log's login line
+    /// may have been read before the overlay started). Empty clears it.
+    pub fn set_player(&mut self, handle: Option<&str>) {
+        self.player = handle.filter(|h| !h.is_empty()).map(str::to_string);
+    }
+
     fn apply_line(&mut self, l: &ParsedLine) {
         let ts = l.timestamp.as_deref();
         match l.kind.as_str() {
+            "player:login" => self.set_player(l.str_field("handle")),
             "kill" => {
-                self.live_kills += 1;
                 let killer = l.str_field("killer").unwrap_or("?");
                 let victim = l.str_field("victim").unwrap_or("?");
-                push(
-                    &mut self.kills,
-                    with_time(ts, format!("{killer} > {victim}")),
-                );
+                if self.player.as_deref() == Some(victim) {
+                    // The player was killed: a death, not a kill.
+                    self.last_killed_at = clock_secs(ts);
+                    push(
+                        &mut self.deaths,
+                        with_time(ts, format!("Killed by {}", short_name(killer))),
+                    );
+                } else {
+                    self.live_kills += 1;
+                    push(
+                        &mut self.kills,
+                        with_time(
+                            ts,
+                            format!("{} > {}", short_name(killer), short_name(victim)),
+                        ),
+                    );
+                }
             }
-            "player:death" => push(&mut self.deaths, with_time(ts, "Death".to_string())),
+            "player:death" => {
+                // The corpse line right after a kill is that same death.
+                let same = match (self.last_killed_at, clock_secs(ts)) {
+                    (Some(a), Some(b)) => b >= a && b - a <= SAME_DEATH_SECS,
+                    _ => false,
+                };
+                if !same {
+                    push(&mut self.deaths, with_time(ts, "Died".to_string()));
+                }
+            }
             "mission:end" => {
                 let outcome = l.str_field("completionType").unwrap_or("?");
                 let id: String = l
@@ -272,9 +332,16 @@ pub fn show(root: &mut Ui, model: &OverlayModel, interactive: bool) -> Vec<Overl
                     stat(ui, model.counts.sessions, "sessions");
                 });
                 ui.add_space(6.0);
-                section(ui, "Kills", &model.kills, theme::FRIENDLY);
-                section(ui, "Deaths", &model.deaths, theme::HOSTILE);
-                section(ui, "Missions", &model.missions, theme::ACCENT_INK);
+                // Lists scroll above a footer that always stays in view.
+                let footer_h = ui.text_style_height(&egui::TextStyle::Small) + 6.0;
+                egui::ScrollArea::vertical()
+                    .max_height((ui.available_height() - footer_h).max(40.0))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        section(ui, "Kills", &model.kills, theme::FRIENDLY);
+                        section(ui, "Deaths", &model.deaths, theme::HOSTILE);
+                        section(ui, "Missions", &model.missions, theme::ACCENT_INK);
+                    });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     let color = if model.log_open {
                         theme::SUCCESS
@@ -417,6 +484,83 @@ mod tests {
         assert_eq!(m.status_line(), "Syncing history 1/4");
         m.apply(&BusMessage::ArchiveProgress { done: 4, total: 4 });
         assert_eq!(m.status_line(), "Log live");
+    }
+
+    #[test]
+    fn kills_of_the_player_are_deaths() {
+        let mut m = OverlayModel::default();
+        m.apply(&BusMessage::LiveEvent(line(
+            "player:login",
+            "2026-01-02T03:00:00.000Z",
+            json!({"handle": "TestPilot"}),
+        )));
+        m.apply(&kill("Outlaw-Joe", "TestPilot"));
+        m.apply(&kill(
+            "TestPilot",
+            "PU_Human-NineTails-Gunner-Male-Light_01_5616254923321",
+        ));
+        assert_eq!(m.live_kills, 1);
+        assert_eq!(m.deaths.len(), 1);
+        assert_eq!(m.deaths[0], "03:04:05  Killed by Outlaw-Joe");
+        assert_eq!(m.kills[0], "03:04:05  TestPilot > Nine Tails Gunner (NPC)");
+        // The corpse line seconds later is the same death.
+        m.apply(&BusMessage::LiveEvent(line(
+            "player:death",
+            "2026-01-02T03:04:09.000Z",
+            json!({}),
+        )));
+        assert_eq!(m.deaths.len(), 1);
+        // A corpse line on its own is a death.
+        m.apply(&BusMessage::LiveEvent(line(
+            "player:death",
+            "2026-01-02T04:00:00.000Z",
+            json!({}),
+        )));
+        assert_eq!(m.deaths.len(), 2);
+        // Without a known player, a kill stays a kill.
+        let mut n = OverlayModel::default();
+        n.apply(&kill("Outlaw-Joe", "TestPilot"));
+        assert_eq!((n.kills.len(), n.deaths.len()), (1, 0));
+        n.set_player(Some("TestPilot"));
+        n.apply(&kill("Outlaw-Joe", "TestPilot"));
+        assert_eq!(n.deaths.len(), 1);
+    }
+
+    #[test]
+    fn short_names_are_capped() {
+        assert_eq!(short_name("Outlaw-Joe"), "Outlaw-Joe");
+        assert_eq!(
+            short_name("BEHR_LaserCannon_S5_9796670561043"),
+            "Laser Cannon S5"
+        );
+        assert!(short_name("AVeryLongPlayerHandleThatGoesOnAndOn").ends_with('\u{2026}'));
+        assert_eq!(
+            short_name("AVeryLongPlayerHandleThatGoesOnAndOn")
+                .chars()
+                .count(),
+            MAX_NAME_CHARS
+        );
+    }
+
+    #[test]
+    fn full_lists_keep_the_footer_in_view() {
+        let mut h = harness();
+        for i in 0..MAX_LINES {
+            h.state_mut().apply(&kill("Alpha", &format!("Bravo{i}")));
+            h.state_mut().apply(&BusMessage::LiveEvent(line(
+                "player:death",
+                &format!("2026-01-02T0{i}:00:00.000Z"),
+                json!({}),
+            )));
+            h.state_mut().apply(&BusMessage::LiveEvent(line(
+                "mission:end",
+                "2026-01-02T03:04:05.000Z",
+                json!({"completionType": "Fail", "missionId": format!("m{i}")}),
+            )));
+        }
+        h.run_steps(3);
+        let footer = h.get_by_label("Log not found").rect();
+        assert!(footer.bottom() <= 420.0, "footer at {footer:?}");
     }
 
     fn harness() -> Harness<'static, OverlayModel> {

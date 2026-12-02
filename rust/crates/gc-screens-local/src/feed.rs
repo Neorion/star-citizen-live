@@ -12,9 +12,10 @@ use crate::rules::{self, Rule};
 use crate::widgets::{chip_row, short_time, sub};
 use gc_model::{BusMessage, LocalApi, ParsedLine};
 use gc_screen::{Cx, Gates, Prefs, Screen, ScreenClass};
+use gc_ui_kit::names::friendly_text;
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{
-    badge, pill, secondary_button, Column, ColumnWidth, DataTable, TableState,
+    badge, mono_column_width, pill, secondary_button, Column, ColumnWidth, DataTable, TableState,
 };
 use regex::Regex;
 use serde_json::Value;
@@ -517,11 +518,12 @@ impl FeedScreen {
                     idx: index.get(it.id.as_str()).copied().unwrap_or(0),
                     time: short_time(&it.ts),
                     label: it.label.clone(),
-                    who: it.who.clone().unwrap_or_default(),
+                    who: it.who.as_deref().map(friendly_text).unwrap_or_default(),
+                    // Raw lines: the original Game.log line, ids and all.
                     text: if self.raw && !raw.is_empty() {
                         raw.to_string()
                     } else {
-                        it.body.clone()
+                        friendly_text(&it.body)
                     },
                     from: it.prov_label.clone(),
                     hit: rules::hits(&self.active_rules, raw),
@@ -561,7 +563,7 @@ impl FeedScreen {
                     pill(ui, "live", theme::ACCENT_INK);
                 }
             });
-            ui.label(&it.body);
+            ui.label(friendly_text(&it.body));
             ui.horizontal_wrapped(|ui| {
                 for (kind, label, value) in &it.badges {
                     let color = match kind.as_str() {
@@ -786,7 +788,12 @@ impl Screen for FeedScreen {
             return;
         }
         let cols = [
-            Column::new("Time", ColumnWidth::Fixed(78.0), |r: &Row| r.time.clone()).mono(),
+            Column::new(
+                "Time",
+                ColumnWidth::Fixed(mono_column_width(ui, "00:00:00")),
+                |r: &Row| r.time.clone(),
+            )
+            .mono(),
             Column::new("Event", ColumnWidth::Fixed(120.0), |r: &Row| {
                 r.label.clone()
             })
@@ -845,6 +852,58 @@ mod tests {
         f.keywords.clear();
         f.categories = Some(["chat".to_string()].into_iter().collect());
         assert_eq!(filter_live_feed(&items, &f).len(), 1);
+    }
+
+    #[test]
+    fn rows_show_friendly_names_and_raw_toggle_keeps_the_line() {
+        let raw = "<2026-01-01T09:28:32Z> [Notice] <Actor Death> CActor::Kill: \
+                   'PU_Human-NineTails-Gunner-Male-Light_01_5616254923321' [1] ...";
+        let it = FeedItem {
+            id: "k1".into(),
+            ts: "2026-01-01T09:28:32Z".into(),
+            category: "combat".into(),
+            source: "local".into(),
+            body: "TestPilot killed PU_Human-NineTails-Gunner-Male-Light_01_5616254923321 \
+                   with BEHR_LaserCannon_S5_9796670561043"
+                .into(),
+            raw: Some(raw.into()),
+            ..Default::default()
+        };
+        let mut f = FeedScreen::new();
+        f.data = Some(FeedData {
+            items: vec![it],
+            ..Default::default()
+        });
+        f.rebuild(&None);
+        assert_eq!(f.rows[0].time, "09:28:32");
+        assert_eq!(
+            f.rows[0].text,
+            "TestPilot killed Nine Tails Gunner (NPC) with Laser Cannon S5"
+        );
+        f.raw = true;
+        f.rebuild(&None);
+        assert_eq!(f.rows[0].text, raw);
+    }
+
+    #[test]
+    fn time_column_fits_hh_mm_ss() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        ctx.run_ui(Default::default(), |_| {})
+            .textures_delta
+            .clear();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let w = mono_column_width(ui, "00:00:00");
+            let text = ui
+                .painter()
+                .layout_no_wrap("09:28:32".into(), egui::FontId::monospace(12.5), theme::INK)
+                .size()
+                .x;
+            // Cell = width minus 10 pt padding each side.
+            assert!(w - 20.0 >= text, "{w} too narrow for {text}");
+            assert!(w > 78.0 || text + 20.0 <= 78.0);
+        });
+        out.textures_delta.clear();
     }
 
     #[test]

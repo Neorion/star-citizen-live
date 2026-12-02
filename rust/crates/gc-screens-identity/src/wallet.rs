@@ -89,6 +89,40 @@ pub fn tx_list(payload: &Value) -> Vec<Value> {
     Vec::new()
 }
 
+/// A plain message for a failed wallet request, plus the raw reason as a
+/// detail when it adds anything. The sidecar answers `fetch failed`, a
+/// connection error or a 502/503/504 when the Bitcoin service (Hub) is
+/// down or unreachable.
+pub(crate) fn wallet_error_message(e: &gc_model::ApiError) -> (String, Option<String>) {
+    let raw = err_text(e);
+    let lower = raw.to_ascii_lowercase();
+    let unreachable = matches!(e.status, 0 | 502..=504)
+        || [
+            "fetch failed",
+            "econnrefused",
+            "enotfound",
+            "etimedout",
+            "timeout",
+            "timed out",
+            "socket hang up",
+            "unreachable",
+            "not running",
+        ]
+        .iter()
+        .any(|k| lower.contains(k));
+    let msg = if unreachable {
+        "The Bitcoin wallet service (Hub) is offline or unreachable, so the balance \
+         and history can't load right now. Your funds are not affected."
+            .to_string()
+    } else if matches!(e.status, 401 | 403) {
+        "The wallet service refused the request. Unlock your identity, then retry.".to_string()
+    } else {
+        "The wallet could not load right now.".to_string()
+    };
+    let detail = (!raw.is_empty() && raw != msg).then_some(raw);
+    (msg, detail)
+}
+
 impl WalletTab {
     pub fn new(keys: Arc<Keys>) -> Self {
         WalletTab {
@@ -190,11 +224,26 @@ impl WalletTab {
                     self.refresh_all();
                 }
             });
-            for e in [self.status.error(), self.summary.error()]
+            // One plain message for the wallet service being unreachable,
+            // whichever request failed, with a retry; the raw reason only
+            // as a muted detail.
+            let failed: Vec<&gc_model::ApiError> = [self.status.error(), self.summary.error()]
                 .into_iter()
                 .flatten()
-            {
-                common::error(ui, &err_text(e));
+                .collect();
+            if let Some(e) = failed.first() {
+                let (msg, detail) = wallet_error_message(e);
+                ui.add_space(4.0);
+                common::warning(ui, &msg);
+                ui.horizontal(|ui| {
+                    if secondary(ui, "Retry", true) {
+                        self.refresh_all();
+                    }
+                    if let Some(d) = detail {
+                        muted(ui, &format!("Details: {d}"));
+                    }
+                });
+                ui.add_space(4.0);
             }
             ui.label(
                 RichText::new(
@@ -443,7 +492,14 @@ impl Screen for WalletTab {
                     self.summary.refresh();
                     self.txs.refresh();
                 }
-                Err(e) => self.error = Some(err_text(&e)),
+                Err(e) => {
+                    let (msg, detail) = wallet_error_message(&e);
+                    let why = match detail {
+                        Some(d) if !msg.contains("unreachable") => d,
+                        _ => msg,
+                    };
+                    self.error = Some(format!("Not sent. {why}"));
+                }
             }
         }
         if self.xpub.is_some() {
@@ -474,7 +530,8 @@ impl Screen for WalletTab {
                         .insert(id, Ok(gc_screen::data(&v).clone()));
                 }
                 Some(Err(e)) => {
-                    self.group_wallets.insert(id, Err(err_text(&e)));
+                    self.group_wallets
+                        .insert(id, Err(wallet_error_message(&e).0));
                 }
             }
         }

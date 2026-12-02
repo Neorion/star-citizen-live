@@ -8,7 +8,7 @@
 
 use crate::overlay_view::{overlay_id, SharedOverlay};
 use crate::settings::AppSettings;
-use egui::{Align, Align2, Layout, RichText, Ui};
+use egui::{Align, Layout, RichText, Ui};
 use gc_model::{BusMessage, Counts, LocalApi};
 use gc_overlay::{OverlayAction, OverlayPlacement};
 use gc_screen::{
@@ -241,6 +241,8 @@ fn shows(s: &dyn Screen, g: &Gates) -> bool {
 
 pub struct Shell {
     screens: Screens,
+    /// The banner strip drew something last frame (it keeps a frame then).
+    banner_drawn: bool,
     st: CxState,
     events: Receiver<AppEvent>,
     host: Sender<HostCmd>,
@@ -308,6 +310,7 @@ impl Shell {
             gc_update::Status::Off
         };
         Shell {
+            banner_drawn: false,
             screens: Screens {
                 tabs,
                 settings: settings_s,
@@ -860,8 +863,10 @@ impl Shell {
             self.banner(ui, now);
             self.tab_strip(ui);
             self.st.active_tab = self.active_tab();
+            // The dock is a bottom panel laid out before the content, so the
+            // content ends above it and the button never covers rows.
+            self.dock(ui, now);
             self.content(ui, now);
-            self.dock(&ctx, now);
             self.settings_modal(&ctx, now);
         }
         self.toasts.show(&ctx);
@@ -971,14 +976,32 @@ impl Shell {
             return;
         }
         let (screens, st) = (&mut self.screens, &mut self.st);
-        egui::Panel::top("gc-banner").show(ui, |ui| {
-            for (slot, s) in screens.chrome.iter_mut() {
-                if *slot == Slot::Banner && shows(s.as_ref(), &g) {
-                    let mut cx = st.cx(now);
-                    s.show(ui, &mut cx);
+        // With nothing to show (no broadcasts) the strip collapses to zero
+        // height instead of leaving an empty framed band under the header.
+        let had = self.banner_drawn;
+        let mut panel = egui::Panel::top("gc-banner");
+        if !had {
+            panel = panel
+                .frame(egui::Frame::NONE)
+                .min_size(0.0)
+                .show_separator_line(false);
+        }
+        let drawn = panel
+            .show(ui, |ui| {
+                let top = ui.cursor().top();
+                for (slot, s) in screens.chrome.iter_mut() {
+                    if *slot == Slot::Banner && shows(s.as_ref(), &g) {
+                        let mut cx = st.cx(now);
+                        s.show(ui, &mut cx);
+                    }
                 }
-            }
-        });
+                ui.cursor().top() > top + 0.5
+            })
+            .inner;
+        if drawn != had {
+            self.banner_drawn = drawn;
+            ui.ctx().request_repaint();
+        }
     }
 
     fn tab_strip(&mut self, ui: &mut Ui) {
@@ -1052,7 +1075,7 @@ impl Shell {
         }
     }
 
-    fn dock(&mut self, ctx: &egui::Context, now: Instant) {
+    fn dock(&mut self, ui: &mut Ui, now: Instant) {
         let g = self.st.gates.clone();
         if !self
             .screens
@@ -1063,15 +1086,36 @@ impl Shell {
             return;
         }
         let (screens, st) = (&mut self.screens, &mut self.st);
-        egui::Area::new(egui::Id::new("gc-dock"))
-            .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -16.0))
-            .show(ctx, |ui| {
-                for (slot, s) in screens.chrome.iter_mut() {
-                    if *slot == Slot::Dock && shows(s.as_ref(), &g) {
-                        let mut cx = st.cx(now);
-                        s.show(ui, &mut cx);
-                    }
-                }
+        egui::Panel::bottom("gc-dock")
+            .resizable(false)
+            .show_separator_line(true)
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                // Right-aligned and at most 420 pt wide, like the old corner
+                // widget, but in its own strip under the content. Top-down:
+                // a right-to-left row here was bottom-aligned to the whole
+                // window and pushed the button off its lower edge.
+                let w = (ui.available_width() - 8.0).clamp(0.0, 420.0);
+                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            ui.add_space(8.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(w, 0.0),
+                                egui::Layout::top_down(egui::Align::Max),
+                                |ui| {
+                                    for (slot, s) in screens.chrome.iter_mut() {
+                                        if *slot == Slot::Dock && shows(s.as_ref(), &g) {
+                                            let mut cx = st.cx(now);
+                                            s.show(ui, &mut cx);
+                                        }
+                                    }
+                                },
+                            );
+                        });
+                    });
+                });
+                ui.add_space(4.0);
             });
     }
 
@@ -1171,6 +1215,9 @@ impl Shell {
                 .small()
                 .color(theme::DIM),
         );
+        if let Some(hint) = files_hint(self.gates()) {
+            ui.label(RichText::new(hint).small().color(theme::WARNING));
+        }
         let mut off = self.st.prefs.bool("offlineMode");
         if ui.checkbox(&mut off, "Offline Mode").changed() {
             self.st.prefs.set("offlineMode", Value::Bool(off));
@@ -1526,5 +1573,59 @@ mod tests {
         assert!(!is_safe_https("file:///etc/passwd"));
         assert!(!is_safe_https("https://a.example/ b"));
         assert!(!is_safe_https("javascript:alert(1)"));
+    }
+}
+
+/// Why the Files tab is hidden while Advanced mode is on, or `None` when it
+/// shows (or Advanced mode is off, where the tab is hidden on purpose).
+/// Mirrors `documentsVisible()`: advanced, not offline, sidecar up and
+/// `runtime.documents.enable === true`.
+pub(crate) fn files_hint(g: &Gates) -> Option<&'static str> {
+    if !g.advanced {
+        return None;
+    }
+    if g.offline {
+        return Some("Files is hidden while Offline Mode is on.");
+    }
+    if !g.sidecar_up {
+        return Some("Files needs the local service (sidecar) running.");
+    }
+    if !g.feature("documents") {
+        return Some(
+            "Files needs Document Exchange on: start the app with SC_DOCUMENTS=1, \
+             or set documents.enable in settings/local.js, then restart.",
+        );
+    }
+    None
+}
+
+#[cfg(test)]
+mod files_hint_tests {
+    use super::*;
+
+    fn gates(advanced: bool, offline: bool, up: bool, docs: bool) -> Gates {
+        let mut g = Gates {
+            advanced,
+            offline,
+            sidecar_up: up,
+            ..Default::default()
+        };
+        g.features.insert("documents".into(), docs);
+        g
+    }
+
+    #[test]
+    fn says_why_files_is_hidden() {
+        assert_eq!(files_hint(&gates(false, false, false, false)), None);
+        assert_eq!(files_hint(&gates(true, false, true, true)), None);
+        assert!(files_hint(&gates(true, true, true, true))
+            .unwrap()
+            .contains("Offline"));
+        assert!(files_hint(&gates(true, false, false, true))
+            .unwrap()
+            .contains("sidecar"));
+        assert!(files_hint(&gates(true, false, true, false))
+            .unwrap()
+            .contains("SC_DOCUMENTS=1"));
     }
 }

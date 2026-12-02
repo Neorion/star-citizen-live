@@ -7,7 +7,7 @@ use crate::mining::{
     compute, reference, Combine, Input, LaserSlot, ModuleSlot, Options, Outcome, Reference, Rock,
     TipKind, Verdict,
 };
-use crate::widgets::{cell, chip, fmt_num, heading, kpi, note};
+use crate::widgets::{cell, chip, fmt_num, heading, kpi_tiles, note, Kpi};
 use egui::{RichText, Ui};
 use gc_screen::{Cx, Screen};
 use gc_ui_kit::theme;
@@ -65,6 +65,10 @@ impl Default for MiningState {
         }
     }
 }
+
+/// Below this width the rock and loadout panels stack instead of sitting
+/// side by side.
+const TWO_COLUMNS_MIN_W: f32 = 860.0;
 
 fn num(s: &str) -> f64 {
     crate::parse::js_parse_float(s)
@@ -246,10 +250,13 @@ impl MiningScreen {
                 ];
                 for (label, unit, v) in rows {
                     let l = ui.label(label);
-                    ui.add(
+                    // Sized, not just desired: a Grid cell remembers its
+                    // first-frame width, which left these fields ~40 pt wide.
+                    ui.add_sized(
+                        [110.0, ui.spacing().interact_size.y],
                         egui::TextEdit::singleline(v)
                             .hint_text("0")
-                            .desired_width(110.0),
+                            .vertical_align(egui::Align::Center),
                     )
                     .labelled_by(l.id);
                     ui.label(RichText::new(unit).color(theme::MUTED));
@@ -345,7 +352,7 @@ impl MiningScreen {
                         let cur = r.laser(&m.head).map_or(m.head.as_str(), |h| short(&h.name));
                         egui::ComboBox::from_id_salt(("mining-head", i))
                             .selected_text(cur)
-                            .width(260.0)
+                            .width(ui.available_width().clamp(120.0, 260.0))
                             .show_ui(ui, |ui| {
                                 for h in &heads {
                                     let res = if h.resistance != 0.0 {
@@ -365,7 +372,7 @@ impl MiningScreen {
                     let Some(head) = r.laser(&m.head) else {
                         return;
                     };
-                    ui.label(
+                    ui.add(egui::Label::new(
                         RichText::new(format!(
                             "power {}\u{2013}{} MW \u{b7} resistance {}% \u{b7} instability {}% \u{b7} {} module slot{}",
                             fmt_num(head.power.min, 1),
@@ -377,7 +384,7 @@ impl MiningScreen {
                         ))
                         .size(11.5)
                         .color(theme::MUTED),
-                    );
+                    ).wrap());
                     for (k, slot) in m.modules.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
                             let cur = slot
@@ -386,7 +393,7 @@ impl MiningScreen {
                                 .map_or("\u{2014} empty slot \u{2014}", |x| short(&x.name));
                             egui::ComboBox::from_id_salt(("mining-mod", i, k))
                                 .selected_text(cur)
-                                .width(260.0)
+                                .width(ui.available_width().clamp(120.0, 260.0))
                                 .show_ui(ui, |ui| {
                                     if ui.selectable_label(slot.is_none(), "\u{2014} empty slot \u{2014}").clicked() {
                                         *slot = None;
@@ -536,59 +543,57 @@ impl MiningScreen {
             });
         ui.add_space(6.0);
         let rock_res = num(&self.state.rock.resistance);
-        ui.horizontal_wrapped(|ui| {
-            kpi(
-                ui,
-                "Power needed",
-                &fmt_num(o.p_need, 0),
-                theme::INK_STRONG,
-                Some("MW at the cracking point"),
-            );
-            kpi(
-                ui,
-                "Power available",
-                &fmt_num(o.p_available, 0),
-                theme::INK_STRONG,
-                Some("MW \u{b7} all heads, modules counted"),
-            );
-            let (res_note, res_color) = if o.r_eff <= rock_res {
-                ("after your modifiers", theme::INK_STRONG)
-            } else {
-                ("your kit raises it", theme::WARNING)
-            };
-            kpi(
-                ui,
-                "Effective resistance",
-                &format!("{} %", fmt_num(o.r_eff, 1)),
-                res_color,
-                Some(res_note),
-            );
-            kpi(
-                ui,
-                "Max mass at this resistance",
-                &o.mass_max.map_or("\u{2014}".into(), |m| fmt_num(m, 0)),
-                theme::INK_STRONG,
-                Some("kg \u{b7} full throttle, no margin"),
-            );
-            let ic = match o.i_band {
-                "high" => theme::HOSTILE,
-                "mid" => theme::WARNING,
-                _ => theme::SUCCESS,
-            };
-            kpi(
-                ui,
-                "Instability",
-                &format!("{} %", fmt_num(o.i_eff, 1)),
-                ic,
-                Some("effective \u{b7} advisory only"),
-            );
-        });
+        let (res_note, res_color) = if o.r_eff <= rock_res {
+            ("after your modifiers", theme::INK_STRONG)
+        } else {
+            ("your kit raises it", theme::WARNING)
+        };
+        let ic = match o.i_band {
+            "high" => theme::HOSTILE,
+            "mid" => theme::WARNING,
+            _ => theme::SUCCESS,
+        };
+        kpi_tiles(
+            ui,
+            &[
+                Kpi::new(
+                    "Power needed",
+                    &fmt_num(o.p_need, 0),
+                    theme::INK_STRONG,
+                    Some("MW at the cracking point"),
+                ),
+                Kpi::new(
+                    "Power available",
+                    &fmt_num(o.p_available, 0),
+                    theme::INK_STRONG,
+                    Some("MW \u{b7} all heads, modules counted"),
+                ),
+                Kpi::new(
+                    "Effective resistance",
+                    &format!("{} %", fmt_num(o.r_eff, 1)),
+                    res_color,
+                    Some(res_note),
+                ),
+                Kpi::new(
+                    "Max mass at this resistance",
+                    &o.mass_max.map_or("\u{2014}".into(), |m| fmt_num(m, 0)),
+                    theme::INK_STRONG,
+                    Some("kg \u{b7} full throttle, no margin"),
+                ),
+                Kpi::new(
+                    "Instability",
+                    &format!("{} %", fmt_num(o.i_eff, 1)),
+                    ic,
+                    Some("effective \u{b7} advisory only"),
+                ),
+            ],
+        );
         if !o.per_laser.is_empty() {
             ui.add_space(6.0);
             let limit = 100.0 - f64::from(margin);
             for l in &o.per_laser {
-                ui.horizontal(|ui| {
-                    cell(ui, 260.0, 22.0, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    cell(ui, ui.available_width().min(260.0), 22.0, |ui| {
                         ui.label(short(&l.name));
                         ui.label(
                             RichText::new(format!(
@@ -619,7 +624,7 @@ impl MiningScreen {
                     };
                     ui.add(
                         egui::ProgressBar::new((t / 100.0).clamp(0.0, 1.0) as f32)
-                            .desired_width(220.0)
+                            .desired_width(ui.available_width().clamp(80.0, 220.0))
                             .fill(c)
                             .text(text),
                     );
@@ -720,12 +725,21 @@ impl Screen for MiningScreen {
             .id_salt("mining")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.columns(2, |cols| {
-                    self.rock_panel(&mut cols[0]);
-                    cols[0].add_space(8.0);
-                    self.result_panel(&mut cols[0]);
-                    self.loadout_panel(&mut cols[1]);
-                });
+                if ui.available_width() >= TWO_COLUMNS_MIN_W {
+                    ui.columns(2, |cols| {
+                        self.rock_panel(&mut cols[0]);
+                        cols[0].add_space(8.0);
+                        self.result_panel(&mut cols[0]);
+                        self.loadout_panel(&mut cols[1]);
+                    });
+                } else {
+                    // Narrow window: one column, rock and result first.
+                    self.rock_panel(ui);
+                    ui.add_space(8.0);
+                    self.result_panel(ui);
+                    ui.add_space(8.0);
+                    self.loadout_panel(ui);
+                }
                 ui.add_space(10.0);
                 note(
                     ui,

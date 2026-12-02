@@ -1275,10 +1275,17 @@ impl Screen for FleetScreen {
                 if wide {
                     ui.horizontal_top(|ui| {
                         let h = ui.available_height().max(200.0);
-                        ui.allocate_ui(Vec2::new(320.0, h), |ui| {
-                            ui.set_width(320.0);
-                            self.list_panel(ui, cx);
-                        });
+                        // Top-down: allocate_ui alone inherits the row's
+                        // left-to-right layout and put the panel body beside
+                        // its title.
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(320.0, h),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(320.0);
+                                self.list_panel(ui, cx);
+                            },
+                        );
                         ui.vertical(|ui| self.detail_panel(ui, cx));
                     });
                 } else {

@@ -303,6 +303,63 @@ fn wallet_send_confirms_before_posting() {
     assert_eq!(body["xpub"], expected()["xpub"]);
 }
 
+#[test]
+fn wallet_explains_an_unreachable_hub_and_retries() {
+    let d = dir_with_identity();
+    let fake = FakeTransport::new();
+    for route in ["status", "wallet"] {
+        fake.on(
+            &format!("GET {P}/bitcoin/{route}"),
+            502,
+            json!({ "error": "fetch failed" }),
+        );
+    }
+    let mut g = signed_in();
+    g.features.insert("wallet".into(), true);
+    let mut h = harness(WalletTab::new(keys_in(d.path())), &fake, g);
+    wait_label(&mut h, "Retry");
+    h.get_by_label_contains("wallet service (Hub) is offline or unreachable");
+    h.get_by_label("Details: fetch failed");
+    // One message, not one per failed request.
+    assert_eq!(
+        h.query_all_by_label_contains("offline or unreachable")
+            .count(),
+        1
+    );
+    let before = fake
+        .requests()
+        .iter()
+        .filter(|r| r.0 == "GET" && r.1.ends_with("/bitcoin/status"))
+        .count();
+    click(&mut h, "Retry");
+    settle(&mut h, "a fresh status request", |_| {
+        fake.requests()
+            .iter()
+            .filter(|r| r.0 == "GET" && r.1.ends_with("/bitcoin/status"))
+            .count()
+            > before
+    });
+}
+
+#[test]
+fn wallet_error_messages_are_plain() {
+    use crate::wallet::wallet_error_message;
+    let e = |status, msg: &str| gc_model::ApiError {
+        status,
+        body: json!({ "error": msg }),
+    };
+    let (m, d) = wallet_error_message(&e(500, "fetch failed"));
+    assert!(m.contains("offline or unreachable"), "{m}");
+    assert_eq!(d.as_deref(), Some("fetch failed"));
+    let (m, _) = wallet_error_message(&e(503, "sidecar not running"));
+    assert!(m.contains("offline or unreachable"));
+    let (m, _) = wallet_error_message(&e(403, "forbidden"));
+    assert!(m.contains("Unlock your identity"));
+    let (m, d) = wallet_error_message(&e(400, "bad xpub"));
+    assert_eq!(m, "The wallet could not load right now.");
+    assert_eq!(d.as_deref(), Some("bad xpub"));
+}
+
 // ------------------------------------------------------------ peers
 
 #[test]

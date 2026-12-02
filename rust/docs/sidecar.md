@@ -47,6 +47,12 @@ Electron does not use `scripts/node.js`, and every other mode is unchanged.
 | `SC_SIDECAR_WATCH_STDIN=1` | Stop when stdin closes (the parent died). gc-bridge sets it and holds the pipe. |
 | `SC_SIDECAR_STOP_MS` | Exit anyway if stop takes longer (default 8000). |
 
+The **Files** tab shows only when all of these hold: Advanced mode is on,
+Offline Mode is off, the sidecar is running, and Document Exchange is on
+(`SC_DOCUMENTS=1` in the environment that starts the app, or
+`documents.enable` in `settings/local.js`; restart after changing either).
+Settings > General says which one is missing.
+
 ## Routes
 
 All under `http://127.0.0.1:<PORT>`. Every request needs

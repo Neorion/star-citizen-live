@@ -240,6 +240,24 @@ describe('SC_MODE=sidecar process', () => {
     assert.equal((await call(port, 'POST', '/identity/session', { body: { lock: true } })).status, 200);
   });
 
+  it('opens a private group it created as the unlocked identity (no Bearer)', async () => {
+    const ident = createIdentity();
+    assert.equal((await call(port, 'POST', '/identity/session', { body: { xprv: ident.xprv } })).status, 200);
+    const made = await call(port, 'POST', '/groups', {
+      body: { name: 'Sidecar Wing', members: [], threshold: 1, visibility: 'private', creator: ident.pubkey }
+    });
+    assert.equal(made.status, 200, JSON.stringify(made.j));
+    const gid = made.j.data.id;
+    const view = await call(port, 'GET', `/groups/${gid}`);
+    assert.equal(view.status, 200, JSON.stringify(view.j));
+    assert.equal(view.j.data.role, 'creator');
+    assert.equal((await call(port, 'GET', `/groups/${gid}/proposals`)).status, 200);
+    assert.equal((await call(port, 'GET', `/groups/${gid}/applications`)).status, 200);
+    // Locked again: no identity to read as, so the private group stays closed.
+    assert.equal((await call(port, 'POST', '/identity/session', { body: { lock: true } })).status, 200);
+    assert.equal((await call(port, 'GET', `/groups/${gid}`)).status, 403);
+  });
+
   it('shuts down cleanly via the loopback route without writing history', async () => {
     const r = await call(port, 'POST', '/sidecar/shutdown');
     assert.equal(r.status, 202);

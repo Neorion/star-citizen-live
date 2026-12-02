@@ -7,7 +7,9 @@
 
 use crate::ledger::{to_csv, Query, Row, Stats, Summary};
 use crate::store::{LedgerHandle, OBSERVER};
-use crate::widgets::{badge, cell, chip, fmt_auec, fmt_num, heading, kpi, note, short_date_time};
+use crate::widgets::{
+    badge, cell, chip, fmt_auec, fmt_num, heading, kpi_tiles, note, short_date_time, Kpi,
+};
 use egui::{RichText, Ui};
 use gc_screen::{Action, Cx, PickKind, Screen, ShellEvent, Toast};
 use gc_ui_kit::theme;
@@ -205,25 +207,21 @@ impl LedgerScreen {
             .iter()
             .map(|(k, v)| format!("{k} {}", fmt_num(v.round(), 0)))
             .collect();
-        ui.horizontal_wrapped(|ui| {
-            kpi(ui, "Spent", &fmt_auec(Some(s.spend)), theme::HOSTILE, None);
-            kpi(
-                ui,
-                "Earned",
-                &fmt_auec(Some(s.income)),
-                theme::SUCCESS,
-                None,
-            );
-            kpi(ui, "Net", &fmt_auec(Some(s.net)), theme::INK_STRONG, None);
-            let note = (!systems.is_empty()).then(|| format!("net: {}", systems.join(" \u{b7} ")));
-            kpi(
-                ui,
-                "Transactions",
-                &s.count.to_string(),
-                theme::INK_STRONG,
-                note.as_deref(),
-            );
-        });
+        let note = (!systems.is_empty()).then(|| format!("net: {}", systems.join(" \u{b7} ")));
+        kpi_tiles(
+            ui,
+            &[
+                Kpi::new("Spent", &fmt_auec(Some(s.spend)), theme::HOSTILE, None),
+                Kpi::new("Earned", &fmt_auec(Some(s.income)), theme::SUCCESS, None),
+                Kpi::new("Net", &fmt_auec(Some(s.net)), theme::INK_STRONG, None),
+                Kpi::new(
+                    "Transactions",
+                    &s.count.to_string(),
+                    theme::INK_STRONG,
+                    note.as_deref(),
+                ),
+            ],
+        );
     }
 
     fn toolbar(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {

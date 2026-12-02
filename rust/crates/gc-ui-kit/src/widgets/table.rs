@@ -35,6 +35,18 @@ pub enum ColumnWidth {
     Fill(f32),
 }
 
+/// Width of a fixed column whose cells show `sample` in the table's
+/// monospace face (a [`Column::mono`] column), padding included, so values
+/// that long are never truncated. Use the widest value, e.g. `"00:00:00"`.
+pub fn mono_column_width(ui: &Ui, sample: &str) -> f32 {
+    let w = ui
+        .painter()
+        .layout_no_wrap(sample.to_string(), FontId::monospace(12.5), theme::INK)
+        .size()
+        .x;
+    (w + 2.0 * PAD_X + 2.0).ceil()
+}
+
 type TextFn<R> = Box<dyn Fn(&R) -> String>;
 type ColorFn<R> = Box<dyn Fn(&R) -> Option<Color32>>;
 type CmpFn<R> = Box<dyn Fn(&R, &R) -> Ordering>;

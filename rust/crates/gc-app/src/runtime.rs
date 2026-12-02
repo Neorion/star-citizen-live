@@ -326,8 +326,9 @@ impl Runtime {
 
         let rx = local.subscribe();
         let i = Arc::clone(&inner);
+        let core_api = Arc::clone(&local);
         // Not joined: it notices shutdown within a second on its own.
-        spawn("gc-app-bus", move || bus_loop(&i, rx))?;
+        spawn("gc-app-bus", move || bus_loop(&i, rx, core_api.as_ref()))?;
         if let Some(c) = sidecar_cfg {
             let i = Arc::clone(&inner);
             // Not joined: `Sidecar::start` may block for its start timeout.
@@ -408,7 +409,21 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<JoinH
 /// Most bus messages handled per wake-up of the UI.
 const BUS_BATCH: usize = 512;
 
-fn bus_loop(inner: &Inner, rx: Receiver<BusMessage>) {
+/// The signed-in player's handle: the newest login the core's monitor has
+/// seen (it reads the current Game.log from its start, so this is known
+/// even when the login line came before the overlay was shown).
+fn session_player(local: &dyn LocalApi) -> Option<String> {
+    let v = local.collection("logins")?.ok()?;
+    v["data"]
+        .as_array()?
+        .last()?
+        .get("name")?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn bus_loop(inner: &Inner, rx: Receiver<BusMessage>, local: &dyn LocalApi) {
     loop {
         // A timeout only so shutdown is noticed while the bus is quiet.
         let first = match rx.recv_timeout(Duration::from_secs(1)) {
@@ -438,6 +453,13 @@ fn bus_loop(inner: &Inner, rx: Receiver<BusMessage>) {
                     // The log rotated or reappeared: a new game session.
                     BusMessage::LogStatus { open: true, .. } => h.session_restart(),
                     _ => {}
+                }
+            }
+            // A kill of the player is a death on the overlay; the login line
+            // may predate the overlay, so ask the core who is playing.
+            if matches!(&msg, BusMessage::LiveEvent(p) if p.kind == "kill") {
+                if let Some(h) = session_player(local) {
+                    inner.overlay.lock().model.set_player(Some(&h));
                 }
             }
             overlay_dirty |= inner.overlay.apply(&msg);

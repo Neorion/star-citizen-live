@@ -9135,6 +9135,12 @@ class StarCitizenService extends EventEmitter {
       const viewer = this._authPubkey(req);
       const serverMode = this.settings.mode === 'server';
       const remoteAuth = this._enforceRemoteAuth(req);
+      // Read checks on one group (view, proposals, applications): a local
+      // caller with no Bearer session reads as the unlocked identity, as the
+      // share/invite routes already do. Never when remote auth is enforced.
+      // The Rust desktop app (sidecar mode) relies on this to open the
+      // private groups it creates.
+      const readViewer = this._requestViewer(req);
       let gmatch = null;
       // Hosted mode and LAN shared-mode (non-loopback) require a session.
       const requireAuth = () => this._requireSession(req, send);
@@ -9710,7 +9716,7 @@ class StarCitizenService extends EventEmitter {
         const group = gm.findGroup(gmatch[1]);
         if (!group) return send(404, { error: 'Group not found' });
         if (req.method === 'GET') {
-          const view = gm.viewFor(group, viewer);
+          const view = gm.viewFor(group, readViewer);
           if (!view) return send(403, { error: 'forbidden: this group is private' });
           return send(200, { type: 'Group', data: view });
         }
@@ -9727,7 +9733,7 @@ class StarCitizenService extends EventEmitter {
         if (!this._requireSession(req, send)) return;
         const group = gm.findGroup(gmatch[1]);
         if (!group) return send(404, { error: 'Group not found' });
-        const view = gm.viewFor(group, viewer);
+        const view = gm.viewFor(group, readViewer);
         if (!view) return send(403, { error: 'forbidden: this group is private' });
         const sid = group.rsiTag || null;
         if (!sid) {
@@ -9752,7 +9758,7 @@ class StarCitizenService extends EventEmitter {
         if (!gm) return send(503, { error: 'Group system not available' });
         const group = gm.findGroup(gmatch[1]);
         if (!group) return send(404, { error: 'Group not found' });
-        const view = gm.viewFor(group, viewer);
+        const view = gm.viewFor(group, readViewer);
         if (!view) return send(403, { error: 'forbidden: this group is private' });
         const me = viewer || (this._identity && this._identity.pubkey) || null;
         const isMember = !!(me && Array.isArray(group.members) && group.members.includes(me));
@@ -9770,7 +9776,7 @@ class StarCitizenService extends EventEmitter {
         if (!gm) return send(503, { error: 'Group system not available' });
         const group = gm.findGroup(gmatch[1]);
         if (!group) return send(404, { error: 'Group not found' });
-        const view = gm.viewFor(group, viewer);
+        const view = gm.viewFor(group, readViewer);
         if (!view) return send(403, { error: 'forbidden: this group is private' });
         const me = viewer || (this._identity && this._identity.pubkey) || null;
         const isMember = !!(me && Array.isArray(group.members) && group.members.includes(me));
@@ -9863,7 +9869,7 @@ class StarCitizenService extends EventEmitter {
         if (!gm) return send(503, { error: 'Group system not available' });
         const group = gm.findGroup(gmatch[1]);
         if (!group) return send(404, { error: 'Group not found' });
-        if (!viewer || !gm.isMember(group.id, viewer)) {
+        if (!readViewer || !gm.isMember(group.id, readViewer)) {
           return send(403, { error: 'forbidden: members only' });
         }
         if (req.method === 'GET') {
@@ -9922,7 +9928,7 @@ class StarCitizenService extends EventEmitter {
         const group = gm.findGroup(gmatch[1]);
         if (!group) return send(404, { error: 'Group not found' });
         if (req.method === 'GET') {
-          if (!viewer || group.creator !== viewer) return send(403, { error: 'forbidden: only the creator can list join applications' });
+          if (!readViewer || group.creator !== readViewer) return send(403, { error: 'forbidden: only the creator can list join applications' });
           return send(200, { type: 'Collection', data: gm.getGroupApplications(group.id) });
         }
         if (req.method === 'POST') {

@@ -422,3 +422,27 @@ fn no_sidecar_shows_an_empty_state() {
         has_label(h, "Fleets need the sidecar")
     });
 }
+
+#[test]
+fn the_empty_list_sits_under_its_title_inside_the_column() {
+    let fake = FakeTransport::new();
+    for path in ["fleets", "fleets/samples"] {
+        fake.on(
+            &format!("GET {P}/{path}"),
+            200,
+            json!({"type": "Collection", "data": []}),
+        );
+    }
+    fake.on(&format!("GET {P}/ships"), 200, catalog());
+    let mut h = harness(screen(), &fake, gates());
+    let empty = "No fleets yet. Create one or import a Starjump JSON.";
+    settle(&mut h, "empty list", |h| has_label(h, empty));
+    let r = h.get_by_label(empty).rect();
+    // The list column is 320 pt wide from the left edge; the message used to
+    // sit beside the panel title and stretch the column past it.
+    assert!(r.left() < 60.0, "message starts at {r:?}, beside the title");
+    assert!(
+        r.right() <= 340.0,
+        "message {r:?} runs past the 320 pt column"
+    );
+}
