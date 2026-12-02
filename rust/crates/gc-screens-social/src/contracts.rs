@@ -1072,6 +1072,9 @@ impl Screen for ContractPage {
         ScreenClass::Fabric
     }
 
+    fn draws_back(&self) -> bool {
+        true
+    }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         if self.reopen.check(ui.ctx()) {
             self.refresh();

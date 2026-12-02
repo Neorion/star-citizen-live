@@ -56,11 +56,22 @@ CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
 and macOS on every push under `rust/`, plus the speed test, the Windows
 executable and the Microsoft Installer package (MSI).
 
-Last CI results (verified): run on `7ea7002` passed everything including the
-MSI install test. On `0a5fae0` the unit tests passed on Windows and Linux;
-its MSI job failed on a Node download timeout and macOS was cancelled for
-runner capacity. `4edd6b1` adds retries to that download; check its run
-first:
+Last CI results (verified, re-checked 2026-12-02 by the next agent):
+
+- `7ea7002`: the MSI install test passed, but the Windows unit tests
+  **failed** (the earlier note said everything passed; that was wrong). One
+  sidecar test saw a "new game session" mark sent with no log lines after
+  it. `0a5fae0` fixed that (the mark now waits for the next line) and the
+  Windows tests have passed on every run since.
+- `4edd6b1` and `0921935`: everything passed on Windows and Linux, including
+  the MSI install test and both speed tests.
+- macOS was **cancelled on the last four runs** because GitHub had no macOS
+  runner free ("job was not acquired by Runner"), not because of a code
+  failure. The last macOS pass is older. Agents cannot re-run a job from
+  this session (the GitHub token lacks that right); a new push queues it
+  again, or Neo can press "Re-run failed jobs" on the run page.
+
+Check the newest runs with:
 
 ```bash
 gh api "repos/Neorion/star-citizen-live/actions/runs?branch=rust-rebuild&per_page=3" \
@@ -219,10 +230,14 @@ What the last runs found (2026-12-02):
 
 ## Known gaps and next steps
 
-- Detail pages show two Back buttons (UI, small).
-- The MSI carries an Android-only dependency
-  (`@choreruiz/capacitor-node-js`) that adds about 100 MB; prune it in the
-  bundle step (inferred size).
+- Fixed 2026-12-02: detail pages no longer show two Back buttons. A page
+  that draws its own Back (profile, map location, contract, group, My logs)
+  says so with `Screen::draws_back`, and the shell then skips its generic
+  one (verified by a shell test).
+- Fixed 2026-12-02: the bundle step removes the Android-only
+  `@choreruiz/capacitor-node-js` after `npm ci`, as the Electron build does
+  (about 100 MB of the MSI, inferred size; the CI MSI job checks install
+  and self-check still work).
 - WiX (Windows Installer XML) 5 is out of support; move to WiX 6.
 - Uninstall has no "also delete my data" option; data is kept (verified).
 - 9 JS relay tests fail outside sidecar mode; they failed on the upstream
@@ -231,8 +246,8 @@ What the last runs found (2026-12-02):
   differences from the JS, recorded as items 8 and 9.
 - Map is hidden when the sidecar is off (it needs the sidecar's data).
 
-Suggested order once Neo answers: passport sync (if yes), then the two Back
-buttons and MSI pruning, then the release key setup.
+Suggested order once Neo answers: passport sync (if yes), then the release
+key setup. WiX 6 can go any time; it needs only the CI runner.
 
 ## Where the history is
 

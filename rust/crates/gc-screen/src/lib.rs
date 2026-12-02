@@ -261,6 +261,11 @@ pub trait Screen {
     fn blocking(&self, _gates: &Gates) -> bool {
         false
     }
+    /// Detail pages only: true when the page draws its own Back control, so
+    /// the shell does not add a second one above it.
+    fn draws_back(&self) -> bool {
+        false
+    }
 }
 
 /// Where a header widget goes.

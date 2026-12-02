@@ -312,6 +312,9 @@ Newest first. "Open" items wait for Neo.
     and the MSI ships it. The Electron build excluded it. Moving it to
     `optionalDependencies` or dropping it from the desktop bundle needs a
     decision.
+    Resolved 2026-12-02: bundle.py drops it from the desktop bundle after
+    `npm ci`, matching the Electron build; package.json (upstream's) is
+    unchanged.
   - Node 24.15.0 matches `engines` but is not the newest 24.x
     (24.22.3 was a security release, 24.23.0 is current); bumping is a
     two-line change in bundle.py once Fabric's engines allow it.

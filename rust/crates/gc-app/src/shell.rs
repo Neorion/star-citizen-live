@@ -1037,11 +1037,15 @@ impl Shell {
         let mut network_sub = self.network_sub.clone();
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((_, page)) = screens.stack.last_mut() {
-                if widgets::ghost_button(ui, "Back").clicked() {
-                    back = true;
+                let visible = shows(page.as_ref(), &st.gates);
+                // One Back per page: the page's own when it draws one.
+                if !(visible && page.draws_back()) {
+                    if widgets::ghost_button(ui, "Back").clicked() {
+                        back = true;
+                    }
+                    ui.add_space(4.0);
                 }
-                ui.add_space(4.0);
-                if shows(page.as_ref(), &st.gates) {
+                if visible {
                     let mut cx = st.cx(now);
                     page.show(ui, &mut cx);
                 } else {

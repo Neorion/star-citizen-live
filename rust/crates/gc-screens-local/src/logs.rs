@@ -639,6 +639,9 @@ impl Screen for MyLogsPage {
         }
     }
 
+    fn draws_back(&self) -> bool {
+        true
+    }
     fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx<'_>) {
         let ctx = ui.ctx().clone();
         if let Some(r) = self.corpus_job.poll() {

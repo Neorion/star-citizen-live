@@ -111,6 +111,9 @@ impl Screen for LocationPage {
         ScreenClass::Sidecar
     }
 
+    fn draws_back(&self) -> bool {
+        true
+    }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         if ghost_button(ui, "← Back to map").clicked() {
             cx.actions.push(Action::Back);

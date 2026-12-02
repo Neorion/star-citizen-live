@@ -246,6 +246,25 @@ def check_fabric_pins(app_dir):
         print(f"@fabric/{pkg}: {pinned}")
 
 
+# Production dependencies the desktop never loads. npm installs them because
+# package.json (upstream's) lists them under dependencies; the Electron build
+# leaves them out the same way. Android only: about 100 MB of the MSI.
+DESKTOP_PRUNE = ("@choreruiz/capacitor-node-js",)
+
+
+def prune_android(app_dir):
+    for pkg in DESKTOP_PRUNE:
+        path = os.path.join(app_dir, "node_modules", *pkg.split("/"))
+        if os.path.islink(path):
+            fail(f"node_modules/{pkg} is a link")
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+            print(f"pruned node_modules/{pkg} (Android only)")
+        scope = os.path.dirname(path)
+        if os.path.isdir(scope) and not os.listdir(scope):
+            os.rmdir(scope)
+
+
 # --- checks ----------------------------------------------------------------
 
 
@@ -384,6 +403,7 @@ def main(argv=None):
         if not args.skip_npm:
             npm_ci(app, args.npm)
             check_fabric_pins(app)
+            prune_android(app)
         summary = check_stage(stage)
         step = os.environ.get("GITHUB_STEP_SUMMARY")
         if step:

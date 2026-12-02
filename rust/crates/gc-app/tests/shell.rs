@@ -303,6 +303,69 @@ fn navigate_to_page_and_back() {
     assert!(e.h.query_by_label_contains("Unknown page").is_some());
 }
 
+/// A detail page that draws its own Back, like the profile and group pages.
+struct OwnBackPage;
+
+impl Screen for OwnBackPage {
+    fn id(&self) -> &str {
+        "/places/x"
+    }
+    fn title(&self) -> &str {
+        "Place"
+    }
+    fn draws_back(&self) -> bool {
+        true
+    }
+    fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx<'_>) {
+        if ui.button("Back to map").clicked() {
+            cx.actions.push(Action::Back);
+        }
+    }
+}
+
+struct Places;
+
+impl PageFactory for Places {
+    fn prefix(&self) -> &str {
+        "/places/"
+    }
+    fn open(&self, _route: &str) -> Option<Box<dyn Screen>> {
+        Some(Box::new(OwnBackPage))
+    }
+}
+
+#[test]
+fn a_page_with_its_own_back_gets_no_second_one() {
+    let mut r = Registry::default();
+    r.tab(
+        0,
+        TestScreen::new("home", "Home", ScreenClass::Local).link("Open place", "/places/x"),
+    );
+    r.tab(
+        10,
+        TestScreen::new("missions", "Missions", ScreenClass::Local)
+            .link("Open group", "/groups/abc"),
+    );
+    r.page(Places);
+    r.page(Groups);
+    let mut e = Env::new(r);
+    e.h.get_by_label("Open place").click();
+    e.h.run();
+    assert_eq!(e.shell().page(), Some("/places/x"));
+    assert!(e.h.query_by_label("Back").is_none());
+    e.h.get_by_label("Back to map").click();
+    e.h.run();
+    assert_eq!(e.shell().page(), None);
+
+    // A page that draws none still gets the shell's.
+    e.h.get_by_label("Missions").click();
+    e.h.run();
+    e.h.get_by_label("Open group").click();
+    e.h.run();
+    assert_eq!(e.shell().page(), Some("/groups/abc"));
+    assert!(e.h.query_by_label("Back").is_some());
+}
+
 #[test]
 fn header_counts_follow_history_updates_and_screens_get_the_bus() {
     let home = TestScreen::new("home", "Home", ScreenClass::Local);

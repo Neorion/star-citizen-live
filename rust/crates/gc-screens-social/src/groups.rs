@@ -513,6 +513,9 @@ impl Screen for GroupPage {
     fn visible(&self, gates: &Gates) -> bool {
         !gates.offline
     }
+    fn draws_back(&self) -> bool {
+        true
+    }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         if ghost_button(ui, "← Back").clicked() {
             cx.actions.push(Action::Back);
