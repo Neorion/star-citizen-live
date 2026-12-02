@@ -139,7 +139,18 @@ Check (-not (Test-Path -LiteralPath (Join-Path $InstallDir 'app\old-only.txt')))
 $arp = @(Get-UserProduct)
 Check ($arp.Count -eq 1) "exactly one Apps entry after the upgrade (found $($arp.Count))"
 Check ($arp[0].DisplayVersion -eq $Version) "Apps entry shows version $Version"
-Check (@(Get-MachineArpEntry).Count -eq 0) 'nothing registered for all users (HKLM)'
+# Windows Installer's own record of the install context is the proof that
+# this is a per-user install: 2 = per-user unmanaged, 4 = per-machine.
+$wi = New-Object -ComObject WindowsInstaller.Installer
+$contexts = @(foreach ($code in @($wi.RelatedProducts($UpgradeCode))) {
+    foreach ($p in @($wi.ProductsEx($code, '', 7))) { $p.Context }
+})
+Check ($contexts.Count -eq 1 -and $contexts[0] -eq 2) "installed per user, not per machine (contexts: $($contexts -join ','))"
+# Informational: Windows may mirror the Apps entry under HKLM for a per-user
+# MSI; print what is there rather than fail on it.
+foreach ($e in @(Get-MachineArpEntry)) {
+    Write-Host "info HKLM Apps entry: $($e.PSChildName) InstallLocation=$($e.PSObject.Properties['InstallLocation'] | ForEach-Object Value)"
+}
 
 foreach ($rel in 'gc-app.exe', 'node\node.exe', 'node\LICENSE', 'app\scripts\node.js',
     'app\package.json', 'app\assets\index.html', 'app\assets\map\manifest.json',
