@@ -1519,11 +1519,16 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "egui_kittest",
+ "gc-capture",
+ "gc-core",
  "gc-model",
  "gc-screen",
  "gc-ui-kit",
+ "image",
+ "regex",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
