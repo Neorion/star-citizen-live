@@ -529,7 +529,9 @@ def json_paths_diff(a, b, prefix="", out=None, cap=60):
 # ------------------------------------------------------------ test parsing
 
 def parse_tap(text):
-    get = lambda k: int(m.group(1)) if (m := re.search(r"^# %s (\d+)" % k, text, re.M)) else None
+    def get(k):
+        found = re.findall(r"^# %s (\d+)$" % k, text, re.M)
+        return int(found[-1]) if found else None
     failed = re.findall(r"^\s*not ok \d+ - (.+)$", text, re.M)
     return {"tests": get("tests"), "pass": get("pass"), "fail": get("fail"), "failed": failed}
 
@@ -832,7 +834,14 @@ def cmd_sync(args):
             env = {"NODE_ENV": "test"}
             if args.npm_ci:
                 rc, out = run_cmd(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], wt, timeout=1800)
-                nt["npm_ci"] = (rc, scrub(out.strip())[-1500:])
+                nt["npm_ci"] = (rc, scrub(out.strip())[-4000:])
+                if rc != 0:
+                    # A lock file out of step with package.json fails `npm ci`; the
+                    # installer build would fail the same way. Install anyway so the
+                    # test still says something, and report both.
+                    rc2, out2 = run_cmd(["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-save"],
+                                        wt, timeout=1800)
+                    nt["npm_install"] = (rc2, scrub(out2.strip())[-800:])
             elif not os.path.isdir(os.path.join(wt, "node_modules")) and args.node_modules:
                 env["NODE_PATH"] = args.node_modules
                 nt["node_path"] = True
@@ -849,7 +858,9 @@ def cmd_sync(args):
             cmd = args.cargo.split() + ["test", "--workspace", "--no-fail-fast"]
             if args.offline:
                 cmd.append("--offline")
-            env = {"CARGO_TARGET_DIR": args.cargo_target_dir} if args.cargo_target_dir else {}
+            env = {"RUST_BACKTRACE": "0"}
+            if args.cargo_target_dir:
+                env["CARGO_TARGET_DIR"] = args.cargo_target_dir
             rc, out = run_cmd(cmd, os.path.join(wt, "rust"), env, timeout=7200)
             ct = dict(ran=True, code=rc, **parse_cargo(out))
             ct["panics"] = {k: scrub(v) for k, v in ct["panics"].items()}
@@ -959,7 +970,13 @@ def render(r, pm, notes, patch_files):
     carried = by_cat.get("sidecar", []) + by_cat.get("web-asset", []) + by_cat.get("packaging", [])
     w("- Carried automatically by the sidecar or served as is: %d files." % len(carried))
     w("- Rust port or review needed (parser, history, tail, local routes, shell): %d files." % len(need))
+    lr = r.get("liverelay")
+    if lr:
+        w("- `services/LiveRelay.js`: %d methods or route blocks changed, %d of them mirrored in Rust (inferred)."
+          % (len(lr["rows"]), sum(1 for x in lr["rows"] if x[4])))
     w("- UI components changed: %d (see the component table)." % len(ui))
+    if r.get("rust_callers"):
+        w("- Rust screens call %d routes the ref removed (inferred, see the routes section)." % len(r["rust_callers"]))
     w("- Routes: %d added, %d removed (heuristic extraction, below)." % (len(r["routes_added"]), len(r["routes_removed"])))
     if r["engines"][0] != r["engines"][1]:
         w("- Node engine changes %s -> %s: the installer's pinned Node (`rust/tools/installer/bundle.py` "
@@ -1196,14 +1213,22 @@ def render(r, pm, notes, patch_files):
     # Tests.
     w("## Tests on the synced tree (verified)")
     w("")
+    if not r.get("patch_clean"):
+        w("The conflicting patches were left out of this tree, so sidecar-mode failures below are expected "
+          "until the conflict is resolved by hand.")
+        w("")
     if nt.get("ran"):
         t = nt["tap"]
-        how = "with `npm ci`" if nt.get("npm_ci") else ("with NODE_PATH pointing at an existing node_modules (may not match the ref's package.json)" if nt.get("node_path") else "with the tree's own node_modules")
+        how = ("with `npm install --no-save` after `npm ci` failed" if nt.get("npm_install") else "with `npm ci`") if nt.get("npm_ci") else ("with NODE_PATH pointing at an existing node_modules (may not match the ref's package.json)" if nt.get("node_path") else "with the tree's own node_modules")
         w("- Sidecar Node test `%s` on Node %s, %s: %s tests, %s pass, %s fail." % (SIDECAR_TEST, nt.get("node"), how, t["tests"], t["pass"], t["fail"]))
         for f in t["failed"][:MAX_LIST]:
             w("  - failed: %s" % md_escape(f))
         if nt.get("npm_ci") and nt["npm_ci"][0] != 0:
-            w("  - `npm ci` exit %s" % nt["npm_ci"][0])
+            err = re.findall(r"npm error (.*(?:in sync|Missing:|ERESOLVE|EBADENGINE).*)", nt["npm_ci"][1])
+            w("  - `npm ci` failed (exit %s)%s. The installer build runs `npm ci` too, so it would fail the same way."
+              % (nt["npm_ci"][0], ": " + md_escape(err[0]) if err else ""))
+        if nt.get("npm_install") and nt["npm_install"][0] != 0:
+            w("  - `npm install` failed too (exit %s)." % nt["npm_install"][0])
     elif nt.get("missing"):
         w("- Sidecar Node test not run: `%s` is missing (its patch did not apply)." % SIDECAR_TEST)
     else:
