@@ -10,8 +10,11 @@ publish.workspace = true
 [dependencies]
 gc-model.workspace = true
 gc-core = { path = "../gc-core" }
+gc-parse = { path = "../gc-parse" }
 gc-screen = { path = "../gc-screen" }
+gc-ui-kit = { path = "../gc-ui-kit" }
 egui = "0.36"
+regex = "1.11"
 serde.workspace = true
 serde_json.workspace = true
 

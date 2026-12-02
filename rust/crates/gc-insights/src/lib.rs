@@ -1,12 +1,65 @@
-//! Death reports and shard capture from Game.log (ports the fork's feat/death-report and feat/shard-capture).
+//! Death reports and shard capture from Game.log (ports the fork's
+//! `feat/death-report` and `feat/shard-capture`).
 //!
-//! Built in Wave 2c. Contracts: `gc-screen` (screens) and
-//! `gc_core::observe` (every parsed line, once).
+//! - [`deaths`]: a [`gc_core::LineObserver`] named `deaths` that rebuilds
+//!   each death of your own pilot as a report (cause, timeline, position,
+//!   gear left on the body), stored in `data_dir/insights/death-reports.jsonl`.
+//! - [`shards`]: an observer named `shards` that records shard joins,
+//!   replication-endpoint handoffs and own-actor authority losses, off by
+//!   default, stored in `data_dir/insights/shard-capture.jsonl`.
+//! - Two tabs (class Local): Deaths (between Missions and Map, as in the
+//!   JS dashboard) and Shards (shown in Advanced mode or while capture is
+//!   on; the JS had no screen for it).
+//!
+//! Everything here is local only: nothing is published or sent anywhere.
+
+pub mod deaths;
+mod journal;
+mod notify;
+pub mod shards;
+pub mod time;
+pub mod ui;
 
 use gc_core::Observers;
 use gc_screen::Registry;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
-/// Adds this crate's line observers (if any) and screens. `data_dir` is the
-/// app's data folder; keep this crate's files in its own subfolder.
-pub fn install(_data_dir: &Path, _observers: &mut Observers, _r: &mut Registry) {}
+pub use ui::deaths::DeathsScreen;
+pub use ui::shards::ShardsScreen;
+
+/// This crate's folder under the app's data folder.
+pub const FOLDER: &str = "insights";
+/// Tab order: after Missions (10), before Map (20), like the JS `TABS`.
+pub const DEATHS_TAB_ORDER: i32 = 15;
+/// Tab order: last, after Library (90).
+pub const SHARDS_TAB_ORDER: i32 = 95;
+
+/// The shared state behind both features, for tests and the app.
+pub struct Installed {
+    pub deaths: deaths::SharedDeaths,
+    pub shards: shards::SharedShards,
+}
+
+/// Open both stores under `data_dir/insights` and build the shared state.
+pub fn open(data_dir: &Path) -> Installed {
+    let dir = data_dir.join(FOLDER);
+    let store = deaths::DeathStore::open(&dir);
+    let fresh = !store.on_disk();
+    let deaths = Arc::new(Mutex::new(deaths::DeathsShared {
+        store,
+        fresh,
+        ..Default::default()
+    }));
+    let shards = Arc::new(Mutex::new(shards::ShardsShared::load(&dir)));
+    Installed { deaths, shards }
+}
+
+/// Adds the `deaths` and `shards` line observers and their two tabs.
+pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) {
+    let i = open(data_dir);
+    observers.add(deaths::DeathsObserver::new(Arc::clone(&i.deaths)));
+    observers.add(shards::ShardsObserver::new(Arc::clone(&i.shards)));
+    r.tab(DEATHS_TAB_ORDER, DeathsScreen::new(i.deaths));
+    r.tab(SHARDS_TAB_ORDER, ShardsScreen::new(i.shards));
+}
