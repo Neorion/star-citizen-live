@@ -59,6 +59,9 @@ All under `http://127.0.0.1:<PORT>`. Every request needs
 | `POST /services/star-citizen/sidecar/shutdown` | `202 {ok:true}`, then the process stops cleanly and exits 0. |
 | `POST /services/star-citizen/ingest/lines` | `{lines:[string], restart?:true}`, at most 500 lines (else 413), each at most 64 KiB. Each line goes through the relay's own `handleLogChange` (parse, presence detection, uplink queue), as if the relay had tailed the log. `restart:true` emits the session-restart event first. Reply `{type:'IngestLines', data:{accepted, errors}}`. |
 | `POST /services/star-citizen/identity/session` | `{xprv}` unlocks (reply `{ok, pubkey}`), `{lock:true}` locks (stops the Fabric peer). Existing Android route. |
+| `POST /services/star-citizen/identity/derive` | Makes keys with the app's own Fabric helpers and unlocks nothing. `{create:true}` new identity; `{mnemonic}`, `{seed}` or `{xprv}` restore; reply `{type:'IdentityKeys', data:{mnemonic, xprv, xpub, pubkey, network}}`. `{vault:{passphrase, extraDevices}}` builds a master-seed vault, reply `{type:'MasterSeedVault', data}`. Bad input: `400` with a generic message (input is never echoed). The Rust app encrypts the answer itself (gc-screens-identity `keyfile`). |
+| `POST /services/star-citizen/fabric-login/open` | `{url}` with a `fabric://login?…` link: checks it, fetches the pending hub session, keeps it, reply `{type:'FabricLoginPrompt', data:{kind, sessionId, hubBase, origin, message, nonce}}`. |
+| `POST /services/star-citizen/fabric-login/resolve` | `{sessionId, approve}`: signs and completes the Passport sign-in with the unlocked identity (`409` when locked, `404` unknown session), or drops it. Reply `{ok, approved}`. |
 
 Every other route of `port-specs/bridge.md` section 2 works as in Android
 mode, with the token header.

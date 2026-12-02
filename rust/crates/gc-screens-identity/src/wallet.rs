@@ -1,0 +1,503 @@
+//! Wallet tab (port of `Wallet.js` and `BitcoinWalletPanel.js`): the
+//! Hub-backed personal Bitcoin wallet (balance, receive, send, history),
+//! this node's mission escrows and the group (alliance) wallets.
+//!
+//! Sending always goes through a confirm step that repeats the amount and
+//! the address; nothing is posted before "Confirm send".
+
+use crate::common::{
+    self, arr, enc, err_text, field, ghost, muted, notice, p, primary, s, sats, secondary, Writes,
+};
+use crate::keys::Keys;
+use egui::{RichText, Ui};
+use gc_screen::{Cx, Gates, Pending, Poller, Screen, ScreenClass};
+use gc_ui_kit::theme;
+use gc_ui_kit::widgets::{panel, pill};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+const EVERY: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SendStep {
+    Closed,
+    Form,
+    /// Amount and address checked; waiting for "Confirm send".
+    Confirm {
+        to: String,
+        amount_sats: i64,
+        memo: String,
+    },
+    Sending,
+}
+
+pub struct WalletTab {
+    keys: Arc<Keys>,
+    xpub: Option<String>,
+    status: Poller,
+    summary: Poller,
+    receive: Poller,
+    txs: Poller,
+    escrow: Poller,
+    groups: Poller,
+    group_wallets: BTreeMap<String, Result<Value, String>>,
+    group_reqs: Vec<(String, Pending)>,
+    receive_index: u32,
+    pub send: SendStep,
+    to: String,
+    amount: String,
+    memo: String,
+    writes: Writes<()>,
+    error: Option<String>,
+    note: Option<String>,
+}
+
+/// Balance in sats from a wallet summary (`pickBalanceSats`).
+pub fn balance_sats(summary: &Value) -> Option<i64> {
+    let raw = if summary.get("wallet").is_some() {
+        &summary["wallet"]
+    } else if summary.get("data").is_some() {
+        &summary["data"]
+    } else {
+        summary
+    };
+    let num = |v: &Value| {
+        v.as_f64()
+            .or_else(|| v.as_str().and_then(|x| x.parse().ok()))
+    };
+    if let Some(n) = num(&raw["balanceSats"]).or_else(|| num(&raw["confirmedSats"])) {
+        return Some(n as i64);
+    }
+    if let Some(b) = num(&raw["balance"]) {
+        return Some((b * 1e8).round() as i64);
+    }
+    num(&raw["summary"]["trusted"]).map(|b| (b * 1e8).round() as i64)
+}
+
+/// Transactions from a `transactions` answer (`pickTxList`).
+pub fn tx_list(payload: &Value) -> Vec<Value> {
+    for c in [&payload["transactions"], &payload["data"], payload] {
+        if let Some(a) = c.as_array() {
+            return a.clone();
+        }
+        if let Some(a) = c["transactions"].as_array() {
+            return a.clone();
+        }
+    }
+    Vec::new()
+}
+
+impl WalletTab {
+    pub fn new(keys: Arc<Keys>) -> Self {
+        WalletTab {
+            keys,
+            xpub: None,
+            status: Poller::new(p("/bitcoin/status"), EVERY),
+            summary: Poller::new(p("/bitcoin/wallet"), EVERY),
+            receive: Poller::new(p("/bitcoin/receive"), EVERY),
+            txs: Poller::new(p("/bitcoin/transactions"), EVERY),
+            escrow: Poller::new(p("/wallet"), EVERY),
+            groups: Poller::new(p("/groups"), EVERY),
+            group_wallets: BTreeMap::new(),
+            group_reqs: Vec::new(),
+            receive_index: 0,
+            send: SendStep::Closed,
+            to: String::new(),
+            amount: "10000".into(),
+            memo: String::new(),
+            writes: Writes::default(),
+            error: None,
+            note: None,
+        }
+    }
+
+    fn set_paths(&mut self) {
+        if let Some(x) = &self.xpub {
+            let q = enc(x);
+            self.summary
+                .set_path(p(&format!("/bitcoin/wallet?xpub={q}")));
+            self.receive.set_path(p(&format!(
+                "/bitcoin/receive?xpub={q}&index={}",
+                self.receive_index
+            )));
+            self.txs
+                .set_path(p(&format!("/bitcoin/transactions?xpub={q}&limit=25")));
+        }
+    }
+
+    fn refresh_all(&mut self) {
+        for poll in [
+            &mut self.status,
+            &mut self.summary,
+            &mut self.receive,
+            &mut self.txs,
+            &mut self.escrow,
+            &mut self.groups,
+        ] {
+            poll.refresh();
+        }
+    }
+
+    fn show_bitcoin(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let Some(xpub) = self.xpub.clone() else {
+            panel(ui, "Bitcoin wallet", |ui| {
+                muted(ui, "The unlocked identity has no xpub on this machine. Unlock or restore the identity here.");
+            });
+            return;
+        };
+        let st = self
+            .status
+            .value()
+            .map(gc_screen::data)
+            .cloned()
+            .unwrap_or(Value::Null);
+        let online = st["available"] == true || s(&st, "status") == "ONLINE";
+        let network = s(&st, "network").to_string();
+        let summary = self
+            .summary
+            .value()
+            .map(gc_screen::data)
+            .cloned()
+            .unwrap_or(Value::Null);
+        let receive = self
+            .receive
+            .value()
+            .map(gc_screen::data)
+            .cloned()
+            .unwrap_or(Value::Null);
+        let txs = self
+            .txs
+            .value()
+            .map(|v| tx_list(gc_screen::data(v)))
+            .unwrap_or_default();
+        panel(ui, "Bitcoin wallet", |ui| {
+            ui.horizontal(|ui| {
+                pill(
+                    ui,
+                    if online { "Hub online" } else { "Hub offline" },
+                    if online {
+                        theme::SUCCESS
+                    } else {
+                        theme::WARNING
+                    },
+                );
+                if !network.is_empty() {
+                    muted(ui, &format!("network {network}"));
+                }
+                if ghost(ui, "Refresh", true) {
+                    self.refresh_all();
+                }
+            });
+            for e in [self.status.error(), self.summary.error()]
+                .into_iter()
+                .flatten()
+            {
+                common::error(ui, &err_text(e));
+            }
+            ui.label(
+                RichText::new(
+                    balance_sats(&summary)
+                        .map(sats)
+                        .unwrap_or_else(|| "—".into()),
+                )
+                .size(22.0)
+                .color(theme::INK_STRONG),
+            );
+            ui.add_space(6.0);
+            ui.label(RichText::new("Receive").strong());
+            let addr = s(&receive, "address").to_string();
+            ui.horizontal(|ui| {
+                common::mono(ui, if addr.is_empty() { "—" } else { &addr });
+                if ghost(ui, "Copy address", !addr.is_empty()) {
+                    ui.ctx().copy_text(addr.clone());
+                }
+                if ghost(ui, "Next address", true) {
+                    self.receive_index += 1;
+                    self.set_paths();
+                }
+            });
+            ui.add_space(6.0);
+            self.show_send(ui, cx, &xpub);
+            ui.add_space(6.0);
+            ui.label(RichText::new("History").strong());
+            if txs.is_empty() {
+                muted(ui, "No transactions yet.");
+            }
+            for t in txs.iter().take(25) {
+                ui.horizontal(|ui| {
+                    common::mono(ui, &common::short_key(s(t, "txid")));
+                    let amt = t["amountSats"].as_i64().or_else(|| t["ourAmount"].as_i64());
+                    if let Some(a) = amt {
+                        ui.label(sats(a));
+                    }
+                    if let Some(c) = t["confirmations"].as_u64() {
+                        muted(ui, &format!("{c} conf"));
+                    }
+                });
+            }
+        });
+    }
+
+    fn show_send(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, xpub: &str) {
+        match self.send.clone() {
+            SendStep::Closed => {
+                if secondary(ui, "Send", true) {
+                    self.send = SendStep::Form;
+                    self.error = None;
+                    self.note = None;
+                }
+            }
+            SendStep::Form => {
+                ui.label(RichText::new("Send bitcoin").strong());
+                field(ui, "Send to address", &mut self.to, false);
+                field(ui, "Amount (sats)", &mut self.amount, false);
+                field(ui, "Memo (optional)", &mut self.memo, false);
+                let amount = self
+                    .amount
+                    .trim()
+                    .replace([',', '_'], "")
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|n| *n > 0);
+                let to = self.to.trim().to_string();
+                ui.horizontal(|ui| {
+                    if primary(ui, "Review send", amount.is_some() && !to.is_empty()) {
+                        if let Some(n) = amount {
+                            self.send = SendStep::Confirm {
+                                to,
+                                amount_sats: n,
+                                memo: self.memo.trim().to_string(),
+                            };
+                        }
+                    }
+                    if ghost(ui, "Cancel", true) {
+                        self.send = SendStep::Closed;
+                    }
+                });
+            }
+            SendStep::Confirm {
+                to,
+                amount_sats,
+                memo,
+            } => {
+                gc_ui_kit::widgets::panel_frame().inner_margin(10.0).show(ui, |ui| {
+                    ui.label(RichText::new("Confirm this payment").strong().color(theme::WARNING));
+                    ui.label(RichText::new(sats(amount_sats)).size(18.0).color(theme::INK_STRONG));
+                    muted(ui, "to");
+                    common::mono(ui, &to);
+                    if !memo.is_empty() {
+                        muted(ui, &format!("memo: {memo}"));
+                    }
+                    muted(ui, "Bitcoin payments cannot be undone. Check the address before you confirm.");
+                    ui.horizontal(|ui| {
+                        if primary(ui, "Confirm send", !self.writes.busy()) {
+                            let body = json!({ "to": to, "amountSats": amount_sats, "memo": memo, "xpub": xpub });
+                            let pd = cx.remote.post(&p("/bitcoin/send"), &body);
+                            self.writes.push(pd, ());
+                            self.send = SendStep::Sending;
+                        }
+                        if ghost(ui, "Back", true) {
+                            self.send = SendStep::Form;
+                        }
+                    });
+                });
+            }
+            SendStep::Sending => {
+                muted(ui, "Sending…");
+            }
+        }
+    }
+
+    fn show_escrow(&mut self, ui: &mut Ui) {
+        let w = self.escrow.value().map(gc_screen::data).cloned();
+        panel(ui, "Escrow backend", |ui| match &w {
+            Some(w) => {
+                ui.horizontal(|ui| {
+                    muted(ui, &format!("mode {}", s(w, "mode")));
+                    muted(
+                        ui,
+                        &format!(
+                            "network {}",
+                            if s(w, "network").is_empty() {
+                                "—"
+                            } else {
+                                s(w, "network")
+                            }
+                        ),
+                    );
+                    if let Some(f) = w["feeSats"].as_i64() {
+                        muted(ui, &format!("fee {}", sats(f)));
+                    }
+                });
+                let esc = arr(&w["escrows"]);
+                if esc.is_empty() {
+                    muted(
+                        ui,
+                        "No escrows yet — attach a Bitcoin reward when creating a mission.",
+                    );
+                }
+                for e in esc {
+                    ui.horizontal(|ui| {
+                        ui.label(s(e, "title"));
+                        pill(ui, s(&e["escrow"], "status"), theme::NEUTRAL);
+                        if let Some(a) = e["escrow"]["amountSats"].as_i64() {
+                            ui.label(sats(a));
+                        }
+                        let addr = s(&e["escrow"], "address");
+                        if !addr.is_empty() {
+                            common::mono(ui, addr);
+                        }
+                    });
+                }
+            }
+            None if self.escrow.error().is_some() => muted(ui, "Wallet unavailable."),
+            None => muted(ui, "Loading…"),
+        });
+    }
+
+    fn show_groups(&mut self, ui: &mut Ui) {
+        let groups: Vec<Value> = self
+            .groups
+            .value()
+            .map(|v| {
+                arr(gc_screen::data(v))
+                    .iter()
+                    .filter(|g| g["members"].is_array())
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        panel(ui, "Group wallets", |ui| {
+            if groups.is_empty() {
+                muted(ui, "No groups yet — create or join a group. Its Taproot address is the group treasury on this node.");
+            }
+            for g in &groups {
+                let id = s(g, "id");
+                let signers = g["validators"]
+                    .as_array()
+                    .or(g["members"].as_array())
+                    .map(Vec::len)
+                    .unwrap_or(0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(s(g, "name")).strong());
+                    muted(
+                        ui,
+                        &format!("{}-of-{signers}", g["threshold"].as_u64().unwrap_or(1)),
+                    );
+                    match self.group_wallets.get(id) {
+                        Some(Ok(gw)) => {
+                            if !s(gw, "mode").is_empty() {
+                                pill(ui, s(gw, "mode"), theme::SUCCESS);
+                            }
+                            if let Some(b) = gw["balanceSats"].as_i64() {
+                                ui.label(sats(b));
+                            }
+                            if !s(gw, "address").is_empty() {
+                                common::mono(ui, s(gw, "address"));
+                            }
+                        }
+                        Some(Err(e)) => common::error(ui, e),
+                        None => muted(ui, "deriving…"),
+                    }
+                });
+            }
+        });
+    }
+}
+
+impl Screen for WalletTab {
+    fn id(&self) -> &str {
+        "wallet"
+    }
+    fn title(&self) -> &str {
+        "Wallet"
+    }
+    fn class(&self) -> ScreenClass {
+        ScreenClass::Fabric
+    }
+    fn visible(&self, g: &Gates) -> bool {
+        g.feature("wallet") && !g.offline
+    }
+    fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let xpub = self.keys.summary().and_then(|s| s.xpub);
+        if xpub != self.xpub {
+            self.xpub = xpub;
+            self.set_paths();
+        }
+        for (_, r) in self.writes.drain() {
+            self.send = SendStep::Closed;
+            match r {
+                Ok(v) => {
+                    let d = gc_screen::data(&v);
+                    let txid = d["txid"].as_str().or(d["payment"]["txid"].as_str());
+                    self.note = Some(match txid {
+                        Some(t) => format!("Sent — {t}"),
+                        None => "Send submitted.".into(),
+                    });
+                    self.error = None;
+                    self.to.clear();
+                    self.amount = "10000".into();
+                    self.memo.clear();
+                    self.summary.refresh();
+                    self.txs.refresh();
+                }
+                Err(e) => self.error = Some(err_text(&e)),
+            }
+        }
+        if self.xpub.is_some() {
+            self.status.tick(cx.remote, cx.now);
+            self.summary.tick(cx.remote, cx.now);
+            self.receive.tick(cx.remote, cx.now);
+            self.txs.tick(cx.remote, cx.now);
+        }
+        self.escrow.tick(cx.remote, cx.now);
+        if self.groups.tick(cx.remote, cx.now) {
+            if let Some(v) = self.groups.value() {
+                for g in arr(gc_screen::data(v))
+                    .iter()
+                    .filter(|g| g["members"].is_array())
+                {
+                    let id = s(g, "id").to_string();
+                    let pd = cx.remote.get(&p(&format!("/groups/{}/wallet", enc(&id))));
+                    self.group_reqs.push((id, pd));
+                }
+            }
+        }
+        let mut keep = Vec::new();
+        for (id, mut pd) in self.group_reqs.drain(..) {
+            match pd.take() {
+                None => keep.push((id, pd)),
+                Some(Ok(v)) => {
+                    self.group_wallets
+                        .insert(id, Ok(gc_screen::data(&v).clone()));
+                }
+                Some(Err(e)) => {
+                    self.group_wallets.insert(id, Err(err_text(&e)));
+                }
+            }
+        }
+        self.group_reqs = keep;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let bitcoin_off = self
+                .escrow
+                .value()
+                .map(|v| gc_screen::data(v)["bitcoin"]["enable"] == false)
+                .unwrap_or(false);
+            if !bitcoin_off {
+                self.show_bitcoin(ui, cx);
+                ui.add_space(8.0);
+            }
+            self.show_escrow(ui);
+            ui.add_space(8.0);
+            self.show_groups(ui);
+            if let Some(e) = &self.error {
+                common::error(ui, e);
+            }
+            if let Some(n) = &self.note {
+                notice(ui, n);
+            }
+        });
+    }
+}

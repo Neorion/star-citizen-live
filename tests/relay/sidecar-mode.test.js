@@ -12,7 +12,10 @@ const path = require('path');
 
 const { buildSidecarRelaySettings } = require('../../functions/androidRelaySettings');
 const { sidecarTokenOk } = require('../../functions/sidecarHttp');
-const { createIdentity } = require('../../functions/identity');
+const { createIdentity, restoreIdentity } = require('../../functions/identity');
+
+// Published BIP39 test vector (all-zero entropy); never a real key.
+const TEST_MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
 const ROOT = path.join(__dirname, '..', '..');
 const TOKEN = 'test-token-0123456789abcdef';
@@ -155,6 +158,44 @@ describe('SC_MODE=sidecar process', () => {
     const tooMany = await call(port, 'POST', '/ingest/lines', { body: { lines: new Array(501).fill('x') } });
     assert.equal(tooMany.status, 413);
     assert.equal((await call(port, 'POST', '/ingest/lines', { body: {} })).status, 400);
+  });
+
+  it('derives identity keys for the Rust onboarding without unlocking', async () => {
+    assert.equal((await call(port, 'POST', '/identity/derive', { token: null, body: { create: true } })).status, 401);
+    const made = await call(port, 'POST', '/identity/derive', { body: { create: true } });
+    assert.equal(made.status, 200);
+    assert.equal(made.j.type, 'IdentityKeys');
+    assert.ok(made.j.data.mnemonic.split(' ').length >= 12);
+    assert.match(made.j.data.xprv, /^[xt]prv/);
+    const again = await call(port, 'POST', '/identity/derive', { body: { xprv: made.j.data.xprv } });
+    assert.equal(again.j.data.pubkey, made.j.data.pubkey);
+    const fromWords = await call(port, 'POST', '/identity/derive', { body: { mnemonic: `  ${TEST_MNEMONIC.replace(/ /g, '   ')} ` } });
+    assert.equal(fromWords.status, 200);
+    assert.equal(fromWords.j.data.pubkey, restoreIdentity({ mnemonic: TEST_MNEMONIC }).pubkey);
+    assert.equal(fromWords.j.data.mnemonic, TEST_MNEMONIC);
+    assert.equal((await waitHealthy(port)).identityLocked, true);
+    const bad = await call(port, 'POST', '/identity/derive', { body: {} });
+    assert.equal(bad.status, 400);
+    assert.equal((await call(port, 'GET', '/identity/derive')).status, 405);
+  });
+
+  it('builds a master-seed vault through the sidecar', async () => {
+    const short = await call(port, 'POST', '/identity/derive', { body: { vault: { passphrase: 'short' } } });
+    assert.equal(short.status, 400);
+    const v = await call(port, 'POST', '/identity/derive', { body: { vault: { passphrase: 'test-only-passphrase', extraDevices: 1 } } });
+    assert.equal(v.status, 200);
+    assert.equal(v.j.type, 'MasterSeedVault');
+    assert.equal(v.j.data.devices.length, 2);
+    const d0 = v.j.data.devices[0];
+    assert.equal(restoreIdentity({ xprv: d0.xprv }).pubkey, d0.pubkey);
+  });
+
+  it('validates fabric://login links and refuses to sign while locked', async () => {
+    const bad = await call(port, 'POST', '/fabric-login/open', { body: { url: 'https://example.invalid/' } });
+    assert.equal(bad.status, 400);
+    assert.ok(bad.j.error);
+    const none = await call(port, 'POST', '/fabric-login/resolve', { body: { sessionId: 'ab'.repeat(16), approve: true } });
+    assert.equal(none.status, 404);
   });
 
   it('shuts down cleanly via the loopback route without writing history', async () => {

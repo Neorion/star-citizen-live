@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "kdf": {
+    "algorithm": "scrypt",
+    "salt": "17770be2e7590a0068d56750fef128e0",
+    "N": 16384,
+    "r": 8,
+    "p": 1
+  },
+  "cipher": "aes-256-gcm",
+  "iv": "9d24bd4a9a28d708c08a33a6",
+  "tag": "9337c0d8d323f0d1d250f2448375b1b0",
+  "ciphertext": "27cab3e8ddc1af05037fd56bae197c33f0e157bb1bc06db44abbc2f17e06ffe46948f771fa60eb53b862645293437fb59b430bff79a17b4e6659768b96c3eb4b584b8559e63662bdee2782150fafdd551230dd8e63e70eefb15171b85bf979914481bbe541705eca2eb4e519231b1ddcf6504363973989617f0111408bb049d962ebf4743f27d2244c65a773731352aa32b8aef7f77adbe3ffc87aa3d270427094f72de3790a9ff31ee9ddf1a90fa45120d4ce0cdfdca50c6bf9fd6caa9f580cd35349935a1474bfd6015bd111b3971c3db4b4531755640004deea30f30b0ee8fab9afa915",
+  "pubkey": "02df008d546bf3138f3a4e6bf73f262bb167eba6508734f5a78c02ed5a04788574",
+  "xpub": "xpub661MyMwAqRbcFkPHucMnrGNzDwb6teAX1RbKQmqtEF8kK3Z7LZ59qafCjB9eCRLiTVG3uxBxgKvRgbubRhqSKXnGGb1aoaqLrpMBDrVxga8",
+  "id": "02df008d546bf3138f3a4e6bf73f262bb167eba6508734f5a78c02ed5a04788574",
+  "createdAt": "2026-01-01T00:00:00.000Z"
+}
