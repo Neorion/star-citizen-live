@@ -189,6 +189,25 @@ Newest first. "Open" items wait for Neo.
 7. **@fabric packages.** The pinned git commits must stay fetchable for the
    sidecar build; confirm with Eric.
 
+## Wave 2d notes (2026-12-02)
+
+- **Merged:** gc-screens-fleets (Fleets tab, `ShipPicker`, `/profiles/<pk>`),
+  gc-screens-files (Files tab, `/files/<id>`, `/collections/<kind>/<id>`,
+  header search), and the server branch (deaths, shards, ledger and mining
+  routes; live catch-up retry in gc-core; local times on the insights
+  screens). 480 Rust tests pass on the merge (verified locally).
+- **Owner-feature routes are loopback only** (lead's call). The JS also let a
+  sidecar session read them; the house rule says log-derived data stays
+  local, so the Rust server refuses other peers with 401.
+- **Routes use a leading slash:** `Action::Navigate("/profiles/<pk>")`.
+- **Gaps carried:** "Open in Chat" from a profile does not fill in the peer;
+  the `#fleet?id=` deep link, the own-profile settings modal, "My notes" and
+  the fallback peering string are not ported; uploads near the 32 MiB cap
+  may outlast the bridge's 10 s request timeout (raise it for uploads in
+  Wave 3); search hits for a tab the shell lacks show "Unknown page".
+- **Flake watch:** gc-screens-identity `wallet_send_confirms_before_posting`
+  failed once in one local full run and passed on every rerun.
+
 ## Wave 2c notes (2026-12-02)
 
 - **Merged:** gc-insights (deaths, shards), gc-ledger (ledger, mining
