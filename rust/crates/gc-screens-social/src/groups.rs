@@ -131,7 +131,7 @@ impl GroupsScreen {
         if t.len() >= 7 && t[..7].eq_ignore_ascii_case("fabric:") {
             json!({ "protocolUrl": t })
         } else if !cleaned.is_empty()
-            && cleaned.len() % 2 == 0
+            && cleaned.len().is_multiple_of(2)
             && cleaned.bytes().all(|b| b.is_ascii_hexdigit())
         {
             json!({ "messageHex": cleaned })

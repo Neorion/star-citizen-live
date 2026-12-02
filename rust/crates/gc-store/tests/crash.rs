@@ -148,7 +148,10 @@ fn killed_writer_leaves_consistent_store() {
         drop(reader);
         let store = Store::open(&db).unwrap();
         let offset = assert_consistent(&store);
-        assert!(offset >= target && offset % PER_BATCH == 0, "{offset}");
+        assert!(
+            offset >= target && offset.is_multiple_of(PER_BATCH),
+            "{offset}"
+        );
         last = offset;
     }
 }

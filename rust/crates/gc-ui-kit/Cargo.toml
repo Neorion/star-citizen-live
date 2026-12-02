@@ -12,7 +12,6 @@ publish.workspace = true
 snapshots = ["egui_kittest/wgpu", "egui_kittest/snapshot"]
 
 [dependencies]
-gc-model.workspace = true
 egui = "0.36"
 
 [dev-dependencies]

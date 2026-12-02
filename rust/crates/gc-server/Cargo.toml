@@ -13,7 +13,6 @@ serde.workspace = true
 serde_json.workspace = true
 axum = { version = "0.8.4", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "1.45", features = ["rt-multi-thread", "net", "sync", "time", "fs", "io-util"] }
-tokio-stream = "0.1.17"
 hyper-util = { version = "0.1.14", features = ["client-legacy", "http1", "tokio"] }
 futures-util = "0.3"
 

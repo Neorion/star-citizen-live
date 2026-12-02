@@ -134,7 +134,7 @@ impl Frame {
                 let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
                 for y in y0..y1 {
                     let row = &src[y * stride + x0 * 4..y * stride + x1 * 4];
-                    for px in row.chunks_exact(4) {
+                    for px in row.as_chunks::<4>().0 {
                         r += u32::from(px[ri]);
                         g += u32::from(px[1]);
                         b += u32::from(px[bi]);
@@ -204,14 +204,14 @@ mod tests {
         assert_eq!((f.width, f.height), (1280, 360));
         assert_eq!(f.rgb.len(), 1280 * 360 * 3);
         // BGRA source with b=y, g=x, r=200: red channel is constant.
-        assert!(f.rgb.chunks_exact(3).all(|p| p[0] == 200));
+        assert!(f.rgb.as_chunks::<3>().0.iter().all(|p| p[0] == 200));
     }
 
     #[test]
     fn never_upscales_and_honours_stride() {
         // 4x2 source with 8 bytes of padding per row.
         let mut src = vec![0u8; 24 * 2];
-        for px in src.chunks_exact_mut(4).take(4) {
+        for px in src.as_chunks_mut::<4>().0.iter_mut().take(4) {
             px.copy_from_slice(&[10, 20, 30, 255]);
         }
         let f = Frame::from_strided(&src, 24, 4, 2, PixelOrder::Rgba, 1280).unwrap();
