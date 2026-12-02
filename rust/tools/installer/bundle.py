@@ -32,6 +32,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
@@ -126,9 +127,19 @@ def sha256_bytes(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def fetch(url):
-    with urllib.request.urlopen(url, timeout=120) as r:
-        return r.read()
+def fetch(url, attempts=4):
+    """GET with retries: the download host sometimes stalls mid-file."""
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as r:
+                return r.read()
+        except (OSError, TimeoutError) as e:  # URLError is an OSError
+            if attempt == attempts:
+                raise
+            wait = 5 * attempt
+            print(f"download failed ({e}); retry {attempt}/{attempts - 1} in {wait} s",
+                  file=sys.stderr)
+            time.sleep(wait)
 
 
 def published_sha(shasums_text, name):
