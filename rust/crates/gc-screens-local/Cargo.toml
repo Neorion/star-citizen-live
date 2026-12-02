@@ -11,10 +11,18 @@ publish.workspace = true
 gc-model.workspace = true
 gc-screen = { path = "../gc-screen" }
 gc-ui-kit = { path = "../gc-ui-kit" }
+gc-capture = { path = "../gc-capture" }
 egui = "0.36"
 serde.workspace = true
 serde_json.workspace = true
+# Parser-rule highlight: the rules route serves JS patterns; the ones the
+# `regex` crate cannot compile (lookaround) are skipped.
+regex = "1.11"
+# Library thumbnails (same features gc-capture already builds).
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [dev-dependencies]
 gc-screen = { path = "../gc-screen", features = ["testing"] }
+gc-core = { path = "../gc-core" }
 egui_kittest = "0.36"
+tempfile = "3.20.0"
