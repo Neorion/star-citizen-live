@@ -41,6 +41,29 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile("$PWD\tools\measure-electron.ps1", [ref]$null, [ref]$errs) | Out-Null
           if ($errs) { $errs | ForEach-Object { Write-Error $_.Message }; exit 1 }
 
+  windows-exe:
+    # Release build of the desktop app, kept as a workflow artifact for
+    # manual testing on a real PC. Unsigned; nothing is published.
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: release
+      - name: Build release exe
+        run: cargo build --release -p gc-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gc-app-windows-x64-${{ github.sha }}
+          path: rust/target/release/gc-app.exe
+          if-no-files-found: error
+          retention-days: 14
+
   golden-fresh:
     # The golden files must be exactly what the current JS produces.
     runs-on: ubuntu-latest
