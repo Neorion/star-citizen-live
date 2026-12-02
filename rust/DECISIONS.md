@@ -145,7 +145,9 @@ Newest first. "Open" items wait for Neo.
    app, nor from Electron's UI, which also sends one signature.
 13. **macOS CI flake.** `gc-core` test `shutdown_is_clean_and_quick` timed
    out once on macOS ("finish after restart"); not reproduced on Linux in 85
-   runs. Wave 2c: cause not found, still open. What was checked:
+   runs. Wave 2c: cause not found; Wave 2d: the suspected cause is fixed
+   (below), so the item stays open only until macOS CI passes again. What
+   was checked:
    - Read (not proven on macOS): every restart path in `worker.rs`
      `sync_live` and `gc-store` `ingest` converges. A stop mid-file leaves
      a cursor with `size == offset` and `mtime -1`, so the next run resumes;
@@ -155,14 +157,21 @@ Newest first. "Open" items wait for Neo.
      transactional per batch, cursor included.
    - Swept on Linux (verified, not committed): stop after 0 to 58.5 ms in
      1.5 ms steps, batch sizes 1, 5 and 50 (120 restarts): all converged.
-   - One real gap, found by reading (gc-core `src/` is outside this task, so
-     not changed): the store catches up with the live log only at start and
-     on new lines. If that one catch-up ends early (an ingest error such as a
-     database busy past the 5 s timeout, a read error, or `stat` failing),
-     nothing retries until the game writes again, so history stays behind.
-     That would look exactly like this timeout, but nothing shows it
-     happened. Suggested fix for the gc-core owner: retry an early-ended
-     live catch-up on a timer.
+   - One real gap, found by reading: the store caught up with the live
+     log only at start and on new lines. If that one catch-up ended early
+     (an ingest error such as a database busy past the 5 s timeout, a read
+     error, or `stat` failing), nothing retried until the game wrote again,
+     so history stayed behind. That would look exactly like this timeout.
+     **Wave 2d: fixed in gc-core** (`worker.rs`): an early-ended live
+     catch-up is retried on a timer, 250 ms doubling to 30 s, at most 8
+     times, then the worker records "still failing … waiting for new lines"
+     in `historySync.error`; new lines start a new round. Once caught up no
+     timer is armed (the idle worker blocks on its channel). Verified by
+     `gc-core` test `early_ended_live_catch_up_is_retried` (failures
+     injected through a test hook, `Tuning::live_probe`; the test fails with
+     the retry disabled). Still inferred: that this was the macOS cause; the
+     test has not been rerun on macOS CI yet. Not covered: a failure while
+     settling a rotated log (`finish_rotated`) is not retried.
    - macOS-only differences in play: FSEvents for the tail watcher
      (`notify`), `/var` -> `/private/var` temp paths (keys are canonical, so
      inferred harmless), APFS `fs::copy` clones.
@@ -200,13 +209,44 @@ Newest first. "Open" items wait for Neo.
   sidecar's app folder, then folders above the exe); an installed app
   finding them is inferred until Wave 3's installer.
 - **Insights storage** is append-only JSONL under `insights/`; exports go to
-  a picked folder (no save dialog yet). Times show in UTC for now.
+  a picked folder (no save dialog yet). Times show in UTC for now
+  (local time since Wave 2d).
 - **Ledger:** pairing is per source (live log, each archive, each replay);
   a later answer upgrades an `Unknown` row (the JS did not). The wiki
   catalog fallback for place names is not ported (`set_location_fallback`).
 - **Still open:** contracts with more than one authority (item 12); the
   3D explorer and member markers on the map; server routes for ledger,
-  deaths, shards and mining (Wave 2d).
+  deaths, shards and mining (done in Wave 2d, see below).
+
+## Wave 2d notes (2026-12-02)
+
+- **Owner-feature routes in gc-server** (server.md section 2.7): deaths,
+  shards, ledger and the mining reference, each with and without the
+  `/services/star-citizen` prefix, in the JS JSON shapes. gc-server
+  defines small traits (`gc_server::features`) and does not depend on the
+  feature crates; `gc_app::assemble` now returns `(Registry, Observers,
+  ServerFeeds)` and `Runtime::start` fills `ServerConfig::features` once
+  gc-core runs. Rescan and ingest go through gc-core's new `Replayer`
+  (`Core::replayer()`: start, 409 when one runs, wait up to 5 minutes, then
+  202 `running`). Verified: route tests with fakes and one end-to-end test
+  on the real core, observers and server. Inferred, not tested: the web
+  dashboard's own Deaths and Ledger tabs against these routes (no browser
+  run).
+- **Live catch-up retry** in gc-core (open item 13): bounded, backed-off
+  retry of a live catch-up that ended early; zero work once caught up.
+- **Insights times in local time:** the Deaths and Shards screens show
+  times in this machine's local time (gc-core's
+  `local_utc_offset_minutes`, now public, read at draw time); stored
+  values, the HTTP answers and the Markdown and CSV exports stay UTC, as
+  in the JS. One offset for all rows, so a time from the other side of a
+  daylight-saving change is an hour off (the same limit as open item 8).
+  Verified by unit tests with fixed offsets and the screen test under
+  three time zones.
+- **Local only:** these routes answer 401 to a non-loopback peer, because
+  gc-server cannot check a sidecar session (the JS accepted one). Small
+  additions outside gc-server for this: `gc_insights::http` (JSON shapes),
+  `install` in gc-insights and gc-ledger returns its shared state, and the
+  ledger counts files per replay (`State::replay_files`).
 
 ## Findings to carry (verified in code, effect on SNOWFLAKE inferred)
 

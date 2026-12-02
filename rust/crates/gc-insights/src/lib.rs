@@ -11,9 +11,13 @@
 //!   JS dashboard) and Shards (shown in Advanced mode or while capture is
 //!   on; the JS had no screen for it).
 //!
+//! - [`http`]: the JSON shapes gc-server's `/deathreports` and `/shard`
+//!   routes answer with (the app connects them at start).
+//!
 //! Everything here is local only: nothing is published or sent anywhere.
 
 pub mod deaths;
+pub mod http;
 mod journal;
 mod notify;
 pub mod shards;
@@ -55,11 +59,13 @@ pub fn open(data_dir: &Path) -> Installed {
     Installed { deaths, shards }
 }
 
-/// Adds the `deaths` and `shards` line observers and their two tabs.
-pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) {
+/// Adds the `deaths` and `shards` line observers and their two tabs, and
+/// returns the shared state (the app hands it to gc-server's routes).
+pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) -> Installed {
     let i = open(data_dir);
     observers.add(deaths::DeathsObserver::new(Arc::clone(&i.deaths)));
     observers.add(shards::ShardsObserver::new(Arc::clone(&i.shards)));
-    r.tab(DEATHS_TAB_ORDER, DeathsScreen::new(i.deaths));
-    r.tab(SHARDS_TAB_ORDER, ShardsScreen::new(i.shards));
+    r.tab(DEATHS_TAB_ORDER, DeathsScreen::new(Arc::clone(&i.deaths)));
+    r.tab(SHARDS_TAB_ORDER, ShardsScreen::new(Arc::clone(&i.shards)));
+    i
 }

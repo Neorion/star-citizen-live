@@ -66,6 +66,32 @@ pub fn now_iso() -> String {
     iso_from_ms(ms)
 }
 
+/// `2026-09-28 10:52:47` in local time from a stored UTC stamp, shifted
+/// by `offset_minutes` (east positive, as gc-core's
+/// `local_utc_offset_minutes`). `-` when missing; a stamp that does not
+/// parse is shown as stored.
+pub fn local_text(ts: Option<&str>, offset_minutes: i32) -> String {
+    match ts {
+        Some(t) => match parse_iso_ms(t) {
+            Some(ms) => {
+                let iso = iso_from_ms(ms + i64::from(offset_minutes) * 60_000);
+                iso[..19].replace('T', " ")
+            }
+            None if t.is_empty() => "-".into(),
+            None => t.to_string(),
+        },
+        None => "-".into(),
+    }
+}
+
+/// `10:52:47.679` in local time (the timeline's clock column).
+pub fn local_clock(ts: &str, offset_minutes: i32) -> String {
+    match parse_iso_ms(ts) {
+        Some(ms) => iso_from_ms(ms + i64::from(offset_minutes) * 60_000)[11..23].to_string(),
+        None => ts.get(11..23).unwrap_or(ts).to_string(),
+    }
+}
+
 /// `20261202-153000` for file names.
 pub fn file_stamp() -> String {
     let iso = now_iso();
@@ -118,5 +144,22 @@ mod tests {
         assert_eq!(parse_iso_ms("garbage"), None);
         assert_eq!(js_round(-2.5), -2.0);
         assert_eq!(js_round(2.5), 3.0);
+    }
+
+    #[test]
+    fn local_text_shifts_by_the_offset() {
+        let s = Some("2026-09-28T23:52:17.679Z");
+        assert_eq!(local_text(s, 0), "2026-09-28 23:52:17");
+        assert_eq!(local_text(s, 120), "2026-09-29 01:52:17", "east, next day");
+        assert_eq!(local_text(s, -540), "2026-09-28 14:52:17", "Alaska");
+        assert_eq!(local_text(s, 330), "2026-09-29 05:22:17", "half hour");
+        assert_eq!(local_text(None, 60), "-");
+        assert_eq!(local_text(Some(""), 60), "-");
+        assert_eq!(local_text(Some("not a time"), 60), "not a time");
+        assert_eq!(
+            local_clock("2026-09-28T23:52:17.679Z", -540),
+            "14:52:17.679"
+        );
+        assert_eq!(local_clock("odd", -540), "odd");
     }
 }

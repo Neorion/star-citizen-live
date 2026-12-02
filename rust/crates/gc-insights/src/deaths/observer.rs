@@ -45,7 +45,7 @@ pub struct DeathsShared {
 }
 
 impl DeathsShared {
-    fn changed(&mut self) {
+    pub(crate) fn changed(&mut self) {
         self.version += 1;
         self.repaint.poke();
     }

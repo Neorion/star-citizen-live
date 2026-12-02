@@ -44,12 +44,15 @@ use gc_store::Store;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub use api::CoreApi;
 pub use observe::{LineObserver, ObservedBatch, Observers};
+/// This machine's current UTC offset in minutes (east positive), the one
+/// gc-core uses for heat buckets when `utc_offset_minutes` is `None`.
+pub use time::local_utc_offset_minutes;
 
 /// File name of the history database inside `data_dir`.
 pub const DB_FILE: &str = "history.db";
@@ -91,6 +94,27 @@ pub struct Tuning {
     /// How long `corpus` and `analytics` answers may be reused (JS 8 s / 4 s).
     pub corpus_cache: Duration,
     pub analytics_cache: Duration,
+    /// A live catch-up that ended early (ingest or read error, `stat`
+    /// failing) is retried after this delay, doubling up to
+    /// [`Tuning::live_retry_cap`], at most [`Tuning::live_retry_attempts`]
+    /// times; new live lines start a new round. Nothing runs once caught up.
+    pub live_retry_first: Duration,
+    pub live_retry_cap: Duration,
+    pub live_retry_attempts: u32,
+    /// Test hook: counts live catch-ups and can make the next ones end
+    /// early on purpose. `None` in the app.
+    #[doc(hidden)]
+    pub live_probe: Option<Arc<LiveProbe>>,
+}
+
+/// Test hook for the store worker's live catch-up ([`Tuning::live_probe`]).
+#[doc(hidden)]
+#[derive(Debug, Default)]
+pub struct LiveProbe {
+    /// Live catch-ups started.
+    pub runs: std::sync::atomic::AtomicU32,
+    /// This many of the next catch-ups end early before reading.
+    pub fail_next: std::sync::atomic::AtomicU32,
 }
 
 impl Default for Tuning {
@@ -103,6 +127,10 @@ impl Default for Tuning {
             scan_install_roots: true,
             corpus_cache: Duration::from_secs(8),
             analytics_cache: Duration::from_secs(4),
+            live_retry_first: Duration::from_millis(250),
+            live_retry_cap: Duration::from_secs(30),
+            live_retry_attempts: 8,
+            live_probe: None,
         }
     }
 }
@@ -181,6 +209,8 @@ pub(crate) struct Shared {
     pub worker_tx: Sender<worker::WorkerMsg>,
     /// Names of observers being replayed.
     pub replays: Mutex<Vec<String>>,
+    /// Signalled whenever a replay ends.
+    pub replay_done: Condvar,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -326,6 +356,7 @@ impl Core {
             bus: bus::Bus::default(),
             worker_tx: worker_tx.clone(),
             replays: Mutex::new(Vec::new()),
+            replay_done: Condvar::new(),
             cfg: config,
         });
 
@@ -360,29 +391,15 @@ impl Core {
     /// store is not touched. Returns false if no such observer exists or a
     /// replay for it is already running.
     pub fn replay(&self, name: &str) -> bool {
-        let Some(obs) = self.shared.cfg.observers.find(name) else {
-            return false;
-        };
-        {
-            let mut running = lock(&self.shared.replays);
-            if running.iter().any(|n| n == name) {
-                return false;
-            }
-            running.push(name.to_string());
+        self.replayer().start(name) == ReplayStart::Started
+    }
+
+    /// A handle that starts and waits for replays, for callers that do not
+    /// own the core (gc-server's rescan routes).
+    pub fn replayer(&self) -> Replayer {
+        Replayer {
+            shared: Arc::downgrade(&self.shared),
         }
-        let sh = Arc::clone(&self.shared);
-        let name = name.to_string();
-        let t = std::thread::Builder::new()
-            .name(format!("gc-replay-{name}"))
-            .spawn(move || {
-                worker::replay(&sh, &obs);
-                lock(&sh.replays).retain(|n| n != &name);
-            });
-        if t.is_err() {
-            lock(&self.shared.replays).clear();
-            return false;
-        }
-        true
     }
 
     /// Stop all threads; returns once the store is closed.
@@ -415,6 +432,101 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         self.stop_all();
+    }
+}
+
+/// What [`Replayer::start`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayStart {
+    /// A replay thread is running now.
+    Started,
+    /// A replay of that observer was already running; nothing new started.
+    Running,
+    /// No observer has that name.
+    Unknown,
+    /// The core is stopping or gone.
+    Stopped,
+}
+
+/// Starts and waits for observer replays ([`Core::replay`]). Cheap to
+/// clone; holds the core weakly, so keeping one does not keep a stopped
+/// core alive (calls then answer [`ReplayStart::Stopped`]).
+#[derive(Clone)]
+pub struct Replayer {
+    shared: Weak<Shared>,
+}
+
+impl std::fmt::Debug for Replayer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Replayer")
+    }
+}
+
+impl Replayer {
+    /// Start a replay for the observer named `name` (see [`Core::replay`]).
+    pub fn start(&self, name: &str) -> ReplayStart {
+        let Some(sh) = self.shared.upgrade() else {
+            return ReplayStart::Stopped;
+        };
+        if sh.stopping() {
+            return ReplayStart::Stopped;
+        }
+        let Some(obs) = sh.cfg.observers.find(name) else {
+            return ReplayStart::Unknown;
+        };
+        {
+            let mut running = lock(&sh.replays);
+            if running.iter().any(|n| n == name) {
+                return ReplayStart::Running;
+            }
+            running.push(name.to_string());
+        }
+        let thread_sh = Arc::clone(&sh);
+        let owned = name.to_string();
+        let t = std::thread::Builder::new()
+            .name(format!("gc-replay-{name}"))
+            .spawn(move || {
+                worker::replay(&thread_sh, &obs);
+                lock(&thread_sh.replays).retain(|n| n != &owned);
+                thread_sh.replay_done.notify_all();
+            });
+        if t.is_err() {
+            lock(&sh.replays).retain(|n| n != name);
+            sh.replay_done.notify_all();
+            return ReplayStart::Stopped;
+        }
+        ReplayStart::Started
+    }
+
+    /// True while a replay of `name` runs.
+    pub fn running(&self, name: &str) -> bool {
+        self.shared
+            .upgrade()
+            .is_some_and(|sh| lock(&sh.replays).iter().any(|n| n == name))
+    }
+
+    /// Block until no replay of `name` runs, at most `timeout`. True when
+    /// none runs at return.
+    pub fn wait(&self, name: &str, timeout: Duration) -> bool {
+        let Some(sh) = self.shared.upgrade() else {
+            return true;
+        };
+        let deadline = Instant::now() + timeout;
+        let mut running = lock(&sh.replays);
+        loop {
+            if !running.iter().any(|n| n == name) {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            running = sh
+                .replay_done
+                .wait_timeout(running, left)
+                .map(|(g, _)| g)
+                .unwrap_or_else(|e| e.into_inner().0);
+        }
     }
 }
 

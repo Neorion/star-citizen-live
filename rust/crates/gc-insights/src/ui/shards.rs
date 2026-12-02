@@ -3,7 +3,7 @@
 //! export. The JS had no screen (routes and CSV only); this tab shows in
 //! Advanced mode or while capture is on.
 
-use super::{pick_id, sub, utc, write_export};
+use super::{local, pick_id, sub, write_export};
 use crate::shards::observer::NAME;
 use crate::shards::store::Summary;
 use crate::shards::tracker::Current;
@@ -257,7 +257,7 @@ impl Screen for ShardsScreen {
                                 ui.label(s.handoffs.to_string());
                                 ui.label(s.authority.to_string());
                                 ui.label(s.endpoints.to_string());
-                                ui.label(utc(s.last_seen.as_deref()));
+                                ui.label(local(s.last_seen.as_deref()));
                                 ui.end_row();
                             }
                         });
