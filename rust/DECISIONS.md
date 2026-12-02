@@ -127,13 +127,56 @@ Newest first. "Open" items wait for Neo.
 11. **Lagging subscribers.** `BusMessage` has no `Lagged` variant; gc-core
    resends the latest `LogStatus` and `HistoryUpdated` instead. Add a proper
    variant only if a screen needs it.
-12. **Signing in the UI.** Approving a contract that has authorities needs a
-   signature; add `Action::SignMessage` or a sidecar sign route.
+12. **Signing in the UI.** (Done in Wave 2c, needs Neo's nod on the shape.)
+   No `Action::SignMessage`: the contract screen calls a new sidecar route
+   itself, `POST P/identity/sign {kind:'mission.accept', claimId}`, then
+   sends the signature to `P/claims/:id/validate`. The sidecar builds the
+   message from its own register (`MissionManager.acceptanceMessage`, the
+   bytes Electron's `identity:sign-message` signs), so it is not a general
+   signing oracle; it refuses while locked, for a claim that is not pending,
+   and for an identity that is not one of the contract's authorities.
+   gc-server no longer forwards the sidecar-only routes (sign, derive,
+   session, ingest, shutdown, fabric-login) from its web port, and refuses
+   paths the sidecar's URL parser would rewrite. Verified: Node test (the
+   register accepts the signature end to end), gc-screens-social and
+   gc-server tests. Open (inferred from the JS, not tested): for k > 1
+   authorities, `validateClaim` wants all k signatures in one request and
+   nothing collects them across signers, so k > 1 cannot complete from this
+   app, nor from Electron's UI, which also sends one signature.
 13. **macOS CI flake.** `gc-core` test `shutdown_is_clean_and_quick` timed
    out once on macOS ("finish after restart"); not reproduced on Linux in 85
-   runs. Could be a slow runner or a real restart race; investigate.
-14. **Library "Delete all"** opens its own SnapshotStore; route it through the
-   shell so the running snapshotter's index is not overwritten.
+   runs. Wave 2c: cause not found, still open. What was checked:
+   - Read (not proven on macOS): every restart path in `worker.rs`
+     `sync_live` and `gc-store` `ingest` converges. A stop mid-file leaves
+     a cursor with `size == offset` and `mtime -1`, so the next run resumes;
+     a stop at exactly the last line still writes the session on the next
+     run's empty end-of-file batch; a false rotation re-reads from 0 but rows
+     and sessions are keyed, so nothing is counted twice. The store is
+     transactional per batch, cursor included.
+   - Swept on Linux (verified, not committed): stop after 0 to 58.5 ms in
+     1.5 ms steps, batch sizes 1, 5 and 50 (120 restarts): all converged.
+   - One real gap, found by reading (gc-core `src/` is outside this task, so
+     not changed): the store catches up with the live log only at start and
+     on new lines. If that one catch-up ends early (an ingest error such as a
+     database busy past the 5 s timeout, a read error, or `stat` failing),
+     nothing retries until the game writes again, so history stays behind.
+     That would look exactly like this timeout, but nothing shows it
+     happened. Suggested fix for the gc-core owner: retry an early-ended
+     live catch-up on a timer.
+   - macOS-only differences in play: FSEvents for the tail watcher
+     (`notify`), `/var` -> `/private/var` temp paths (keys are canonical, so
+     inferred harmless), APFS `fs::copy` clones.
+   The test is not skipped and its 20 s bound is unchanged (625 lines need
+   well under a second). On timeout it now reports the published counts,
+   the counts read straight from the database, `historySync` (with its last
+   error) and the live file's cursor, so the next failure says whether the
+   store fell behind or only the published counts did.
+14. **Library "Delete all"** (Done in Wave 2c.) The screen pushes
+   `Action::DeleteSnapshots`; the shell deletes through the running
+   snapshotter's store, and the grid re-reads until it is empty. Verified
+   by the gc-screens-local Library test (the shell's part is played by the
+   test).
+
 7. **@fabric packages.** The pinned git commits must stay fetchable for the
    sidecar build; confirm with Eric.
 

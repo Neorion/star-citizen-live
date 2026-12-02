@@ -185,3 +185,106 @@ fn create_with_escrow_confirms_the_amount_first() {
     assert_eq!(posts[1].0, format!("{P}/missions/m-3/escrow"));
     assert_eq!(posts[1].1, Some(json!({"amountSats": 5000, "actor": me()})));
 }
+
+/// A contract with an authorities set (this identity alone) and one
+/// pending completion claim.
+fn authority_fake(sign_ok: bool) -> Arc<FakeTransport> {
+    let f = FakeTransport::new();
+    f.on(
+        &format!("GET {P}/missions/m-4"),
+        200,
+        json!({"type": "Mission", "data": {
+            "id": "m-4", "title": "Haul the Quantainium", "status": "assigned", "reward": 5000,
+            "createdBy": me(), "participantIds": [pk('b')],
+            "authorities": {"keys": [me()], "threshold": 1}
+        }}),
+    );
+    f.on(
+        &format!("GET {P}/claims"),
+        200,
+        json!({"type": "Collection", "data": [
+            {"id": "c-1", "missionId": "m-4", "claimantId": pk('b'), "status": "pending",
+             "note": "delivered"}
+        ]}),
+    );
+    for r in ["/missions/m-4/applications", "/inbox", "/groups"] {
+        f.on(
+            &format!("GET {P}{r}"),
+            200,
+            json!({"type": "Collection", "data": []}),
+        );
+    }
+    if sign_ok {
+        f.on(
+            &format!("POST {P}/identity/sign"),
+            200,
+            json!({"type": "IdentitySignature", "data": {
+                "kind": "mission.accept", "message": "{}", "pubkey": me(),
+                "signature": "ab".repeat(64)
+            }}),
+        );
+    } else {
+        f.on(
+            &format!("POST {P}/identity/sign"),
+            409,
+            json!({"error": "Identity is locked — unlock it to sign."}),
+        );
+    }
+    f.on(
+        &format!("POST {P}/claims/c-1/validate"),
+        200,
+        json!({"type": "Validation", "data": {"id": "v-1", "decision": "approve"}}),
+    );
+    f
+}
+
+#[test]
+fn approving_with_authorities_signs_then_validates() {
+    let fake = authority_fake(true);
+    let page = ContractPageFactory.open("/missions/m-4").unwrap();
+    let mut h = harness(Boxed(page), &fake);
+    settle(&mut h, "review", |h| has_label(h, "Review completions"));
+
+    h.get_by_label("Approve").click();
+    h.run_steps(3);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(sent(&fake, "POST", P).is_empty(), "no POST before Confirm");
+    h.get_by_label("Confirm").click();
+    settle(&mut h, "approval", |_| sent(&fake, "POST", P).len() == 2);
+    settle(&mut h, "notice", |h| {
+        has_label(h, "Completion approved — reward unlocked.")
+    });
+    let posts = sent(&fake, "POST", P);
+    assert_eq!(posts[0].0, format!("{P}/identity/sign"));
+    assert_eq!(
+        posts[0].1,
+        Some(json!({"kind": "mission.accept", "claimId": "c-1"}))
+    );
+    assert_eq!(posts[1].0, format!("{P}/claims/c-1/validate"));
+    assert_eq!(
+        posts[1].1,
+        Some(json!({
+            "decision": "approve", "officerId": me(),
+            "signatures": { me(): "ab".repeat(64) }
+        }))
+    );
+}
+
+#[test]
+fn approving_while_locked_shows_the_error_and_validates_nothing() {
+    let fake = authority_fake(false);
+    let page = ContractPageFactory.open("/missions/m-4").unwrap();
+    let mut h = harness(Boxed(page), &fake);
+    settle(&mut h, "review", |h| has_label(h, "Review completions"));
+    h.get_by_label("Approve").click();
+    h.run_steps(3);
+    h.get_by_label("Confirm").click();
+    settle(&mut h, "error", |h| {
+        h.query_all_by_label_contains("Identity is locked")
+            .next()
+            .is_some()
+    });
+    let posts = sent(&fake, "POST", P);
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].0, format!("{P}/identity/sign"));
+}

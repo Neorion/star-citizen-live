@@ -18,6 +18,39 @@ pub fn new_client() -> SidecarClient {
     Client::builder(TokioExecutor::new()).build(c)
 }
 
+/// Sidecar routes only the Rust app itself may call (with the token, over
+/// its own `Remote`): keys, signing, unlock, ingest, shutdown. The web port
+/// never forwards them, so a local page or process cannot use the token the
+/// proxy adds. Exact paths, as the JS matches them.
+const SIDECAR_ONLY: [&str; 8] = [
+    "/services/star-citizen/sidecar/shutdown",
+    "/services/star-citizen/ingest/lines",
+    "/services/star-citizen/identity/session",
+    "/identity/session",
+    "/services/star-citizen/identity/derive",
+    "/services/star-citizen/identity/sign",
+    "/services/star-citizen/fabric-login/open",
+    "/services/star-citizen/fabric-login/resolve",
+];
+
+pub fn sidecar_only(path: &str) -> bool {
+    SIDECAR_ONLY.contains(&path)
+}
+
+/// True for a path that the sidecar's WHATWG URL parser would rewrite
+/// before routing (backslashes, a leading `//` read as a host, `.`/`..`
+/// segments, also as `%2e`). Such paths are refused rather than forwarded,
+/// so [`sidecar_only`] cannot be dodged. No dashboard request uses them.
+pub fn rewritten_by_sidecar(path: &str) -> bool {
+    if path.contains('\\') || path.starts_with("//") {
+        return true;
+    }
+    path.split('/').any(|seg| {
+        let s = seg.to_ascii_lowercase().replace("%2e", ".");
+        s == "." || s == ".."
+    })
+}
+
 #[derive(Clone)]
 pub struct Sidecar {
     /// `host:port`.

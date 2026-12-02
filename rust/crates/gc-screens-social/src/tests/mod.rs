@@ -128,6 +128,7 @@ impl Clocked {
                 prefs: &mut env.prefs,
                 actions: &mut env.actions,
                 now,
+                active_tab: &env.active_tab,
             };
             screen.show(ui, &mut cx);
         });

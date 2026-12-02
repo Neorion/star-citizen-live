@@ -462,9 +462,22 @@ fn library_lists_a_snapshot_and_hides_without_the_feature() {
     h.step();
     assert!(has(&h, "This cannot be undone"));
     h.get_by_label("Yes, delete all").click();
-    until(&mut h, "the delete", |h| has(h, "Deleted 1 snapshot"));
+    h.step();
+    // The screen asks the shell (which owns the store) and does not delete
+    // anything itself.
+    assert!(h
+        .state()
+        .env
+        .actions
+        .iter()
+        .any(|a| matches!(a, Action::DeleteSnapshots)));
+    h.step();
+    assert!(has(&h, "Deleting snapshots\u{2026}"));
+    assert!(dir.join(&entry.file).exists());
+    // Play the shell's part, then the grid empties on its re-read.
+    assert_eq!(store.delete_all().unwrap(), 1);
+    until(&mut h, "the delete", |h| has(h, "Deleted all snapshots"));
     until(&mut h, "the empty grid", |h| has(h, "No snapshots yet"));
-    assert!(!dir.join(&entry.file).exists());
 }
 
 /// A LocalApi whose every call sleeps first, to prove screens never call

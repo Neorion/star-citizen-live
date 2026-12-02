@@ -7,6 +7,10 @@
 //! counts only messages that arrived after the dock first loaded, as in the
 //! JS. Desktop notifications cover the global channel only (the JS watcher
 //! also fetched every group channel each tick; the Chat tab covers groups).
+//!
+//! While the Chat tab is the active tab ([`Cx::active_tab`]) the dock stands
+//! down: it is not drawn, does not poll and does not notify (the JS dock kept
+//! polling under the Chat tab). Messages that arrive meanwhile count as read.
 
 use crate::util::{self, err_text, list, opt, p, s, Busy, Flash};
 use egui::{RichText, ScrollArea, Ui};
@@ -35,6 +39,8 @@ pub struct GlobalChatDock {
     pub(crate) bootstrapped: bool,
     pub(crate) unread: usize,
     pub(crate) draft: String,
+    /// Stood down last frame because the Chat tab was on screen.
+    pub(crate) standing_down: bool,
     busy: Busy<()>,
     flash: Flash,
 }
@@ -63,6 +69,7 @@ impl GlobalChatDock {
             bootstrapped: false,
             unread: 0,
             draft: String::new(),
+            standing_down: false,
             busy: Busy::default(),
             flash: Flash::default(),
         }
@@ -161,6 +168,19 @@ impl Screen for GlobalChatDock {
     }
 
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        if cx.active_tab == crate::CHAT_TAB.0 {
+            // The Chat tab shows the same channel: draw nothing, poll
+            // nothing, raise no notifications. What arrives meanwhile counts
+            // as read, so the next answer after leaving is a fresh baseline.
+            self.standing_down = true;
+            self.unread = 0;
+            self.bootstrapped = false;
+            return;
+        }
+        if std::mem::take(&mut self.standing_down) {
+            self.slow.refresh();
+            self.fast.refresh();
+        }
         let open = *self.open.get_or_insert_with(|| cx.prefs.bool(PREF_OPEN));
         let now = cx.now;
         let (poller, every) = if open {

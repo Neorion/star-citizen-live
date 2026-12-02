@@ -383,3 +383,44 @@ fn empty_registry_still_works() {
     e.send(AppEvent::Bus(BusMessage::HistoryUpdated(Counts::default())));
     let _ = e.host_cmds();
 }
+
+/// Dock chrome that prints the active tab it is given.
+struct ActiveProbe;
+
+impl Screen for ActiveProbe {
+    fn id(&self) -> &str {
+        "probe"
+    }
+    fn title(&self) -> &str {
+        "Probe"
+    }
+    fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx<'_>) {
+        ui.label(format!("active:[{}]", cx.active_tab));
+    }
+}
+
+#[test]
+fn screens_are_told_the_active_tab() {
+    let mut r = Registry::default();
+    r.tab(
+        0,
+        TestScreen::new("home", "Home", ScreenClass::Local).link("Open group", "/groups/abc"),
+    );
+    r.tab(10, TestScreen::new("chat", "Chat", ScreenClass::Local));
+    r.page(Groups);
+    r.chrome(Slot::Dock, ActiveProbe);
+    let mut e = Env::new(r);
+    e.h.run();
+    assert!(e.h.query_by_label("active:[home]").is_some());
+    e.h.get_by_label("Chat").click();
+    e.h.run();
+    assert_eq!(e.shell().active_tab(), "chat");
+    assert!(e.h.query_by_label("active:[chat]").is_some());
+    // A detail page over a tab: no tab is active.
+    e.h.get_by_label("Home").click();
+    e.h.run();
+    e.h.get_by_label("Open group").click();
+    e.h.run();
+    assert_eq!(e.shell().active_tab(), "");
+    assert!(e.h.query_by_label("active:[]").is_some());
+}

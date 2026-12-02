@@ -37,6 +37,14 @@ pub(crate) enum MOp {
     Claim {
         mission: String,
     },
+    /// Step 1 of approving a contract that has authorities: the sidecar
+    /// signs the acceptance message with the unlocked identity
+    /// (`P/identity/sign`); step 2 sends `body` plus the signature to
+    /// `/claims/{claim}/validate` as [`MOp::Approve`].
+    SignApproval {
+        claim: String,
+        body: Value,
+    },
     Approve,
     Reject,
     Broadcast,
@@ -55,6 +63,7 @@ impl MOp {
             MOp::Apply => "Applied.",
             MOp::Accept => "Participant accepted.",
             MOp::Claim { .. } => "Completion submitted — awaiting authority approval.",
+            MOp::SignApproval { .. } => "Signed.",
             MOp::Approve => "Completion approved — reward unlocked.",
             MOp::Reject => "Completion rejected — claimant may resubmit.",
             MOp::Broadcast => "Shared.",
@@ -162,6 +171,18 @@ impl Engine {
                 self.forms.claim_open.remove(mission);
                 self.forms.claim_note.remove(mission);
                 self.forms.claim_group.remove(mission);
+            }
+            MOp::SignApproval { claim, body } => {
+                let (Some(key), Some(sig)) = (opt(d, "pubkey"), opt(d, "signature")) else {
+                    self.flash
+                        .err("The signature answer was incomplete; nothing was approved.");
+                    return true;
+                };
+                let mut body = body.clone();
+                body["signatures"] = json!({ key: sig });
+                let path = format!("/claims/{}/validate", enc(claim));
+                self.post(cx, MOp::Approve, &path, body);
+                return true;
             }
             MOp::Payout { mission } => {
                 if let Some(psbt) = opt(d, "psbt") {
@@ -494,20 +515,27 @@ impl Engine {
                         let note = note.trim().to_string();
                         let needs_sig = !auth_keys.is_empty();
                         ui.horizontal(|ui| {
-                            ui.add_enabled_ui(!busy && !needs_sig, |ui| {
-                                let r = primary_button(ui, "Approve");
-                                let r = if needs_sig {
-                                    r.on_disabled_hover_text(
-                                        "Approving needs an authority signature; the native app cannot sign yet. Use the desktop (Electron) app for now.",
-                                    )
-                                } else {
-                                    r
-                                };
-                                if r.clicked() {
+                            ui.add_enabled_ui(!busy, |ui| {
+                                if primary_button(ui, "Approve").clicked() {
                                     let mut body = json!({ "decision": "approve", "officerId": me });
                                     if !note.is_empty() {
                                         body["note"] = json!(note);
                                     }
+                                    // With authorities, Confirm first gets the
+                                    // identity's signature, then validates.
+                                    let (op, path, body) = if needs_sig {
+                                        (
+                                            MOp::SignApproval { claim: cid.clone(), body },
+                                            "/identity/sign".to_string(),
+                                            json!({ "kind": "mission.accept", "claimId": cid }),
+                                        )
+                                    } else {
+                                        (
+                                            MOp::Approve,
+                                            format!("/claims/{}/validate", enc(&cid)),
+                                            body,
+                                        )
+                                    };
                                     out.push(Intent::Confirm(Confirm {
                                         title: "Approve this completion and unlock the reward?".into(),
                                         amount_sats: m
@@ -519,8 +547,8 @@ impl Engine {
                                             "Claimant {}. The escrow becomes payable once approved.",
                                             util::short_key(s(cl, "claimantId"))
                                         ),
-                                        op: MOp::Approve,
-                                        path: format!("/claims/{}/validate", enc(&cid)),
+                                        op,
+                                        path,
                                         body,
                                     }));
                                 }
@@ -542,7 +570,7 @@ impl Engine {
                         if needs_sig {
                             util::muted(
                                 ui,
-                                "Approval needs an authority signature (not available in this app yet).",
+                                "Approving signs the acceptance with your identity (unlock it first).",
                             );
                         }
                     }

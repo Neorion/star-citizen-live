@@ -544,6 +544,42 @@ fn shutdown_is_clean_and_quick() {
     let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
     let api = core.api();
     let want = reference_counts(&["death-fatal-collision-pilot"]);
-    wait_for("finish after restart", || counts(&api) == want);
+    let start = Instant::now();
+    while counts(&api) != want {
+        if start.elapsed() >= WAIT {
+            // DECISIONS.md open item 13: this timed out once on macOS CI
+            // and has not been reproduced. Say which part fell behind.
+            panic!("{}", restart_report(&api, &l, &want));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     core.shutdown();
+}
+
+/// Why the restarted engine has not reached `want`: the published counts,
+/// what the database itself holds (stale publish vs. store behind), the
+/// archive pass and its last error, and the live file's cursor. No paths.
+fn restart_report(api: &Arc<dyn LocalApi>, l: &Layout, want: &Counts) -> String {
+    let stored = Store::open(l.data.join(gc_core::DB_FILE))
+        .and_then(|s| s.counts())
+        .map(|c| format!("{c:?}"))
+        .unwrap_or_else(|e| format!("unreadable: {e}"));
+    let sync = monitor(api)["historySync"].clone();
+    let files: Vec<Value> = api.corpus().unwrap()["files"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|f| {
+            serde_json::json!({
+                "role": f["role"], "size": f["size"], "cursorSize": f["cursorSize"],
+                "synced": f["synced"], "pending": f["pending"],
+            })
+        })
+        .collect();
+    format!(
+        "timed out waiting for finish after restart\n published: {:?}\n stored:    {stored}\n want:      {want:?}\n historySync: {sync}\n files: {}",
+        counts(api),
+        Value::Array(files)
+    )
 }

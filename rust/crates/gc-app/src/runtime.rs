@@ -84,6 +84,7 @@ impl RuntimeConfig {
         let server = ServerConfig {
             bind: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), settings.server_port),
             snapshots_dir: Some(AppSettings::snapshots_dir(data_dir)),
+            assets_dir: locate_assets_dir(data_dir),
             ..Default::default()
         };
         let sidecar = if settings.sidecar {
@@ -106,6 +107,24 @@ impl RuntimeConfig {
             settings: settings.clone(),
         }
     }
+}
+
+/// Overrides where the web dashboard's `assets` folder is looked for.
+pub const ENV_ASSETS_DIR: &str = "GC_ASSETS_DIR";
+
+/// The JS app's `assets` folder (SPA shell, overlay page, map files) for the
+/// local web server: `GC_ASSETS_DIR`, else `assets` in the JS app tree that
+/// the sidecar would use. `None` when neither exists; the server then
+/// answers with its "UI missing" page.
+pub fn locate_assets_dir(data_dir: &Path) -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(ENV_ASSETS_DIR).filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    let probe = SidecarConfig::new(data_dir.join("sidecar"));
+    gc_bridge::locate_app_dir(&probe)
+        .ok()
+        .map(|d| d.join("assets"))
+        .filter(|d| d.is_dir())
 }
 
 type SidecarSlot = Arc<Mutex<Option<Arc<Sidecar>>>>;

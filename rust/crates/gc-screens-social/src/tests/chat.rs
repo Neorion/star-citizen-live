@@ -220,3 +220,69 @@ fn dock_shows_the_unread_badge() {
     assert_eq!(h.state().screen.unread, 0);
     assert!(h.state().env.prefs.bool("chatDock.open"));
 }
+
+#[test]
+fn dock_stands_down_while_the_chat_tab_is_active() {
+    let fake = dock_fake(&[("g1", pk('b'))]);
+    let mut c = Clocked::new(&fake);
+    let mut dock = GlobalChatDock::new();
+    let polls = || sent(&fake, "GET", &format!("{P}/chat/messages")).len();
+    let t0 = Instant::now();
+
+    // Load once on another tab.
+    c.env.active_tab = "home".into();
+    c.frame(&mut dock, t0);
+    wait_for("first poll", || polls() == 1);
+    for _ in 0..500 {
+        c.frame(&mut dock, t0);
+        if dock.got.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(dock.bootstrapped);
+
+    // On the Chat tab: no poll even long past the interval, no badge.
+    set_global(&fake, &[("g1", pk('b')), ("g2", pk('c'))]);
+    c.env.active_tab = crate::CHAT_TAB.0.into();
+    for s in 1..=30 {
+        c.frame(&mut dock, t0 + Duration::from_secs(s));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(polls(), 1, "no dock poll under the Chat tab");
+    assert_eq!(dock.unread, 0);
+    assert!(c.env.actions.is_empty(), "no notifications");
+
+    // Back on another tab: polls at once, and what came meanwhile is read.
+    c.env.active_tab = "home".into();
+    let t1 = t0 + Duration::from_secs(31);
+    c.frame(&mut dock, t1);
+    wait_for("poll after leaving Chat", || polls() == 2);
+    for _ in 0..500 {
+        c.frame(&mut dock, t1);
+        if dock.got == Some(t1) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(dock.got, Some(t1));
+    assert_eq!(dock.unread, 0, "seen on the Chat tab");
+    assert!(!c
+        .env
+        .actions
+        .iter()
+        .any(|a| matches!(a, gc_screen::Action::Notify { .. })));
+}
+
+#[test]
+fn dock_draws_nothing_on_the_chat_tab() {
+    let fake = dock_fake(&[("g1", pk('b')), ("g2", pk('c'))]);
+    let mut dock = GlobalChatDock::new();
+    dock.bootstrapped = true;
+    let mut h = harness(dock, &fake);
+    settle(&mut h, "unread badge", |h| has_label(h, "Global chat (2)"));
+    h.state_mut().env.active_tab = crate::CHAT_TAB.0.into();
+    h.run_steps(2);
+    assert!(!has_label(&h, "Global chat (2)"));
+    assert!(!has_label(&h, "Global chat"));
+}

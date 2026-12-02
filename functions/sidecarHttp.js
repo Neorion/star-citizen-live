@@ -28,6 +28,15 @@
  *        -> { type: 'FabricLoginPrompt', data: { kind, sessionId, hubBase, origin, message, nonce, error? } }
  *   POST /services/star-citizen/fabric-login/resolve body { sessionId, approve }
  *        -> { ok, approved, identity?, signer? }   (Electron: fabric-login:* IPC)
+ *   POST /services/star-citizen/identity/sign   body { kind: 'mission.accept', claimId }
+ *        -> { type: 'IdentitySignature', data: { kind, message, pubkey, signature } }
+ *        BIP340 Schnorr by the unlocked identity, as Electron's
+ *        identity:sign-message does for the Missions tab, but over a message
+ *        the sidecar builds itself from its own register
+ *        (MissionManager.acceptanceMessage). Caller-supplied messages are
+ *        refused, so this is not a general signing oracle. 409 while locked
+ *        or when the claim is not pending, 404 unknown claim, 403 when this
+ *        identity is not one of the contract's authorities.
  *
  * See rust/docs/sidecar.md.
  */
@@ -183,6 +192,44 @@ async function resolveFabricLogin (relay, d) {
   return { code: 200, body: { ok: true, approved: true, identity: result.identity, signer: result.signer } };
 }
 
+const SIGN_KINDS = ['mission.accept'];
+
+/**
+ * Sign a message of a known kind with the unlocked identity. Only kinds whose
+ * message the sidecar can build from its own state are accepted.
+ */
+function signForIdentity (relay, d) {
+  const kind = d && typeof d.kind === 'string' ? d.kind : '';
+  if (!SIGN_KINDS.includes(kind)) {
+    return { code: 400, body: { error: `kind must be one of: ${SIGN_KINDS.join(', ')}` } };
+  }
+  if (!relay._identity) return { code: 409, body: { error: 'Identity is locked — unlock it to sign.' } };
+  const mm = relay.missionManager;
+  if (!mm) return { code: 503, body: { error: 'Mission system not available' } };
+  const claimId = d.claimId != null ? String(d.claimId) : '';
+  const claim = claimId ? mm.store.get('claims', claimId) : null;
+  if (!claim) return { code: 404, body: { error: 'claim not found' } };
+  if (claim.status !== 'pending') return { code: 409, body: { error: `claim already ${claim.status}` } };
+  const mission = mm.store.get('missions', claim.missionId);
+  if (!mission) return { code: 404, body: { error: 'mission not found' } };
+  const identityLib = require('./identity');
+  let key;
+  try {
+    key = identityLib.keyFromIdentity(relay._identity);
+  } catch (_) {
+    return { code: 409, body: { error: 'The unlocked identity cannot sign.' } };
+  }
+  const keys = (mission.authorities && Array.isArray(mission.authorities.keys)) ? mission.authorities.keys : [];
+  // Key the signature by the authority entry itself, as the register checks it.
+  const authority = keys.find((k) => identityLib.pubkeysMatch(k, key.pubkey));
+  if (!authority) {
+    return { code: 403, body: { error: 'This identity is not one of the contract\'s authorities.' } };
+  }
+  const message = mm.acceptanceMessage(mission, claim);
+  const signature = Buffer.from(key.signSchnorr(Buffer.from(message))).toString('hex');
+  return { code: 200, body: { type: 'IdentitySignature', data: { kind, message, pubkey: String(authority), signature } } };
+}
+
 /**
  * @returns {Promise<boolean>} true when the route was handled
  */
@@ -210,6 +257,7 @@ async function tryHandleSidecarRoute (relay, req, pathname, body, send) {
   }
   const posts = {
     [`${base}/identity/derive`]: (d) => deriveIdentity(d),
+    [`${base}/identity/sign`]: (d) => signForIdentity(relay, d),
     [`${base}/fabric-login/open`]: (d) => openFabricLogin(relay, d),
     [`${base}/fabric-login/resolve`]: (d) => resolveFabricLogin(relay, d)
   };
@@ -232,5 +280,7 @@ module.exports = {
   sidecarHealth,
   ingestLines,
   deriveIdentity,
+  signForIdentity,
+  SIGN_KINDS,
   tryHandleSidecarRoute
 };

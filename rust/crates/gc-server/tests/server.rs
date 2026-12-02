@@ -781,3 +781,210 @@ fn sidecar_can_be_set_after_start() {
     assert_eq!(request(a, "GET", "/teapot", &[], "").status, 503);
     h.shutdown();
 }
+
+// ---------- static pages (server.md rows 1-3) ----------
+
+fn assets_fixture(tag: &str) -> PathBuf {
+    let d = temp_dir(tag);
+    std::fs::write(d.join("index.html"), "<html>spa v1</html>").unwrap();
+    std::fs::write(d.join("overlay.html"), "<html>overlay</html>").unwrap();
+    std::fs::create_dir_all(d.join("map/tiles/bodies")).unwrap();
+    std::fs::create_dir_all(d.join("scripts")).unwrap();
+    std::fs::write(d.join("map/manifest.json"), "{\"tiles\":[]}").unwrap();
+    std::fs::write(d.join("map/ATTRIBUTION.md"), "credits").unwrap();
+    std::fs::write(d.join("map/tiles/surface-ice.png"), b"\x89PNGice").unwrap();
+    std::fs::write(d.join("map/tiles/bodies/body-1.png"), b"\x89PNGbody").unwrap();
+    std::fs::write(d.join("map/tiles/other.png"), b"\x89PNGother").unwrap();
+    std::fs::write(d.join("scripts/universe-explorer.js"), "export {}").unwrap();
+    std::fs::write(d.join("secret.txt"), "no").unwrap();
+    d
+}
+
+#[test]
+fn spa_shell_served_on_dashboard_paths_and_reloaded_on_change() {
+    let dir = assets_fixture("spa");
+    let (h, _) = start(ServerConfig {
+        assets_dir: Some(dir.clone()),
+        ..Default::default()
+    });
+    let a = h.addr();
+    for p in [
+        "/",
+        "/services/star-citizen/ui",
+        "/groups",
+        "/groups/g1",
+        "/profiles/p1",
+        "/missions",
+        "/collections/kind/id",
+        "/files/f1",
+        "/locations",
+        "/locations/somewhere",
+        "/wallet/construct/",
+    ] {
+        let r = request(a, "GET", p, &[], "");
+        assert_eq!(r.status, 200, "{p}");
+        assert!(
+            r.has_header("content-type: text/html; charset=utf-8"),
+            "{p}"
+        );
+        assert_eq!(r.body, b"<html>spa v1</html>", "{p}");
+    }
+    // GET /sessions: page for a browser, sidecar (here: none) for JSON.
+    let r = request(a, "GET", "/sessions", &[("Accept", "text/html")], "");
+    assert_eq!(r.body, b"<html>spa v1</html>");
+    let r = request(a, "GET", "/sessions", &[("Accept", "application/json")], "");
+    assert_ne!(r.body, b"<html>spa v1</html>");
+    // Not SPA paths: map/reports are JSON routes, POST is not a page.
+    let r = request(a, "GET", "/locations/map", &[], "");
+    assert_ne!(r.body, b"<html>spa v1</html>");
+    let r = request(a, "POST", "/groups", &[JSON_CT], "{}");
+    assert_ne!(r.body, b"<html>spa v1</html>");
+
+    // Rebuilt shell (new mtime) is picked up without a restart.
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(dir.join("index.html"), "<html>spa v2 longer</html>").unwrap();
+    let f = std::fs::File::options()
+        .write(true)
+        .open(dir.join("index.html"))
+        .unwrap();
+    f.set_modified(std::time::SystemTime::now() + Duration::from_secs(5))
+        .unwrap();
+    drop(f);
+    let r = request(a, "GET", "/", &[], "");
+    assert_eq!(r.body, b"<html>spa v2 longer</html>");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn spa_and_overlay_fallbacks_when_assets_missing() {
+    let (h, _) = start(ServerConfig::default());
+    let a = h.addr();
+    let r = request(a, "GET", "/", &[], "");
+    assert_eq!(r.status, 200);
+    assert!(String::from_utf8_lossy(&r.body).starts_with("<h1>GoonCitizen</h1>"));
+    let r = request(a, "GET", "/overlay", &[], "");
+    assert_eq!(r.status, 404);
+    assert_eq!(r.body, b"overlay missing");
+    let r = request(a, "GET", "/assets/map/manifest.json", &[], "");
+    assert_eq!(r.status, 404);
+    assert_eq!(r.body, b"Not found");
+}
+
+#[test]
+fn overlay_html_served() {
+    let dir = assets_fixture("overlay");
+    let (h, _) = start(ServerConfig {
+        assets_dir: Some(dir.clone()),
+        ..Default::default()
+    });
+    for p in ["/overlay", "/overlay.html"] {
+        let r = request(h.addr(), "GET", p, &[], "");
+        assert_eq!(r.status, 200);
+        assert!(r.has_header("content-type: text/html; charset=utf-8"));
+        assert_eq!(r.body, b"<html>overlay</html>");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn map_assets_are_allow_listed() {
+    let dir = assets_fixture("map");
+    let (h, _) = start(ServerConfig {
+        assets_dir: Some(dir.clone()),
+        ..Default::default()
+    });
+    let a = h.addr();
+    let ok = [
+        (
+            "/assets/map/manifest.json",
+            "application/json; charset=utf-8",
+            &b"{\"tiles\":[]}"[..],
+        ),
+        (
+            "/assets/map/tiles/surface-ice.png",
+            "image/png",
+            b"\x89PNGice",
+        ),
+        (
+            "/assets/map/tiles/bodies/body-1.png",
+            "image/png",
+            b"\x89PNGbody",
+        ),
+        (
+            "/assets/scripts/universe-explorer.js",
+            "application/javascript; charset=utf-8",
+            b"export {}",
+        ),
+    ];
+    for (p, ct, body) in ok {
+        let r = request(a, "GET", p, &[], "");
+        assert_eq!(r.status, 200, "{p}");
+        assert!(r.has_header(&format!("content-type: {ct}")), "{p}");
+        assert!(r.has_header("cache-control: public, max-age=86400"), "{p}");
+        assert_eq!(r.body, body, "{p}");
+    }
+    for p in [
+        "/assets/map/ATTRIBUTION.md",
+        "/assets/map/tiles/other.png",
+        "/assets/map/tiles/bodies/missing.png",
+        "/assets/map/",
+    ] {
+        let r = request(a, "GET", p, &[], "");
+        assert_eq!(r.status, 404, "{p}");
+        assert_eq!(r.body, b"Not found", "{p}");
+    }
+    for p in [
+        "/assets/map/tiles/bodies/../../secret.txt",
+        "/assets/map/tiles/%2e%2e/%2e%2e/secret.txt",
+    ] {
+        assert_eq!(request(a, "GET", p, &[], "").status, 400, "{p}");
+    }
+    // Other /assets paths are not served from disk.
+    let r = request(a, "GET", "/assets/secret.txt", &[], "");
+    assert_ne!(r.body, b"no");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn sidecar_only_routes_are_not_forwarded() {
+    let sc = start_sidecar();
+    let (h, _) = start(with_sidecar(sc));
+    let a = h.addr();
+    for p in [
+        "/services/star-citizen/identity/sign",
+        "/services/star-citizen/identity/derive",
+        "/services/star-citizen/identity/session",
+        "/identity/session",
+        "/services/star-citizen/ingest/lines",
+        "/services/star-citizen/sidecar/shutdown",
+        "/services/star-citizen/fabric-login/open",
+        "/services/star-citizen/fabric-login/resolve",
+    ] {
+        let r = request(a, "POST", p, &[JSON_CT], "{}");
+        assert_eq!(r.status, 404, "{p}");
+        assert!(!r.has_header("x-sidecar: yes"), "{p} reached the sidecar");
+    }
+    // Paths the sidecar's URL parser would rewrite into those are refused.
+    for p in [
+        "/services/star-citizen/x/../identity/sign",
+        "/services/star-citizen/x/%2E%2e/identity/sign",
+        "/services/star-citizen/./identity/sign",
+        "//evil/services/star-citizen/identity/sign",
+        "/services/star-citizen\\identity\\sign",
+    ] {
+        let r = request(a, "POST", p, &[JSON_CT], "{}");
+        assert_eq!(r.status, 400, "{p}");
+        assert!(!r.has_header("x-sidecar: yes"), "{p} reached the sidecar");
+    }
+    // Health (read-only) and ordinary routes still pass through.
+    let r = request(a, "GET", "/services/star-citizen/sidecar/health", &[], "");
+    assert!(r.has_header("x-sidecar: yes"));
+    let r = request(
+        a,
+        "POST",
+        "/services/star-citizen/missions",
+        &[JSON_CT],
+        "{}",
+    );
+    assert!(r.has_header("x-sidecar: yes"));
+}
