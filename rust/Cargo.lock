@@ -1433,6 +1433,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "gc-screens-identity"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "gc-model",
+ "gc-screen",
+ "gc-ui-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gc-screens-local"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "gc-model",
+ "gc-screen",
+ "gc-ui-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gc-screens-social"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "gc-model",
+ "gc-screen",
+ "gc-ui-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gc-server"
 version = "0.1.0"
 dependencies = [
