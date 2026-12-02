@@ -37,6 +37,10 @@ python3 rust/tools/upstream-sync/sync.py sync upstream/feature/passport \
     [--cargo-target-dir rust/target] [--notes notes.md] [--keep-worktree] [--strict]
 ```
 
+`--cargo-target-dir DIR` builds in `DIR/upstream-sync`, never in `DIR` itself:
+test binaries embed their source folder, so sharing a target folder with the
+repo's own build would hand stale binaries back to it.
+
 The upstream ref must already be fetched (read-only), for example
 `git fetch https://github.com/GoonCitizen/star-citizen-live.git +refs/heads/master:refs/remotes/upstream/master`.
 

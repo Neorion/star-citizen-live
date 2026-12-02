@@ -1303,7 +1303,10 @@ def main(argv=None):
     if args.cmd == "check-patches":
         return cmd_check_patches(args)
     if args.cargo_target_dir:
-        args.cargo_target_dir = os.path.abspath(args.cargo_target_dir)
+        # A subfolder of its own: test binaries embed their source folder
+        # (env!("CARGO_MANIFEST_DIR")), and cargo would hand a binary built in
+        # the temporary worktree back to the repo's own build as fresh.
+        args.cargo_target_dir = os.path.join(os.path.abspath(args.cargo_target_dir), "upstream-sync")
     if args.node_modules:
         args.node_modules = os.path.abspath(args.node_modules)
     return cmd_sync(args)
