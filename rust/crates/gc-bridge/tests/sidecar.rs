@@ -169,6 +169,8 @@ fn starts_checks_token_ingests_and_stops() {
         ingest.push_line(format!("tail {i}"));
     }
     ingest.session_restart();
+    // Let a few flush ticks pass: the mark must wait for the lines after it.
+    std::thread::sleep(Duration::from_millis(300));
     ingest.push_lines((0..10).map(|i| format!("after {i}")).collect());
     wait_until("handle delivery", Duration::from_secs(10), || {
         ingest.delivered() == 1010

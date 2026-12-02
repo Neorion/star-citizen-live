@@ -174,6 +174,11 @@ impl Worker {
                 }
                 taken += 1;
             }
+            // A session mark with no lines after it yet waits for them, so the
+            // mark always travels with the first line of the new session.
+            if restart && lines.is_empty() && taken == self.queue.len() {
+                return;
+            }
             match client.ingest_batch(&lines, restart) {
                 Ok(_) => self.sent.fetch_add(lines.len() as u64, Ordering::Relaxed),
                 // The sidecar will never take this batch: drop it rather than retry forever.
