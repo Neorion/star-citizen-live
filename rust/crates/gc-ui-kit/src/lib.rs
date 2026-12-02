@@ -1,7 +1,23 @@
-//! ArtCraft-style design tokens and shared widgets for the native UI.
+//! ArtCraft-style design tokens and shared widgets for the GoonCitizen native UI.
 //!
-//! Scaffold only. Built in Wave 1 against `rust/docs/port-specs/screens.md`.
-//! Its gate is the golden or screenshot test named in `rust/PLAN.md`.
+//! * [`theme`]: colour, spacing and type tokens, plus [`theme::apply`] (app) and
+//!   [`theme::apply_overlay`] (translucent in-game overlay).
+//! * [`widgets`]: buttons, badges, panels, tabs, a virtualized data table and log view, stat tiles
+//!   toasts and empty states.
+//! * [`gallery`]: one function showing every widget, used by the example and the tests.
+//!
+//! # Attribution
+//!
+//! The design language, the token values in [`theme`], the font setup in `fonts.rs` and the toast
+//! stack in `widgets/toast.rs` are derived from ArtCraft Native (MIT OR Apache-2.0;
+//! copyright 2026 ArtCraft Team and the ArtCraft contributors). Their licence texts are in `licenses/`. Bundled fonts (Inter, Archivo, Geist
+//! Mono) are under the SIL Open Font License 1.1; see `assets/fonts/OFL-*.txt`. The remaining
+//! widgets are new code written in that style.
+
+pub mod fonts;
+pub mod gallery;
+pub mod theme;
+pub mod widgets;
 
 /// Port spec this crate implements, relative to `rust/`.
 pub const SPEC: &str = "docs/port-specs/screens.md";
