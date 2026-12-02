@@ -7,10 +7,12 @@
 //!   and snapshots, and feeds the shell through [`shell::AppEvent`]s.
 //! - [`overlay_view`] hosts the gc-overlay window as a deferred viewport.
 //! - [`settings`] holds the data folder, `app-settings.json` and `prefs.json`.
+//! - [`perf`] is the headless measurement mode (`gc-app --perf-report`).
 //!
 //! Spec: `rust/docs/port-specs/screens.md` section 1.
 
 pub mod overlay_view;
+pub mod perf;
 pub mod runtime;
 pub mod server_feeds;
 pub mod settings;

@@ -5,6 +5,7 @@ on:
     paths: ['rust/**', '.github/workflows/rust.yml']
   pull_request:
     paths: ['rust/**', '.github/workflows/rust.yml']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -33,13 +34,17 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
-      - name: Check the measurement script parses (Windows PowerShell)
+      - name: Check the measurement scripts parse (Windows PowerShell)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $errs = $null
-          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\tools\measure-electron.ps1", [ref]$null, [ref]$errs) | Out-Null
-          if ($errs) { $errs | ForEach-Object { Write-Error $_.Message }; exit 1 }
+          $failed = $false
+          foreach ($f in 'measure-electron.ps1', 'measure-rust.ps1') {
+            $errs = $null
+            [System.Management.Automation.Language.Parser]::ParseFile("$PWD\tools\$f", [ref]$null, [ref]$errs) | Out-Null
+            if ($errs) { $errs | ForEach-Object { Write-Error "${f}: $($_.Message)" }; $failed = $true }
+          }
+          if ($failed) { exit 1 }
 
   windows-exe:
     # Release build of the desktop app, kept as a workflow artifact for
@@ -63,6 +68,58 @@ jobs:
           path: rust/target/release/gc-app.exe
           if-no-files-found: error
           retention-days: 14
+
+  perf:
+    # Performance targets (rust/PLAN.md) against a large synthetic log
+    # archive: two launches of gc-app in its headless measurement mode, the
+    # second must not read the archive again. Fails when a target is missed;
+    # the JSON report is kept as a workflow artifact. Nothing is published.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            size: 4GiB
+            exe: gc-app.exe
+          - os: ubuntu-latest
+            size: 2GiB
+            exe: gc-app
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: rust
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: perf
+      - name: Build (release)
+        run: cargo build --release -p gc-app -p gc-perf
+      - name: Free disk before
+        run: df -h "$RUNNER_TEMP" . || true
+      - name: Generate the synthetic archive (${{ matrix.size }})
+        run: target/release/gc-perf gen --out "$RUNNER_TEMP/gc-corpus" --size ${{ matrix.size }} --seed 1
+      - name: Two launches, check the targets
+        run: >
+          target/release/gc-perf run
+          --app "target/release/${{ matrix.exe }}"
+          --corpus "$RUNNER_TEMP/gc-corpus"
+          --data "$RUNNER_TEMP/gc-data"
+          --out "$RUNNER_TEMP/perf/perf-report.json"
+          --label "ci-${{ matrix.os }}-${{ matrix.size }}"
+          --idle-secs 60 --active-secs 60
+          --check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-report-${{ matrix.os }}-${{ github.sha }}
+          path: ${{ runner.temp }}/perf/
+          if-no-files-found: warn
+          retention-days: 30
 
   golden-fresh:
     # The golden files must be exactly what the current JS produces.

@@ -7,11 +7,41 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Fixed read buffer size. Memory does not grow with file size.
 pub const READ_BUF_BYTES: usize = 64 * 1024;
 
 const MTIME_TOLERANCE_MS: f64 = 0.5;
+
+static ARCHIVE_OPENS: AtomicU64 = AtomicU64::new(0);
+static ARCHIVE_BYTES: AtomicU64 = AtomicU64::new(0);
+static LIVE_OPENS: AtomicU64 = AtomicU64::new(0);
+static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// Process-wide totals of what every [`ArchiveReader`] opened and read since
+/// the process started, split by role: `archive` is any reader whose role is
+/// not [`LogRole::Live`] (backups and imported files), `live` the live log
+/// (start-up seed and store catch-up). Used by the performance harness to
+/// prove a second launch reads no archive file; relaxed counters, one add
+/// per 64 KiB read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReadStats {
+    pub archive_opens: u64,
+    pub archive_bytes: u64,
+    pub live_opens: u64,
+    pub live_bytes: u64,
+}
+
+/// The current [`ReadStats`].
+pub fn read_stats() -> ReadStats {
+    ReadStats {
+        archive_opens: ARCHIVE_OPENS.load(Ordering::Relaxed),
+        archive_bytes: ARCHIVE_BYTES.load(Ordering::Relaxed),
+        live_opens: LIVE_OPENS.load(Ordering::Relaxed),
+        live_bytes: LIVE_BYTES.load(Ordering::Relaxed),
+    }
+}
 
 /// Iterator of complete lines from a start offset. Each [`RawLine`] carries
 /// `end_offset`; commit it (or [`ArchiveReader::cursor`]) with the rows built
@@ -45,6 +75,11 @@ impl ArchiveReader {
             id: stat(path).ok().and_then(|s| s.id),
         };
         let start = start.min(snapshot.size);
+        if role == LogRole::Live {
+            LIVE_OPENS.fetch_add(1, Ordering::Relaxed);
+        } else {
+            ARCHIVE_OPENS.fetch_add(1, Ordering::Relaxed);
+        }
         if start > 0 {
             file.seek(SeekFrom::Start(start))?;
         }
@@ -141,6 +176,11 @@ impl ArchiveReader {
             }
         };
         self.scratch.clear();
+        if self.role == LogRole::Live {
+            LIVE_BYTES.fetch_add(n as u64, Ordering::Relaxed);
+        } else {
+            ARCHIVE_BYTES.fetch_add(n as u64, Ordering::Relaxed);
+        }
         if n == 0 {
             self.done = true;
             if self.include_tail {

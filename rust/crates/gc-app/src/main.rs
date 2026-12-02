@@ -2,6 +2,9 @@
 //!
 //! Spec: `rust/docs/port-specs/screens.md`. No launch-at-login is set up
 //! here; Settings offers it, off by default.
+//!
+//! `gc-app --perf-report <file.json>` runs the headless measurement mode
+//! instead of opening a window (see `gc_app::perf`).
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
@@ -16,6 +19,16 @@ use std::time::Duration;
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(2600);
 
 fn main() -> eframe::Result {
+    let t0 = std::time::Instant::now();
+    let args: Vec<String> = std::env::args().collect();
+    match gc_app::perf::parse_args(&args) {
+        Ok(None) => {}
+        Ok(Some(opts)) => std::process::exit(gc_app::perf::run(t0, opts)),
+        Err(e) => {
+            eprintln!("gc-app: {e}");
+            std::process::exit(2);
+        }
+    }
     let data_dir = settings::data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
     let app_settings = AppSettings::load(&data_dir);
