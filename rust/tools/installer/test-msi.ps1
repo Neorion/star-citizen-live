@@ -139,13 +139,13 @@ Check (-not (Test-Path -LiteralPath (Join-Path $InstallDir 'app\old-only.txt')))
 $arp = @(Get-UserProduct)
 Check ($arp.Count -eq 1) "exactly one Apps entry after the upgrade (found $($arp.Count))"
 Check ($arp[0].DisplayVersion -eq $Version) "Apps entry shows version $Version"
-# Windows Installer's own record of the install context is the proof that
-# this is a per-user install: 2 = per-user unmanaged, 4 = per-machine.
+# Windows Installer's own record of the install is the proof that this is
+# a per-user install: AssignmentType 0 = per-user, 1 = per-machine.
 $wi = New-Object -ComObject WindowsInstaller.Installer
-$contexts = @(foreach ($code in @($wi.RelatedProducts($UpgradeCode))) {
-    foreach ($p in @($wi.ProductsEx($code, '', 7))) { $p.Context }
+$assign = @(foreach ($code in @($wi.RelatedProducts($UpgradeCode))) {
+    if ($code) { $wi.ProductInfo($code, 'AssignmentType') }
 })
-Check ($contexts.Count -eq 1 -and $contexts[0] -eq 2) "installed per user, not per machine (contexts: $($contexts -join ','))"
+Check ($assign.Count -eq 1 -and "$($assign[0])" -eq '0') "installed per user, not per machine (AssignmentType: $($assign -join ','))"
 # Informational: Windows may mirror the Apps entry under HKLM for a per-user
 # MSI; print what is there rather than fail on it.
 foreach ($e in @(Get-MachineArpEntry)) {
