@@ -1596,8 +1596,14 @@ dependencies = [
 name = "gc-screens-files"
 version = "0.1.0"
 dependencies = [
+ "egui",
+ "egui_kittest",
  "gc-core",
+ "gc-model",
  "gc-screen",
+ "gc-ui-kit",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
