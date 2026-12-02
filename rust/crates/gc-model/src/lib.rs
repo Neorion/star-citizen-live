@@ -9,11 +9,13 @@
 //! DECISIONS.md entry, because every other crate builds on it.
 
 pub mod bus;
+pub mod cursor;
 pub mod event;
 pub mod history;
 pub mod id;
 
 pub use bus::BusMessage;
+pub use cursor::{FileCursor, LogRole, RawLine};
 pub use event::{kinds, ParsedLine};
 pub use history::{Counts, History, HistoryDoc};
 pub use id::id_for;

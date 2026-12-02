@@ -4,6 +4,20 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-02 Passport and the Fabric screens ship in v1** (Neo: "as long
+  as we can continue to leverage fabric from the master branch then yes go
+  ahead"). They run through the Node sidecar, so they move into Wave 2.
+- **2026-12-02 Fabric is used, never forked.** The sidecar loads FabricLabs'
+  own `@fabric/core`, `@fabric/http`, `@fabric/hub` and `@fabric/discord`
+  packages; nothing in Rust reimplements or patches them. Which Fabric branch
+  it uses is one line (the dependency pin), so it follows whatever the app
+  uses and can track Fabric `master`. Today `feature/rsi` pins Fabric's
+  `feature/rsi` branches, which are ahead of Fabric `master` (core by 139
+  commits on 2026-12-02); when Eric merges them, the sidecar follows.
+- **2026-12-02 JS changes in the fork are allowed, app code only.** Neo
+  approved a small change to the fork's JS so Fabric can run as a sidecar
+  (local mode, an ingest route, clean shutdown). It touches GoonCitizen's own
+  files, never the `@fabric/*` packages, and stays in Neo's fork.
 - **2026-12-02 Base branch.** `rust-rebuild` branches from upstream
   `feature/rsi` at b9c88e6 ("Fix proposal signing"), the base of Neo's other
   feature branches. `feature/passport` (dfbe14d) is newer and has the
@@ -22,17 +36,11 @@ Newest first. "Open" items wait for Neo.
 
 ## Open
 
-1. **Passport and the Fabric screens in v1?** The proposal kept them for a
-   later version. Neo said the Fabric functions including Passport are
-   needed. Recommendation: yes, through the sidecar, which moves them into
-   Wave 2.
+1. (Decided 2026-12-02: yes, see above.)
 2. **Measure SNOWFLAKE first?** Run `tools/measure-electron.ps1` on Neo's PC
    before Wave 1 so there is a baseline to beat. Optional but recommended.
-3. **Sidecar mode.** No current mode runs Fabric without the log reader.
-   `SC_MODE=android` is closest but forces bitcoin settings and turns
-   documents off. A small change in this fork's JS would add a local
-   sidecar mode, a route to feed it events, and a clean shutdown on SIGTERM.
-   Needs Neo's yes to patch the JS in the fork.
+3. (Decided 2026-12-02: patch the fork's app JS for a local sidecar mode,
+   in Wave 2 with gc-bridge.)
 4. **Run beside Electron, or replace it?** During Waves 1 and 2 the Rust app
    can run next to the Electron app (read-only on the same logs) for
    comparison. Replacing comes at Wave 3.

@@ -23,8 +23,8 @@ A wave starts only when the previous wave's gates pass on CI.
 | Wave | Work | Gate |
 |---|---|---|
 | 0 (done) | Contracts in gc-model, port specs, golden files, scaffold, CI | `cargo test` round-trips every golden line and history file, ids reproduce bit for bit |
-| 1 | gc-parse, gc-tail, gc-store, gc-ui-kit (4 agents in parallel) | gc-parse golden test un-ignored and passing; gc-store counts equal the JS counts and survive a crash mid-write; gc-tail follows a growing and rotating file with no polling; ui-kit screenshot tests |
-| 2 | gc-app (live feed and history screens), gc-overlay, gc-capture, gc-bridge + gc-server | Every local route in `server.md` answers like the JS (route inventory test); sidecar starts and stops cleanly; screenshot tests per screen |
+| 1 (in progress) | gc-parse, gc-tail, gc-store, gc-ui-kit (4 agents in parallel) | gc-parse golden test un-ignored and passing; gc-store counts equal the JS counts and survive a crash mid-write; gc-tail follows a growing and rotating file with no polling; ui-kit screenshot tests |
+| 2 | gc-app (live feed, history, Passport and Fabric screens), gc-overlay, gc-capture, gc-bridge + gc-server, local sidecar mode in the fork's JS | Every local route in `server.md` answers like the JS (route inventory test); sidecar starts and stops cleanly; screenshot tests per screen |
 | 3 | Installer (MSI) and updater, performance harness | Targets below met on a Windows runner and on Neo's PC |
 
 ## Performance targets
