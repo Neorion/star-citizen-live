@@ -34,6 +34,7 @@ mod engine;
 mod feed;
 mod fsbrowse;
 mod monitor;
+pub mod observe;
 mod reparse;
 mod time;
 mod worker;
@@ -48,6 +49,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub use api::CoreApi;
+pub use observe::{LineObserver, ObservedBatch, Observers};
 
 /// File name of the history database inside `data_dir`.
 pub const DB_FILE: &str = "history.db";
@@ -66,6 +68,8 @@ pub struct CoreConfig {
     pub utc_offset_minutes: Option<i32>,
     /// Read the archive in the background after start.
     pub backfill: bool,
+    /// Feature modules fed every stored batch (see [`observe`]).
+    pub observers: Observers,
 }
 
 /// Timing and discovery knobs. [`Core::start`] uses the defaults; tests and
@@ -175,6 +179,8 @@ pub(crate) struct Shared {
     pub caches: Mutex<Caches>,
     pub bus: bus::Bus,
     pub worker_tx: Sender<worker::WorkerMsg>,
+    /// Names of observers being replayed.
+    pub replays: Mutex<Vec<String>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -319,6 +325,7 @@ impl Core {
             caches: Mutex::new(Caches::default()),
             bus: bus::Bus::default(),
             worker_tx: worker_tx.clone(),
+            replays: Mutex::new(Vec::new()),
             cfg: config,
         });
 
@@ -346,6 +353,36 @@ impl Core {
     /// The local API shared by gc-server and gc-app.
     pub fn api(&self) -> Arc<dyn gc_model::LocalApi> {
         Arc::new(CoreApi::new(Arc::clone(&self.shared)))
+    }
+
+    /// Re-read every known log file (archive and live, oldest first) on a
+    /// background thread and feed only the observer named `name`. The
+    /// store is not touched. Returns false if no such observer exists or a
+    /// replay for it is already running.
+    pub fn replay(&self, name: &str) -> bool {
+        let Some(obs) = self.shared.cfg.observers.find(name) else {
+            return false;
+        };
+        {
+            let mut running = lock(&self.shared.replays);
+            if running.iter().any(|n| n == name) {
+                return false;
+            }
+            running.push(name.to_string());
+        }
+        let sh = Arc::clone(&self.shared);
+        let name = name.to_string();
+        let t = std::thread::Builder::new()
+            .name(format!("gc-replay-{name}"))
+            .spawn(move || {
+                worker::replay(&sh, &obs);
+                lock(&sh.replays).retain(|n| n != &name);
+            });
+        if t.is_err() {
+            lock(&self.shared.replays).clear();
+            return false;
+        }
+        true
     }
 
     /// Stop all threads; returns once the store is closed.

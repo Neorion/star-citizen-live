@@ -157,6 +157,7 @@ fn same_mtime(a: f64, b: f64) -> bool {
 /// A file being read in batches.
 struct Reading {
     reader: ArchiveReader,
+    role: LogRole,
     /// Cursor key the rows are stored under (the live key for a rotated log).
     key: String,
     from: u64,
@@ -323,6 +324,14 @@ impl Worker {
         match self.store.ingest(&batch) {
             Ok(out) => {
                 r.from = cursor.offset;
+                let live = self.live.as_ref().is_some_and(|(_, k)| *k == r.key);
+                self.sh.cfg.observers.feed(&crate::observe::ObservedBatch {
+                    source: &r.key,
+                    role: r.role,
+                    live,
+                    lines: &lines,
+                    replay: false,
+                });
                 // Heat cells are history too (analytics heatcells), so a
                 // heat-only batch is announced like a new row.
                 if out.changed || out.heat_changed {
@@ -384,6 +393,7 @@ impl Worker {
                     // The game may still be writing the last line: hold it.
                     let mut r = Reading {
                         reader: reader.include_unterminated_tail(false),
+                        role: LogRole::Live,
                         key: key.clone(),
                         from: start,
                     };
@@ -432,6 +442,7 @@ impl Worker {
             Ok(reader) => {
                 let mut r = Reading {
                     reader: reader.include_unterminated_tail(true),
+                    role: LogRole::Backup,
                     key: prev.key.clone(),
                     from: cur.offset,
                 };
@@ -530,6 +541,7 @@ impl Worker {
                     let include_tail = role != LogRole::Live;
                     bf.current = Some(Reading {
                         reader: reader.include_unterminated_tail(include_tail),
+                        role,
                         key,
                         from,
                     });
@@ -636,4 +648,63 @@ fn find_rotated(dir: &Path, prev: &LiveIdent, consumed: u64) -> Option<PathBuf> 
         .take(HEADER_SCAN_MAX)
         .find(|(p, _)| read_header(p).as_ref() == Some(header))
         .map(|(p, _)| p)
+}
+
+/// Feed one observer every known log file again (see [`crate::Core::replay`]).
+/// Archive files first (oldest first, as discovery lists them), then the
+/// live log up to its last complete line. Stops early on shutdown.
+pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::SharedObserver) {
+    let mut files: Vec<(PathBuf, String, LogRole)> = sh
+        .lock_files()
+        .iter()
+        .filter(|e| e.role != LogRole::Live)
+        .map(|e| (PathBuf::from(&e.path), e.path.clone(), e.role))
+        .collect();
+    if let Some(live) = sh.log_loc().path {
+        let p = PathBuf::from(&live);
+        let key = canonical_key(&p);
+        files.retain(|(_, k, _)| *k != key);
+        files.push((p, key, LogRole::Live));
+    }
+    if let Ok(mut g) = obs.lock() {
+        g.on_replay_start();
+    }
+    let batch = sh.tuning.batch_lines.max(1);
+    for (path, key, role) in files {
+        if sh.stopping() {
+            break;
+        }
+        let Ok(reader) = ArchiveReader::open(&path, role, 0) else {
+            continue;
+        };
+        let mut reader = reader.include_unterminated_tail(role != LogRole::Live);
+        let mut lines: Vec<ParsedLine> = Vec::with_capacity(batch.min(4096));
+        loop {
+            let next = reader.next();
+            let end = !matches!(next, Some(Ok(_)));
+            if let Some(Ok(l)) = next {
+                if let Some(p) = gc_parse::parse_line(&l.text) {
+                    lines.push(p);
+                }
+            }
+            if lines.len() >= batch || (end && !lines.is_empty()) {
+                if let Ok(mut g) = obs.lock() {
+                    g.on_lines(&crate::observe::ObservedBatch {
+                        source: &key,
+                        role,
+                        live: role == LogRole::Live,
+                        lines: &lines,
+                        replay: true,
+                    });
+                }
+                lines.clear();
+            }
+            if end || sh.stopping() {
+                break;
+            }
+        }
+    }
+    if let Ok(mut g) = obs.lock() {
+        g.on_replay_end();
+    }
 }
