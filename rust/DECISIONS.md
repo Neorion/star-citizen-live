@@ -209,7 +209,8 @@ Newest first. "Open" items wait for Neo.
   sidecar's app folder, then folders above the exe); an installed app
   finding them is inferred until Wave 3's installer.
 - **Insights storage** is append-only JSONL under `insights/`; exports go to
-  a picked folder (no save dialog yet). Times show in UTC for now.
+  a picked folder (no save dialog yet). Times show in UTC for now
+  (local time since Wave 2d).
 - **Ledger:** pairing is per source (live log, each archive, each replay);
   a later answer upgrades an `Unknown` row (the JS did not). The wiki
   catalog fallback for place names is not ported (`set_location_fallback`).
@@ -233,6 +234,14 @@ Newest first. "Open" items wait for Neo.
   run).
 - **Live catch-up retry** in gc-core (open item 13): bounded, backed-off
   retry of a live catch-up that ended early; zero work once caught up.
+- **Insights times in local time:** the Deaths and Shards screens show
+  times in this machine's local time (gc-core's
+  `local_utc_offset_minutes`, now public, read at draw time); stored
+  values, the HTTP answers and the Markdown and CSV exports stay UTC, as
+  in the JS. One offset for all rows, so a time from the other side of a
+  daylight-saving change is an hour off (the same limit as open item 8).
+  Verified by unit tests with fixed offsets and the screen test under
+  three time zones.
 - **Local only:** these routes answer 401 to a non-loopback peer, because
   gc-server cannot check a sidecar session (the JS accepted one). Small
   additions outside gc-server for this: `gc_insights::http` (JSON shapes),

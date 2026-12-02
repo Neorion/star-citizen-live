@@ -50,6 +50,9 @@ use std::time::{Duration, Instant};
 
 pub use api::CoreApi;
 pub use observe::{LineObserver, ObservedBatch, Observers};
+/// This machine's current UTC offset in minutes (east positive), the one
+/// gc-core uses for heat buckets when `utc_offset_minutes` is `None`.
+pub use time::local_utc_offset_minutes;
 
 /// File name of the history database inside `data_dir`.
 pub const DB_FILE: &str = "history.db";

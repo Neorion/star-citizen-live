@@ -28,13 +28,17 @@ pub fn chip(ui: &mut Ui, label: &str, on: bool) -> Response {
     ui.add(egui::Button::selectable(on, text).corner_radius(9.0))
 }
 
-/// `2026-09-28 00:52:47 UTC` from an ISO stamp (`-` when missing).
-pub fn utc(ts: Option<&str>) -> String {
-    match ts {
-        Some(t) if t.len() >= 19 => format!("{} UTC", t[..19].replace('T', " ")),
-        Some(t) if !t.is_empty() => t.to_string(),
-        _ => "-".into(),
-    }
+/// `2026-09-28 10:52:47` in this machine's local time from a stored UTC
+/// stamp (`-` when missing). Stored values stay UTC; the offset is read
+/// now, as gc-core does for heat (one offset, so a stamp from the other
+/// side of a daylight-saving change is off by that hour, open item 8).
+pub fn local(ts: Option<&str>) -> String {
+    crate::time::local_text(ts, gc_core::local_utc_offset_minutes())
+}
+
+/// `10:52:47.679` in local time.
+pub fn local_clock(ts: &str) -> String {
+    crate::time::local_clock(ts, gc_core::local_utc_offset_minutes())
 }
 
 /// Write `body` to `dir/name` (the folder the user picked). The returned

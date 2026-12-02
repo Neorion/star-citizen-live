@@ -2,7 +2,7 @@
 //! deaths, newest first, with cause chips, and a detail view per report.
 //! "Rescan logs" re-reads every known log for the `deaths` observer.
 
-use super::{chip, pick_id, sub, utc, write_export};
+use super::{chip, local, local_clock, pick_id, sub, write_export};
 use crate::deaths::observer::NAME;
 use crate::deaths::report::{
     cause_label, fmt_speed, group_items, list_row, to_markdown, ListRow, Report, CAUSES,
@@ -191,7 +191,7 @@ impl DeathsScreen {
             .show_rows(ui, theme::ROW_H + 4.0, rows.len(), |ui, range| {
                 for r in &rows[range] {
                     ui.horizontal(|ui| {
-                        col(ui, W[0], RichText::new(utc(r.at.as_deref())).size(12.0));
+                        col(ui, W[0], RichText::new(local(r.at.as_deref())).size(12.0));
                         col(ui, W[1], RichText::new(&r.player).size(12.0));
                         let resp = ui
                             .add_sized(
@@ -283,14 +283,14 @@ impl DeathsScreen {
                 ui.add_space(8.0);
                 panel(ui, "Where and when", |ui| where_when(ui, &r));
                 ui.add_space(8.0);
-                panel(ui, "Timeline (UTC)", |ui| {
+                panel(ui, "Timeline (local time)", |ui| {
                     if r.timeline.is_empty() {
                         sub(ui, "No timed events.");
                     }
                     for t in &r.timeline {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
-                                RichText::new(t.at.get(11..23).unwrap_or(&t.at))
+                                RichText::new(local_clock(&t.at))
                                     .monospace()
                                     .color(theme::MUTED),
                             );
@@ -347,7 +347,7 @@ impl DeathsScreen {
                                     "line {} \u{b7} {} \u{b7} {}",
                                     e.line,
                                     e.signal,
-                                    e.at.as_deref().unwrap_or("-")
+                                    local(e.at.as_deref())
                                 ),
                             );
                         }
@@ -478,24 +478,28 @@ fn where_when(ui: &mut Ui, r: &Report) {
             row(
                 ui,
                 "Triggered",
-                r.trigger_at.as_deref().map(|t| utc(Some(t))),
+                r.trigger_at.as_deref().map(|t| local(Some(t))),
             );
             row(
                 ui,
                 "Downed",
                 r.incapacitated_at.as_deref().map(|t| {
                     if r.incap_source.as_deref() == Some("preceding-notice") {
-                        format!("{} (inferred from an earlier notice)", utc(Some(t)))
+                        format!("{} (inferred from an earlier notice)", local(Some(t)))
                     } else {
-                        utc(Some(t))
+                        local(Some(t))
                     }
                 }),
             );
-            row(ui, "Died", r.confirmed_at.as_deref().map(|t| utc(Some(t))));
+            row(
+                ui,
+                "Died",
+                r.confirmed_at.as_deref().map(|t| local(Some(t))),
+            );
             row(
                 ui,
                 "Respawned",
-                r.respawned_at.as_deref().map(|t| utc(Some(t))),
+                r.respawned_at.as_deref().map(|t| local(Some(t))),
             );
             row(ui, "Game build", r.build.clone());
             row(ui, "Log file", r.log_file.clone());

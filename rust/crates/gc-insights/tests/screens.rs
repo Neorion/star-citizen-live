@@ -123,15 +123,26 @@ fn deaths_empty_store_asks_one_rescan_and_shows_the_empty_state() {
 fn deaths_list_opens_detail_exports_and_removes() {
     let tmp = tempfile::tempdir().unwrap();
     let i = with_one_death(tmp.path());
-    let summary = {
+    let (summary, at, confirmed) = {
         let sh = i.deaths.lock().unwrap();
-        sh.store.list(&Query::default()).1[0].summary.clone()
+        let row = sh.store.list(&Query::default()).1[0].clone();
+        (row.summary, row.at, row.confirmed_at)
     };
     let shared = Arc::clone(&i.deaths);
     let mut h = harness(DeathsScreen::new(i.deaths));
     h.get_by_label("All (1)");
+    // Times show in this machine's local time; the store keeps UTC.
+    let offset = gc_core::local_utc_offset_minutes();
+    let shown = gc_insights::time::local_text(at.as_deref(), offset);
+    assert!(
+        at.as_deref().is_some_and(|a| a.ends_with('Z')),
+        "stored UTC"
+    );
+    h.get_by_label(&shown);
     h.get_by_label(&summary).click();
     h.run();
+    h.get_by_label(&gc_insights::time::local_text(confirmed.as_deref(), offset));
+    h.get_by_label("Timeline (local time)");
     h.get_by_label("Export Markdown").click();
     h.run();
     let id = folder_pick(&h);
