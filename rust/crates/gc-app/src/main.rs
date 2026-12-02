@@ -2,10 +2,14 @@
 //!
 //! Spec: `rust/docs/port-specs/screens.md`. No launch-at-login is set up
 //! here; Settings offers it, off by default.
+//!
+//! `--version` and `--self-check` print and exit without opening a window
+//! (see `gc_app::self_check`).
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use gc_app::runtime::{Runtime, RuntimeConfig, Waker};
+use gc_app::self_check::{self, CliCommand};
 use gc_app::settings::{self, AppSettings};
 use gc_app::{overlay_view, App, Shell, ShellParts};
 use gc_screen::Prefs;
@@ -16,6 +20,19 @@ use std::time::Duration;
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(2600);
 
 fn main() -> eframe::Result {
+    if let Some(cmd) = self_check::command_from_args(std::env::args().skip(1)) {
+        let mut out = std::io::stdout().lock();
+        let ok = match cmd {
+            CliCommand::Version => {
+                use std::io::Write;
+                let _ = writeln!(out, "{}", self_check::version_line());
+                true
+            }
+            CliCommand::SelfCheck => self_check::run(&mut out, &self_check::Options::default()),
+        };
+        drop(out);
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     let data_dir = settings::data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
     let app_settings = AppSettings::load(&data_dir);

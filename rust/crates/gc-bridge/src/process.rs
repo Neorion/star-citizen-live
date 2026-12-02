@@ -15,9 +15,17 @@ use std::thread;
 /// Script the sidecar runs, relative to the app directory.
 pub const ENTRY_SCRIPT: &str = "scripts/node.js";
 
+/// Installed layout: folder next to the executable holding the bundled Node
+/// runtime (`node/node.exe` on Windows).
+pub const BUNDLED_NODE_DIR: &str = "node";
+/// Installed layout: folder next to the executable holding the JS app tree
+/// (`app/scripts/node.js`, `app/node_modules`, `app/assets`).
+pub const BUNDLED_APP_DIR: &str = "app";
+
 const OUTPUT_LINES_KEPT: usize = 40;
 
-/// The Node binary: config, then `GC_SIDECAR_NODE`, then `PATH`.
+/// The Node binary: config, then `GC_SIDECAR_NODE`, then the bundled
+/// runtime next to the executable (`node/node.exe`), then `PATH`.
 pub fn locate_node(config: &SidecarConfig) -> Result<PathBuf> {
     if let Some(p) = &config.node {
         return if p.is_file() {
@@ -34,7 +42,22 @@ pub fn locate_node(config: &SidecarConfig) -> Result<PathBuf> {
             Err(BridgeError::NodeNotFound)
         };
     }
+    if let Some(p) = exe_dir().and_then(|d| bundled_node(&d)) {
+        return Ok(p);
+    }
     find_on_path(node_file_name(), std::env::var_os("PATH")).ok_or(BridgeError::NodeNotFound)
+}
+
+fn exe_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
+/// The bundled Node runtime in `exe_dir/node`, when it is there.
+pub fn bundled_node(exe_dir: &Path) -> Option<PathBuf> {
+    let p = exe_dir.join(BUNDLED_NODE_DIR).join(node_file_name());
+    p.is_file().then_some(p)
 }
 
 fn node_file_name() -> &'static str {
@@ -52,7 +75,8 @@ fn find_on_path(name: &str, path: Option<OsString>) -> Option<PathBuf> {
 }
 
 /// The JS app tree: config, then `GC_SIDECAR_APP_DIR`, then the nearest
-/// ancestor of the executable or working directory holding `scripts/node.js`.
+/// ancestor of the executable or working directory holding `scripts/node.js`
+/// itself or in its `app` folder (the installed layout).
 pub fn locate_app_dir(config: &SidecarConfig) -> Result<PathBuf> {
     let explicit = config.app_dir.clone().or_else(|| {
         std::env::var_os(ENV_APP_DIR)
@@ -66,22 +90,25 @@ pub fn locate_app_dir(config: &SidecarConfig) -> Result<PathBuf> {
             Err(BridgeError::AppDirNotFound)
         };
     }
-    let starts = [
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(Path::to_path_buf)),
-        std::env::current_dir().ok(),
-    ];
-    starts
-        .into_iter()
-        .flatten()
-        .find_map(|start| {
-            start
-                .ancestors()
-                .find(|d| is_app_dir(d))
-                .map(Path::to_path_buf)
+    let starts = [exe_dir(), std::env::current_dir().ok()];
+    find_app_dir_from(starts.into_iter().flatten()).ok_or(BridgeError::AppDirNotFound)
+}
+
+/// The nearest ancestor of each start (in order) that is an app tree or
+/// holds one in its [`BUNDLED_APP_DIR`] folder.
+fn find_app_dir_from(starts: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    starts.into_iter().find_map(|start| {
+        start.ancestors().find_map(|d| {
+            let bundled = d.join(BUNDLED_APP_DIR);
+            if is_app_dir(d) {
+                Some(d.to_path_buf())
+            } else if is_app_dir(&bundled) {
+                Some(bundled)
+            } else {
+                None
+            }
         })
-        .ok_or(BridgeError::AppDirNotFound)
+    })
 }
 
 fn is_app_dir(dir: &Path) -> bool {
@@ -297,6 +324,56 @@ mod tests {
             .find(|d| is_app_dir(d))
             .map(Path::to_path_buf);
         assert!(locate_app_dir(&c).is_ok());
+    }
+
+    fn touch(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"").unwrap();
+    }
+
+    #[test]
+    fn finds_the_installed_layout_next_to_the_exe() {
+        // <install>/gc-app(.exe), <install>/node/node(.exe), <install>/app/scripts/node.js
+        let tmp = tempfile::tempdir().unwrap();
+        let install = tmp.path().join("GoonCitizen-rs");
+        assert_eq!(bundled_node(&install), None);
+        assert_eq!(find_app_dir_from([install.clone()]), None);
+
+        touch(&install.join(BUNDLED_NODE_DIR).join(node_file_name()));
+        touch(&install.join(BUNDLED_APP_DIR).join(ENTRY_SCRIPT));
+        assert_eq!(
+            bundled_node(&install),
+            Some(install.join("node").join(node_file_name()))
+        );
+        assert_eq!(
+            find_app_dir_from([install.clone()]),
+            Some(install.join("app"))
+        );
+    }
+
+    #[test]
+    fn an_app_tree_itself_wins_over_its_app_folder() {
+        // Development checkout: the repo root holds scripts/node.js and the
+        // exe sits below it; an unrelated `app` folder must not take over.
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        touch(&repo.join(ENTRY_SCRIPT));
+        touch(&repo.join(BUNDLED_APP_DIR).join("readme.txt"));
+        let exe_dir = repo.join("rust").join("target").join("release");
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        assert_eq!(find_app_dir_from([exe_dir]), Some(repo.clone()));
+
+        // Two starts: the first that finds anything wins.
+        let nowhere = tmp.path().join("nowhere");
+        std::fs::create_dir_all(&nowhere).unwrap();
+        let elsewhere = tmp.path().join("other");
+        touch(&elsewhere.join(BUNDLED_APP_DIR).join(ENTRY_SCRIPT));
+        // `nowhere` has no tree on its own path (its ancestors are tmp and
+        // up, which hold none), so the second start decides.
+        assert_eq!(
+            find_app_dir_from([nowhere, elsewhere.clone()]),
+            Some(elsewhere.join("app"))
+        );
     }
 
     #[test]

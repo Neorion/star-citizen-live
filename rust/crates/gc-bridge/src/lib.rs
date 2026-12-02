@@ -33,7 +33,9 @@ pub use client::{Health, IngestReport, SidecarClient, API_BASE, INGEST_MAX_LINES
 pub use config::{SidecarConfig, ENV_APP_DIR, ENV_NODE};
 pub use error::{BridgeError, Result};
 pub use ingest::IngestHandle;
-pub use process::{locate_app_dir, locate_node, ENTRY_SCRIPT};
+pub use process::{
+    bundled_node, locate_app_dir, locate_node, BUNDLED_APP_DIR, BUNDLED_NODE_DIR, ENTRY_SCRIPT,
+};
 pub use secret::{IdentityKey, SidecarToken};
 pub use sidecar::{Sidecar, StatusFn};
 

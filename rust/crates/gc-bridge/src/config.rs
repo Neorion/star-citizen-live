@@ -12,11 +12,13 @@ pub const ENV_APP_DIR: &str = "GC_SIDECAR_APP_DIR";
 /// [`SidecarConfig::new`] and change the fields you care about.
 #[derive(Debug, Clone)]
 pub struct SidecarConfig {
-    /// Node binary. `None`: `GC_SIDECAR_NODE`, then `node` on `PATH`.
+    /// Node binary. `None`: `GC_SIDECAR_NODE`, then the bundled
+    /// `node/node.exe` next to the executable, then `node` on `PATH`.
     pub node: Option<PathBuf>,
     /// JS app tree (holds `scripts/node.js` and `node_modules`). `None`:
     /// `GC_SIDECAR_APP_DIR`, then the nearest ancestor of the executable or
-    /// the working directory that holds `scripts/node.js`.
+    /// the working directory that holds `scripts/node.js`, itself or in its
+    /// `app` folder (the installed layout).
     pub app_dir: Option<PathBuf>,
     /// Data directory passed as `SC_SETTINGS_DIR` (the sidecar nests
     /// `gooncitizen/` under it). Keep it apart from the Electron app's.
