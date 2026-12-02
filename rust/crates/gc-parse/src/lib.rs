@@ -12,6 +12,11 @@
 use std::sync::LazyLock;
 
 use gc_model::ParsedLine;
+
+mod helpers;
+pub use helpers::{
+    is_npc, mission_faction, mission_type, rules, session_info, ship_name, RuleInfo,
+};
 use serde_json::{Map, Value};
 
 /// Port spec this crate implements, relative to `rust/`.

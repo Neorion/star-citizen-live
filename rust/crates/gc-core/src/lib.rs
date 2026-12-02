@@ -8,9 +8,49 @@
 //! - [`Core::api`] returns the [`gc_model::LocalApi`] implementation that
 //!   gc-server and gc-app share.
 //! - [`Core::shutdown`] stops threads and leaves the store consistent.
+//!
+//! Threads:
+//! - **engine** (`gc-core-live`): finds the log, seeds the monitor from the
+//!   last 8 MiB, then follows the log with gc-tail. Each line is parsed once,
+//!   applied to the bounded monitor buffers and broadcast as a
+//!   [`gc_model::BusMessage::LiveEvent`]. It never writes the database: at
+//!   most every [`Tuning::flush_interval`] after new lines it asks the
+//!   worker to catch the live file up.
+//! - **worker** (`gc-core-store`): owns the database writer. It catches the
+//!   live log up from its stored cursor (batches of up to 4000 lines, one
+//!   transaction each, cursor in the same transaction), handles rotation of
+//!   the live log into `logbackups` without counting it twice, and backfills
+//!   the archive oldest first between live catch-ups.
+//! - **reparse** (on demand): the read-only `POST P/reparse` job.
+//!
+//! The API reads the monitor under a short lock and the database through a
+//! second, read-only connection; counts come from cached running counters,
+//! so `monitor` never scans history.
 
+mod api;
+mod bus;
+mod corpus;
+mod engine;
+mod feed;
+mod fsbrowse;
+mod monitor;
+mod reparse;
+mod time;
+mod worker;
+
+use gc_model::Counts;
+use gc_store::Store;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+pub use api::CoreApi;
+
+/// File name of the history database inside `data_dir`.
+pub const DB_FILE: &str = "history.db";
 
 /// Engine settings.
 #[derive(Debug, Clone, Default)]
@@ -28,22 +68,331 @@ pub struct CoreConfig {
     pub backfill: bool,
 }
 
+/// Timing and discovery knobs. [`Core::start`] uses the defaults; tests and
+/// tools use [`Core::start_with`].
+#[derive(Debug, Clone)]
+pub struct Tuning {
+    /// gc-tail's fallback metadata check (file-system events come first).
+    pub poll_interval: Duration,
+    /// Longest wait between new live lines and their store transaction.
+    pub flush_interval: Duration,
+    /// Size of the live-log tail replayed into the monitor at start.
+    pub seed_max_bytes: u64,
+    /// Lines per store transaction.
+    pub batch_lines: usize,
+    /// Look for other channels' logs and `logbackups` under the game install
+    /// roots (drives on Windows, Wine/Proton prefixes elsewhere). Off keeps
+    /// discovery to the live log's own `logbackups` and the imported lists.
+    pub scan_install_roots: bool,
+    /// How long `corpus` and `analytics` answers may be reused (JS 8 s / 4 s).
+    pub corpus_cache: Duration,
+    pub analytics_cache: Duration,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Tuning {
+            poll_interval: gc_tail::DEFAULT_POLL,
+            flush_interval: Duration::from_millis(700),
+            seed_max_bytes: 8 * 1024 * 1024,
+            batch_lines: 4000,
+            scan_install_roots: true,
+            corpus_cache: Duration::from_secs(8),
+            analytics_cache: Duration::from_secs(4),
+        }
+    }
+}
+
+/// Where the live log is.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LogLoc {
+    pub path: Option<PathBuf>,
+    pub key: Option<String>,
+    pub channel: Option<String>,
+}
+
+/// `historySync` in the monitor payload.
+#[derive(Debug, Clone)]
+pub(crate) struct HistorySync {
+    pub status: &'static str,
+    pub files: u64,
+    pub file_index: u64,
+    pub lines: u64,
+    pub current_file: Option<String>,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub error: Option<String>,
+}
+
+impl HistorySync {
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut v = serde_json::json!({
+            "status": self.status,
+            "files": self.files,
+            "fileIndex": self.file_index,
+            "lines": self.lines,
+            "startedAt": self.started_at,
+            "finishedAt": self.finished_at,
+        });
+        if let Some(e) = &self.error {
+            v["error"] = serde_json::Value::from(e.clone());
+            v["currentFile"] = serde_json::json!(self.current_file);
+        }
+        v
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Caches {
+    pub corpus: Option<(Instant, serde_json::Value)>,
+    pub analytics: Option<(Instant, String, serde_json::Value)>,
+    pub feed: Option<(u64, usize, serde_json::Value)>,
+}
+
+type Covered = std::collections::HashMap<String, (u64, f64)>;
+
+/// State shared by the threads and the API.
+pub(crate) struct Shared {
+    pub cfg: CoreConfig,
+    pub tuning: Tuning,
+    pub started_at: String,
+    pub status: Mutex<&'static str>,
+    pub stop: AtomicBool,
+    pub log: RwLock<LogLoc>,
+    pub monitor: Mutex<monitor::Monitor>,
+    pub counts: RwLock<Counts>,
+    pub history_sync: Mutex<HistorySync>,
+    pub reparse: Mutex<reparse::Job>,
+    pub reparse_thread: Mutex<Option<JoinHandle<()>>>,
+    /// Read connection for the API; `None` after shutdown.
+    pub reader: Mutex<Option<Store>>,
+    pub corpus_lists: Mutex<corpus::CorpusLists>,
+    /// Files the last discovery found (the corpus summary lists these).
+    pub corpus_files: Mutex<Vec<corpus::CorpusEntry>>,
+    /// Backups that are the rotated live log, consumed through the live
+    /// cursor: path key -> (size, mtime ms).
+    pub covered: Mutex<Covered>,
+    pub caches: Mutex<Caches>,
+    pub bus: bus::Bus,
+    pub worker_tx: Sender<worker::WorkerMsg>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Shared {
+    pub fn lock_monitor(&self) -> MutexGuard<'_, monitor::Monitor> {
+        lock(&self.monitor)
+    }
+    pub fn lock_reparse(&self) -> MutexGuard<'_, reparse::Job> {
+        lock(&self.reparse)
+    }
+    pub fn lock_sync(&self) -> MutexGuard<'_, HistorySync> {
+        lock(&self.history_sync)
+    }
+    pub fn lock_caches(&self) -> MutexGuard<'_, Caches> {
+        lock(&self.caches)
+    }
+    pub fn lock_reader(&self) -> MutexGuard<'_, Option<Store>> {
+        lock(&self.reader)
+    }
+    pub fn lock_lists(&self) -> MutexGuard<'_, corpus::CorpusLists> {
+        lock(&self.corpus_lists)
+    }
+    pub fn lock_files(&self) -> MutexGuard<'_, Vec<corpus::CorpusEntry>> {
+        lock(&self.corpus_files)
+    }
+    pub fn lock_covered(&self) -> MutexGuard<'_, Covered> {
+        lock(&self.covered)
+    }
+    pub fn status(&self) -> &'static str {
+        *lock(&self.status)
+    }
+    pub fn set_status(&self, s: &'static str) {
+        *lock(&self.status) = s;
+    }
+    pub fn log_loc(&self) -> LogLoc {
+        self.log.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub fn counts(&self) -> Counts {
+        self.counts
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    pub fn set_counts(&self, c: Counts) {
+        *self.counts.write().unwrap_or_else(|e| e.into_inner()) = c;
+    }
+    pub fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+    /// Drop cached corpus/analytics answers after history changed.
+    pub fn invalidate_history_caches(&self) {
+        let mut c = self.lock_caches();
+        c.corpus = None;
+        c.analytics = None;
+    }
+    /// Heat offset for the next batch (re-read so a DST change applies).
+    pub fn utc_offset(&self) -> i32 {
+        self.cfg
+            .utc_offset_minutes
+            .unwrap_or_else(time::local_utc_offset_minutes)
+    }
+    /// Gc-tail discovery options for this engine.
+    pub fn corpus_options(&self) -> gc_tail::CorpusOptions {
+        let live = self.log_loc().path;
+        let lists = self.lock_lists().clone();
+        gc_tail::CorpusOptions {
+            locate: self.locate_options(),
+            logfile: live,
+            extra_dirs: lists.dir_paths(),
+            extra_files: lists.file_paths(),
+            repo_root: None,
+        }
+    }
+    pub fn locate_options(&self) -> gc_tail::LocateOptions {
+        gc_tail::LocateOptions {
+            explicit: self.cfg.log_path.clone(),
+            roots: if self.tuning.scan_install_roots {
+                None
+            } else {
+                Some(Vec::new())
+            },
+            ..Default::default()
+        }
+    }
+}
+
 /// The running engine.
 pub struct Core {
-    _private: (),
+    shared: Arc<Shared>,
+    engine: Option<JoinHandle<()>>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl Core {
-    /// Start the engine. Wave 2 replaces this body.
-    pub fn start(_config: CoreConfig) -> std::io::Result<Core> {
-        Err(std::io::Error::other("gc-core is built in Wave 2"))
+    /// Start the engine with default [`Tuning`].
+    pub fn start(config: CoreConfig) -> std::io::Result<Core> {
+        Self::start_with(config, Tuning::default())
+    }
+
+    /// Start the engine. Opens (or creates) the database in `data_dir`,
+    /// imports a legacy `history.json` + `log-cursors.json` once, then starts
+    /// the live and store threads and returns at once.
+    pub fn start_with(config: CoreConfig, tuning: Tuning) -> std::io::Result<Core> {
+        std::fs::create_dir_all(&config.data_dir)?;
+        let db = config.data_dir.join(DB_FILE);
+        let mut store = Store::open(&db).map_err(std::io::Error::other)?;
+        import_legacy_once(&mut store, &config.data_dir);
+        let reader = Store::open(&db).map_err(std::io::Error::other)?;
+        let counts = store.counts().map_err(std::io::Error::other)?;
+
+        let (worker_tx, worker_rx) = mpsc::channel();
+        let lists =
+            corpus::CorpusLists::load(&config.data_dir, &config.corpus_dirs, &config.corpus_files);
+        let ledger = worker::Ledger::load(&config.data_dir);
+        let shared = Arc::new(Shared {
+            tuning,
+            started_at: time::iso_now(),
+            status: Mutex::new("STARTING"),
+            stop: AtomicBool::new(false),
+            log: RwLock::new(LogLoc::default()),
+            monitor: Mutex::new(monitor::Monitor::new(None)),
+            counts: RwLock::new(counts),
+            history_sync: Mutex::new(HistorySync {
+                status: "idle",
+                files: 0,
+                file_index: 0,
+                lines: 0,
+                current_file: None,
+                started_at: None,
+                finished_at: None,
+                error: None,
+            }),
+            reparse: Mutex::new(reparse::Job::idle()),
+            reparse_thread: Mutex::new(None),
+            reader: Mutex::new(Some(reader)),
+            corpus_lists: Mutex::new(lists),
+            corpus_files: Mutex::new(Vec::new()),
+            covered: Mutex::new(ledger.covered_map()),
+            caches: Mutex::new(Caches::default()),
+            bus: bus::Bus::default(),
+            worker_tx: worker_tx.clone(),
+            cfg: config,
+        });
+
+        let w = worker::Worker::new(Arc::clone(&shared), store, worker_rx, ledger);
+        let worker = std::thread::Builder::new()
+            .name("gc-core-store".into())
+            .spawn(move || w.run())?;
+        let sh = Arc::clone(&shared);
+        let engine = std::thread::Builder::new()
+            .name("gc-core-live".into())
+            .spawn(move || engine::run(sh, worker_tx))?;
+        Ok(Core {
+            shared,
+            engine: Some(engine),
+            worker: Some(worker),
+        })
     }
 
     /// The local API shared by gc-server and gc-app.
     pub fn api(&self) -> Arc<dyn gc_model::LocalApi> {
-        unimplemented!("Wave 2")
+        Arc::new(CoreApi::new(Arc::clone(&self.shared)))
     }
 
     /// Stop all threads; returns once the store is closed.
-    pub fn shutdown(self) {}
+    pub fn shutdown(mut self) {
+        self.stop_all();
+    }
+
+    fn stop_all(&mut self) {
+        if self.engine.is_none() && self.worker.is_none() {
+            return;
+        }
+        self.shared.set_status("STOPPING");
+        self.shared.stop.store(true, Ordering::Release);
+        let _ = self.shared.worker_tx.send(worker::WorkerMsg::Shutdown);
+        if let Some(t) = self.engine.take() {
+            let _ = t.join();
+        }
+        if let Some(t) = self.worker.take() {
+            let _ = t.join();
+        }
+        if let Some(t) = lock(&self.shared.reparse_thread).take() {
+            let _ = t.join();
+        }
+        // Close the read connection too; the API answers 503 from now on.
+        lock(&self.shared.reader).take();
+        self.shared.set_status("STOPPED");
+    }
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        self.stop_all();
+    }
+}
+
+/// Import `history.json` (+ `log-cursors.json`) from `data_dir` into an empty
+/// store. gc-store renames the originals to `*.imported`. A failure is
+/// reported on stderr and leaves the files for the next start.
+fn import_legacy_once(store: &mut Store, data_dir: &std::path::Path) {
+    let history = data_dir.join("history.json");
+    if !history.is_file() {
+        return;
+    }
+    let empty = store.cursors().map(|c| c.is_empty()).unwrap_or(false)
+        && store
+            .counts()
+            .map(|c| c == Counts::default())
+            .unwrap_or(false);
+    if !empty {
+        return;
+    }
+    let cursors = data_dir.join("log-cursors.json");
+    if let Err(e) = store.import_legacy_files(&history, Some(&cursors)) {
+        eprintln!("gc-core: legacy history import failed: {e}");
+    }
 }
