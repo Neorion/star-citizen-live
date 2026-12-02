@@ -79,6 +79,7 @@ impl RuntimeConfig {
             corpus_files: settings.corpus_files.iter().map(PathBuf::from).collect(),
             utc_offset_minutes: None,
             backfill: true,
+            ..Default::default()
         };
         let server = ServerConfig {
             bind: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), settings.server_port),
