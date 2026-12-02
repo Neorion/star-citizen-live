@@ -4,6 +4,7 @@
 //!   [`theme::apply_overlay`] (translucent in-game overlay).
 //! * [`widgets`]: buttons, badges, panels, tabs, a virtualized data table and log view, stat tiles
 //!   toasts and empty states.
+//! * [`names`]: display names for raw Game.log entity ids (instance ids stripped).
 //! * [`gallery`]: one function showing every widget, used by the example and the tests.
 //!
 //! # Attribution
@@ -16,6 +17,7 @@
 
 pub mod fonts;
 pub mod gallery;
+pub mod names;
 pub mod theme;
 pub mod widgets;
 

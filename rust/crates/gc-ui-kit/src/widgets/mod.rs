@@ -18,7 +18,7 @@ pub use empty::empty_state;
 pub use log_view::{LogLevel, LogLine, LogView, LogViewState};
 pub use panel::{panel, panel_frame};
 pub use stat::stat_tile;
-pub use table::{Column, ColumnWidth, DataTable, SortDir, TableState};
+pub use table::{mono_column_width, Column, ColumnWidth, DataTable, SortDir, TableState};
 pub use tabs::tab_bar;
 pub use text::{caps, hud, section_label};
 pub use toast::{ToastKind, Toasts};
