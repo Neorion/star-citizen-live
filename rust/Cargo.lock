@@ -1453,12 +1453,15 @@ dependencies = [
  "gc-bridge",
  "gc-capture",
  "gc-core",
+ "gc-insights",
+ "gc-ledger",
  "gc-model",
  "gc-overlay",
  "gc-parse",
  "gc-screen",
  "gc-screens-identity",
  "gc-screens-local",
+ "gc-screens-places",
  "gc-screens-social",
  "gc-server",
  "gc-store",
@@ -1510,6 +1513,34 @@ dependencies = [
  "sha2",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "gc-insights"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "gc-core",
+ "gc-model",
+ "gc-screen",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "gc-ledger"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "gc-core",
+ "gc-model",
+ "gc-screen",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1589,6 +1620,20 @@ dependencies = [
  "gc-ui-kit",
  "image",
  "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "gc-screens-places"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "gc-core",
+ "gc-model",
+ "gc-screen",
  "serde",
  "serde_json",
  "tempfile",

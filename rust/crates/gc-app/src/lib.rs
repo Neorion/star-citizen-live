@@ -17,19 +17,31 @@ pub mod shell;
 
 pub use shell::{AppEvent, HostCmd, Shell, ShellParts, SidecarPhase};
 
+use gc_core::Observers;
 use gc_screen::Registry;
 
 /// The registry with every screens crate's tabs, settings, chrome and pages.
 /// The encrypted identity lives under `data_dir/identity`.
 pub fn registry(data_dir: &std::path::Path) -> Registry {
+    assemble(data_dir).0
+}
+
+/// The registry plus the line observers (deaths, shards, ledger) that the
+/// screens crates read from. The observers go into gc-core's config before
+/// it starts, so they see every stored line.
+pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers) {
     let mut r = Registry::default();
+    let mut obs = Observers::default();
     gc_screens_local::register(&mut r);
     gc_screens_identity::register_with(
         &mut r,
         gc_screens_identity::IdentityConfig::with_data_dir(data_dir),
     );
     gc_screens_social::register(&mut r);
-    r
+    gc_screens_places::install(data_dir, &mut obs, &mut r);
+    gc_insights::install(data_dir, &mut obs, &mut r);
+    gc_ledger::install(data_dir, &mut obs, &mut r);
+    (r, obs)
 }
 
 /// The eframe app: one shell, drawn into the root viewport.

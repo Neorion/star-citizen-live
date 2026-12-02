@@ -545,6 +545,13 @@ fn host_loop(inner: &Arc<Inner>, local: &Arc<dyn LocalApi>, rx: Receiver<HostCmd
             HostCmd::CorpusRemove { dirs, files } => {
                 corpus(inner, local, false, dirs, files);
             }
+            HostCmd::DeleteSnapshots => delete_snapshots(inner),
+            HostCmd::Replay(name) => {
+                let started = lock(&inner.core).as_ref().is_some_and(|c| c.replay(&name));
+                if !started {
+                    inner.toast(Toast::info("Already re-reading the logs"));
+                }
+            }
         }
     }
 }
@@ -612,6 +619,24 @@ fn apply_snapshots(inner: &Inner, s: &AppSettings) {
     } else if let Some(sn) = g.as_ref() {
         sn.set_interval(None);
     }
+}
+
+fn delete_snapshots(inner: &Arc<Inner>) {
+    let store = {
+        let mut g = lock(&inner.snapshotter);
+        if !ensure_snapshotter(inner, &mut g) {
+            return;
+        }
+        match g.as_ref() {
+            Some(s) => Arc::clone(s.store()),
+            None => return,
+        }
+    };
+    let i = Arc::clone(inner);
+    let _ = spawn("gc-app-snap-delete", move || match store.delete_all() {
+        Ok(n) => i.toast(Toast::info(format!("Deleted {n} snapshots"))),
+        Err(e) => i.toast(Toast::error(format!("Delete failed: {e}"))),
+    });
 }
 
 fn snapshot_now(inner: &Arc<Inner>) {

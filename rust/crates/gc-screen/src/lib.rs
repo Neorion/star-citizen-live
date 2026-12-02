@@ -120,6 +120,12 @@ pub enum Action {
     },
     /// Turn the overlay's edit mode on or off.
     OverlayInteractive(bool),
+    /// Delete every snapshot (the shell owns the snapshot store).
+    DeleteSnapshots,
+    /// Re-read every known log file for the feature observer with this
+    /// name (gc-core `Core::replay`). Used once when a feature's own store
+    /// is new, and by its "Rebuild" button.
+    Replay(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -42,11 +42,13 @@ fn main() -> eframe::Result {
                 main: Arc::new(move || main_ctx.request_repaint_of(egui::ViewportId::ROOT)),
                 overlay: Arc::new(move || ctx.request_repaint_of(overlay_view::overlay_id())),
             };
-            let cfg = RuntimeConfig::for_app(&data_dir, &app_settings);
+            let (registry, observers) = gc_app::assemble(&data_dir);
+            let mut cfg = RuntimeConfig::for_app(&data_dir, &app_settings);
+            cfg.core.observers = observers;
             let (rt, started) = Runtime::start(cfg, waker)?;
             *slot_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(rt);
             let shell = Shell::new(ShellParts {
-                registry: gc_app::registry(&data_dir),
+                registry,
                 local: started.local,
                 remote: started.remote,
                 prefs,

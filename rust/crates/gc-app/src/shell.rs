@@ -93,6 +93,10 @@ pub enum HostCmd {
         dirs: Vec<String>,
         files: Vec<String>,
     },
+    /// Delete every saved snapshot.
+    DeleteSnapshots,
+    /// Re-read the logs for one line observer (by name).
+    Replay(String),
     /// Sent by the runtime at shutdown (after everything the shell queued);
     /// the shell never sends it.
     Stop,
@@ -112,6 +116,8 @@ impl HostCmd {
             HostCmd::SaveSettings(_) => "save-settings",
             HostCmd::CorpusImport { .. } => "corpus-import",
             HostCmd::CorpusRemove { .. } => "corpus-remove",
+            HostCmd::DeleteSnapshots => "delete-snapshots",
+            HostCmd::Replay(_) => "replay",
             HostCmd::Stop => "stop",
         }
     }
@@ -635,6 +641,12 @@ impl Shell {
                     }
                 }
                 Action::OverlayInteractive(on) => self.set_overlay_interactive(ctx, on),
+                Action::DeleteSnapshots => {
+                    let _ = self.host.send(HostCmd::DeleteSnapshots);
+                }
+                Action::Replay(name) => {
+                    let _ = self.host.send(HostCmd::Replay(name));
+                }
             }
         }
     }

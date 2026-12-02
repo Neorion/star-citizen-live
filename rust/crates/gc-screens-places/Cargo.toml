@@ -1,0 +1,21 @@
+[package]
+name = "gc-screens-places"
+description = "Map, locations and location picker screens (through the sidecar's catalog routes)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gc-model.workspace = true
+gc-core = { path = "../gc-core" }
+gc-screen = { path = "../gc-screen" }
+egui = "0.36"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+gc-screen = { path = "../gc-screen", features = ["testing"] }
+egui_kittest = "0.36"
+tempfile = "3"

@@ -1,0 +1,21 @@
+[package]
+name = "gc-ledger"
+description = "Spend and income ledger and the mining calculator (ports the fork's feat/ledger and feature/mining-calculator)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gc-model.workspace = true
+gc-core = { path = "../gc-core" }
+gc-screen = { path = "../gc-screen" }
+egui = "0.36"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+gc-screen = { path = "../gc-screen", features = ["testing"] }
+egui_kittest = "0.36"
+tempfile = "3"
