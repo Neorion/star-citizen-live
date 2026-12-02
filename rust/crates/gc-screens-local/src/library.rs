@@ -21,6 +21,10 @@ const LIST_LIMIT: usize = 500;
 const THUMB_W: u32 = 240;
 const FULL_W: u32 = 1280;
 const THUMB_CAP: usize = 240;
+/// How long after asking the shell to delete the grid is read again.
+const DELETE_RELOAD: Duration = Duration::from_secs(1);
+/// How many times the grid is re-read waiting for it to empty.
+const DELETE_CHECKS: u8 = 5;
 
 type Listing = Result<(Vec<SnapshotEntry>, StoreStats), String>;
 
@@ -102,7 +106,8 @@ pub struct LibraryScreen {
     thumbs: HashMap<String, (Thumb, u64)>,
     frame_no: u64,
     confirm_delete: bool,
-    delete_job: Slot<Result<usize, String>>,
+    /// Re-reads left while waiting for the shell's delete to show (0: none).
+    delete_checks: u8,
     status: Option<String>,
     viewing: Option<String>,
 }
@@ -120,7 +125,7 @@ impl Default for LibraryScreen {
             thumbs: HashMap::new(),
             frame_no: 0,
             confirm_delete: false,
-            delete_job: Slot::default(),
+            delete_checks: 0,
             status: None,
             viewing: None,
         }
@@ -288,16 +293,20 @@ impl Screen for LibraryScreen {
             self.reload = true;
         }
         if let Some(r) = self.list_job.poll() {
+            if self.delete_checks > 0 {
+                self.delete_checks -= 1;
+                let emptied = matches!(&r, Ok((e, _)) if e.is_empty());
+                if emptied {
+                    self.delete_checks = 0;
+                    self.status = Some("Deleted all snapshots".into());
+                } else if self.delete_checks > 0 {
+                    self.reload_at = Some(cx.now + DELETE_RELOAD);
+                    ctx.request_repaint_after(DELETE_RELOAD);
+                } else {
+                    self.status = None;
+                }
+            }
             self.list = Some(r);
-        }
-        if let Some(r) = self.delete_job.poll() {
-            self.status = Some(match r {
-                Ok(n) => format!("Deleted {n} snapshot{}", if n == 1 { "" } else { "s" }),
-                Err(e) => format!("Delete failed: {e}"),
-            });
-            self.thumbs.clear();
-            self.viewing = None;
-            self.reload = true;
         }
         if self.reload_at.is_some_and(|t| cx.now >= t) {
             self.reload_at = None;
@@ -329,7 +338,7 @@ impl Screen for LibraryScreen {
             }
             let any = !self.entries().is_empty();
             if ui
-                .add_enabled_ui(any && !self.delete_job.busy(), |ui| {
+                .add_enabled_ui(any, |ui| {
                     gc_ui_kit::widgets::button(ui, "Delete all", ButtonKind::Ghost)
                 })
                 .inner
@@ -368,13 +377,17 @@ impl Screen for LibraryScreen {
                     if gc_ui_kit::widgets::button(ui, "Yes, delete all", ButtonKind::Primary)
                         .clicked()
                     {
+                        // The shell owns the snapshot store (the running
+                        // snapshotter writes the same index), so it deletes;
+                        // its toast reports the count. Re-read shortly after.
                         self.confirm_delete = false;
-                        let d = dir.clone();
-                        self.delete_job.start(&ctx, "library-delete", move || {
-                            SnapshotStore::open(&d, 0)
-                                .and_then(|s| s.delete_all())
-                                .map_err(|e| e.to_string())
-                        });
+                        cx.actions.push(Action::DeleteSnapshots);
+                        self.status = Some("Deleting snapshots\u{2026}".into());
+                        self.thumbs.clear();
+                        self.viewing = None;
+                        self.delete_checks = DELETE_CHECKS;
+                        self.reload_at = Some(cx.now + DELETE_RELOAD);
+                        ctx.request_repaint_after(DELETE_RELOAD);
                     }
                     if secondary_button(ui, "Cancel").clicked() {
                         self.confirm_delete = false;
