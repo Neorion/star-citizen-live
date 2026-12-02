@@ -145,7 +145,32 @@ Newest first. "Open" items wait for Neo.
    app, nor from Electron's UI, which also sends one signature.
 13. **macOS CI flake.** `gc-core` test `shutdown_is_clean_and_quick` timed
    out once on macOS ("finish after restart"); not reproduced on Linux in 85
-   runs. Could be a slow runner or a real restart race; investigate.
+   runs. Wave 2c: cause not found, still open. What was checked:
+   - Read (not proven on macOS): every restart path in `worker.rs`
+     `sync_live` and `gc-store` `ingest` converges. A stop mid-file leaves
+     a cursor with `size == offset` and `mtime -1`, so the next run resumes;
+     a stop at exactly the last line still writes the session on the next
+     run's empty end-of-file batch; a false rotation re-reads from 0 but rows
+     and sessions are keyed, so nothing is counted twice. The store is
+     transactional per batch, cursor included.
+   - Swept on Linux (verified, not committed): stop after 0 to 58.5 ms in
+     1.5 ms steps, batch sizes 1, 5 and 50 (120 restarts): all converged.
+   - One real gap, found by reading (gc-core `src/` is outside this task, so
+     not changed): the store catches up with the live log only at start and
+     on new lines. If that one catch-up ends early (an ingest error such as a
+     database busy past the 5 s timeout, a read error, or `stat` failing),
+     nothing retries until the game writes again, so history stays behind.
+     That would look exactly like this timeout, but nothing shows it
+     happened. Suggested fix for the gc-core owner: retry an early-ended
+     live catch-up on a timer.
+   - macOS-only differences in play: FSEvents for the tail watcher
+     (`notify`), `/var` -> `/private/var` temp paths (keys are canonical, so
+     inferred harmless), APFS `fs::copy` clones.
+   The test is not skipped and its 20 s bound is unchanged (625 lines need
+   well under a second). On timeout it now reports the published counts,
+   the counts read straight from the database, `historySync` (with its last
+   error) and the live file's cursor, so the next failure says whether the
+   store fell behind or only the published counts did.
 14. **Library "Delete all"** (Done in Wave 2c.) The screen pushes
    `Action::DeleteSnapshots`; the shell deletes through the running
    snapshotter's store, and the grid re-reads until it is empty. Verified
