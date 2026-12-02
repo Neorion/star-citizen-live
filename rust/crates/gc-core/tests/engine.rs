@@ -1,0 +1,542 @@
+//! Wave 2a gates for gc-core: live tail, archive backfill, restart, monitor
+//! shape, rotation and shutdown. Everything runs on temp dirs with the
+//! golden fixtures; install-root discovery is off so no real game install
+//! is touched.
+
+use gc_core::{Core, CoreConfig, Tuning};
+use gc_model::{BusMessage, Counts, FileCursor, LocalApi, ParsedLine};
+use gc_store::{IngestBatch, Store};
+use serde_json::Value;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+const WAIT: Duration = Duration::from_secs(20);
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../golden/fixtures/{name}.log"))
+}
+
+fn tuning(batch_lines: usize) -> Tuning {
+    Tuning {
+        poll_interval: Duration::from_millis(50),
+        flush_interval: Duration::from_millis(50),
+        batch_lines,
+        scan_install_roots: false,
+        corpus_cache: Duration::ZERO,
+        analytics_cache: Duration::ZERO,
+        ..Tuning::default()
+    }
+}
+
+struct Layout {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    live: PathBuf,
+    backups: PathBuf,
+    data: PathBuf,
+}
+
+fn layout() -> Layout {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("StarCitizen");
+    let live_dir = root.join("LIVE");
+    let backups = live_dir.join("logbackups");
+    fs::create_dir_all(&backups).unwrap();
+    Layout {
+        root,
+        live: live_dir.join("Game.log"),
+        backups,
+        data: tmp.path().join("data"),
+        _tmp: tmp,
+    }
+}
+
+fn config(l: &Layout, backfill: bool) -> CoreConfig {
+    CoreConfig {
+        data_dir: l.data.clone(),
+        log_path: Some(l.live.clone()),
+        utc_offset_minutes: Some(0),
+        backfill,
+        ..Default::default()
+    }
+}
+
+fn set_mtime(p: &Path, secs: u64) {
+    let f = OpenOptions::new().write(true).open(p).unwrap();
+    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+        .unwrap();
+}
+
+fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !f() {
+        assert!(start.elapsed() < WAIT, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn monitor(api: &Arc<dyn LocalApi>) -> Value {
+    api.monitor(Some(300)).unwrap()
+}
+
+fn sync_done(api: &Arc<dyn LocalApi>) -> bool {
+    monitor(api)["historySync"]["status"] == "done"
+}
+
+fn counts(api: &Arc<dyn LocalApi>) -> Counts {
+    serde_json::from_value(api.analytics().unwrap()["counts"].clone()).unwrap()
+}
+
+/// What a fresh store holds after ingesting the fixtures `files`, one log
+/// file each, in order (UTC).
+fn reference_counts(files: &[&str]) -> Counts {
+    let texts: Vec<String> = files
+        .iter()
+        .map(|n| fs::read_to_string(fixture(n)).unwrap())
+        .collect();
+    reference_counts_of(&texts)
+}
+
+/// Same, for log files given by content.
+fn reference_counts_of(texts: &[String]) -> Counts {
+    let mut store = Store::open_in_memory().unwrap();
+    for (i, text) in texts.iter().enumerate() {
+        let lines: Vec<ParsedLine> = text.lines().filter_map(gc_parse::parse_line).collect();
+        let c = FileCursor {
+            path: format!("/placeholder/{i}.log"),
+            offset: text.len() as u64,
+            size: text.len() as u64,
+            mtime_ms: 1.0,
+        };
+        store
+            .ingest(&IngestBatch {
+                cursor: &c,
+                from_offset: 0,
+                lines: &lines,
+                at_eof: true,
+                utc_offset_minutes: 0,
+            })
+            .unwrap();
+    }
+    store.counts().unwrap()
+}
+
+fn drain(rx: &Receiver<BusMessage>) -> Vec<BusMessage> {
+    rx.try_iter().collect()
+}
+
+#[test]
+fn live_append_reaches_subscribers_monitor_and_store() {
+    let l = layout();
+    fs::copy(fixture("sample-missions"), &l.live).unwrap();
+    let core = Core::start_with(config(&l, false), tuning(4000)).unwrap();
+    let api = core.api();
+    let rx = api.subscribe();
+
+    // Seeded from the existing log, then caught up into the store.
+    wait_for("seed", || {
+        let m = monitor(&api);
+        m["status"] == "STARTED" && !m["recent"].as_array().unwrap().is_empty()
+    });
+    let seeded = reference_counts(&["sample-missions"]);
+    wait_for("store catch-up", || counts(&api) == seeded);
+    let before = monitor(&api)["recent"].as_array().unwrap().len();
+    drain(&rx);
+
+    let extra = fs::read_to_string(fixture("sample-combat")).unwrap();
+    OpenOptions::new()
+        .append(true)
+        .open(&l.live)
+        .unwrap()
+        .write_all(extra.as_bytes())
+        .unwrap();
+
+    let mut live = 0;
+    let mut history_updated = false;
+    let start = Instant::now();
+    while (live < extra.lines().count() || !history_updated) && start.elapsed() < WAIT {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(BusMessage::LiveEvent(ev)) => {
+                assert!(ev.raw.starts_with('<'));
+                live += 1;
+            }
+            Ok(BusMessage::HistoryUpdated(_)) => history_updated = true,
+            _ => {}
+        }
+    }
+    assert_eq!(
+        live,
+        extra.lines().count(),
+        "one LiveEvent per appended line"
+    );
+    assert!(history_updated, "store batch announced");
+    let m = monitor(&api);
+    assert!(m["recent"].as_array().unwrap().len() > before);
+    assert!(m["counts"]["session"]["kills"].as_u64().unwrap() > 0);
+    // One file now holds both fixtures.
+    let both =
+        reference_counts_of(&[fs::read_to_string(fixture("sample-missions")).unwrap() + &extra]);
+    wait_for("appended lines stored", || counts(&api) == both);
+
+    // Session collections and the feed see the appended lines too.
+    let kills = api.collection("kills").unwrap().unwrap();
+    assert!(!kills["data"].as_array().unwrap().is_empty());
+    assert!(api.collection("nope").is_none());
+    let feed = api.feed(None).unwrap();
+    assert_eq!(feed["type"], "LiveFeed");
+    assert!(!feed["items"].as_array().unwrap().is_empty());
+    core.shutdown();
+}
+
+/// Four archived logs beside an empty live log, read oldest first in small
+/// batches; then a restart resumes from the cursors.
+#[test]
+fn backfill_matches_golden_counts_and_restart_resumes() {
+    let l = layout();
+    File::create(&l.live).unwrap();
+    let names = [
+        "sample-audit",
+        "sample-missions",
+        "sample-quantum-crime",
+        "death-fatal-collision-pilot",
+    ];
+    for (i, n) in names.iter().enumerate() {
+        let dst = l.backups.join(format!("Game Build(0) 0{i}.log"));
+        fs::copy(fixture(n), &dst).unwrap();
+        set_mtime(&dst, 1_700_000_000 + i as u64 * 60);
+    }
+    // The reference store reproduces each golden history on its own.
+    for n in names {
+        let doc: Value = serde_json::from_str(
+            &fs::read_to_string(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("../../golden/expected/{n}.history.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let golden: Counts = serde_json::from_value(doc["counts"].clone()).unwrap();
+        assert_eq!(reference_counts(&[n]), golden, "{n}");
+    }
+    let expected = reference_counts(&names);
+    assert!(expected.sessions >= 2 && expected.missions > 0);
+
+    let core = Core::start_with(config(&l, true), tuning(7)).unwrap();
+    let api = core.api();
+    let rx = api.subscribe();
+    wait_for("backfill", || sync_done(&api));
+    assert_eq!(counts(&api), expected);
+    let progress: Vec<(u32, u32)> = drain(&rx)
+        .into_iter()
+        .filter_map(|m| match m {
+            BusMessage::ArchiveProgress { done, total } => Some((done, total)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(progress.last(), Some(&(4, 4)), "progress ends at total");
+    let corpus = api.corpus().unwrap();
+    assert_eq!(corpus["type"], "LogCorpus");
+    assert_eq!(corpus["fileCount"], 5, "live log + 4 backups");
+    assert_eq!(corpus["pendingFiles"], 0);
+    let lines = corpus["historyCounts"]["lines"].clone();
+    core.shutdown();
+
+    // Restart: nothing new to read, so no rows and no extra lines.
+    let t = Instant::now();
+    let core = Core::start_with(config(&l, true), tuning(7)).unwrap();
+    let api = core.api();
+    wait_for("resume", || sync_done(&api));
+    assert!(t.elapsed() < Duration::from_secs(5), "resume is fast");
+    assert_eq!(counts(&api), expected);
+    assert_eq!(api.corpus().unwrap()["historyCounts"]["lines"], lines);
+    core.shutdown();
+}
+
+/// The live log rotates into logbackups while running and again between
+/// runs; neither copy is counted twice.
+#[test]
+fn rotated_live_log_is_not_counted_twice() {
+    let l = layout();
+    fs::copy(fixture("sample-audit"), &l.live).unwrap();
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("first log", || {
+        sync_done(&api) && counts(&api) == reference_counts(&["sample-audit"])
+    });
+
+    // Rotate while running: the game moves Game.log aside and starts anew.
+    fs::rename(&l.live, l.backups.join("Game Build(1) 01.log")).unwrap();
+    fs::copy(fixture("sample-missions"), &l.live).unwrap();
+    let two = reference_counts(&["sample-audit", "sample-missions"]);
+    wait_for("rotation while running", || counts(&api) == two);
+    core.shutdown();
+
+    // Rotate while stopped.
+    fs::rename(&l.live, l.backups.join("Game Build(2) 02.log")).unwrap();
+    fs::copy(fixture("sample-quantum-crime"), &l.live).unwrap();
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    let three = reference_counts(&["sample-audit", "sample-missions", "sample-quantum-crime"]);
+    wait_for("rotation between runs", || {
+        sync_done(&api) && counts(&api) == three
+    });
+    // A full re-scan finds nothing new either.
+    let r = api.corpus_sync().unwrap();
+    assert_eq!(r["type"], "LogCorpusSync");
+    assert_eq!(r["result"]["changed"], false);
+    assert_eq!(counts(&api), three);
+    // Every line was read exactly once (record ids would hide a double read
+    // from the counts, the line total does not).
+    let total: usize = ["sample-audit", "sample-missions", "sample-quantum-crime"]
+        .iter()
+        .map(|n| fs::read_to_string(fixture(n)).unwrap().lines().count())
+        .sum();
+    let corpus = r["corpus"].clone();
+    assert_eq!(corpus["historyCounts"]["lines"], total as u64);
+    assert_eq!(corpus["pendingFiles"], 0);
+    core.shutdown();
+}
+
+fn assert_kind(v: &Value, key: &str, kind: &str) {
+    let x = v.get(key).unwrap_or_else(|| panic!("missing key {key}"));
+    let ok = match kind {
+        "string" => x.is_string(),
+        "string|null" => x.is_string() || x.is_null(),
+        "object" => x.is_object(),
+        "array" => x.is_array(),
+        "number" => x.is_u64(),
+        "bool" => x.is_boolean(),
+        _ => unreachable!(),
+    };
+    assert!(ok, "{key}: expected {kind}, got {x}");
+}
+
+#[test]
+fn monitor_has_every_documented_key() {
+    let l = layout();
+    fs::copy(fixture("sample-missions"), &l.live).unwrap();
+    let core = Core::start_with(config(&l, false), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("seed", || monitor(&api)["status"] == "STARTED");
+    let m = monitor(&api);
+    for (k, t) in [
+        ("status", "string"),
+        ("startedAt", "string|null"),
+        ("now", "string"),
+        ("loginfo", "object"),
+        ("reparse", "object"),
+        ("corpus", "object"),
+        ("historySync", "object"),
+        ("channel", "string|null"),
+        ("session", "object"),
+        ("sessions", "array"),
+        ("missions", "array"),
+        ("missionStats", "object"),
+        ("kills", "array"),
+        ("deaths", "array"),
+        ("feed", "object"),
+        ("sharing", "object"),
+        ("counts", "object"),
+        ("recent", "array"),
+        ("flagged", "array"),
+    ] {
+        assert_kind(&m, k, t);
+    }
+    assert_eq!(m["channel"], "LIVE");
+    for (k, t) in [
+        ("path", "string|null"),
+        ("channel", "string|null"),
+        ("exists", "bool"),
+        ("size", "number"),
+        ("mtime", "string|null"),
+    ] {
+        assert_kind(&m["loginfo"], k, t);
+    }
+    assert_eq!(m["reparse"], serde_json::json!({ "status": "idle" }));
+    for k in ["files", "fileIndex", "lines"] {
+        assert_kind(&m["historySync"], k, "number");
+    }
+    for k in [
+        "accepted",
+        "completed",
+        "abandoned",
+        "failed",
+        "deactivated",
+        "active",
+    ] {
+        assert_kind(&m["missionStats"], k, "number");
+    }
+    for k in ["items", "categories", "sources"] {
+        assert_kind(&m["feed"], k, "array");
+    }
+    assert_eq!(m["feed"]["categories"].as_array().unwrap().len(), 9);
+    for k in ["logs", "logsActive", "offline"] {
+        assert_kind(&m["sharing"], k, "bool");
+    }
+    assert!(m["sharing"]["logsTargets"].is_null());
+    for k in [
+        "missions",
+        "deaths",
+        "players",
+        "sessions",
+        "completed",
+        "abandoned",
+        "failed",
+        "activities",
+        "kills",
+        "incaps",
+        "vehicles",
+        "logins",
+        "missionlog",
+        "notifications",
+        "combat",
+        "logs",
+        "flagged",
+    ] {
+        assert_kind(&m["counts"], k, "number");
+    }
+    for k in [
+        "activities",
+        "players",
+        "logins",
+        "vehicles",
+        "kills",
+        "incaps",
+        "deaths",
+        "missionlog",
+        "missions",
+        "notifications",
+        "combat",
+        "logs",
+        "flagged",
+    ] {
+        assert_kind(&m["counts"]["session"], k, "number");
+    }
+    let row = &m["recent"][0];
+    for (k, t) in [
+        ("seq", "number"),
+        ("kind", "string"),
+        ("verified", "bool"),
+        ("recognized", "bool"),
+        ("raw", "string"),
+    ] {
+        assert_kind(row, k, t);
+    }
+    let g = &m["missions"][0];
+    for k in ["id", "type", "objectives", "notifications", "status"] {
+        assert!(g.get(k).is_some(), "mission group key {k}");
+    }
+    for k in [
+        "type",
+        "fileCount",
+        "files",
+        "historyCounts",
+        "importedDirs",
+    ] {
+        assert!(m["corpus"].get(k).is_some(), "corpus key {k}");
+    }
+
+    // Other routes answer in their JS shapes.
+    let s = api.status().unwrap();
+    assert_eq!(s["type"], "StarCitizen");
+    assert_kind(&s["data"], "missionStats", "object");
+    let rules = api.rules().unwrap();
+    assert_eq!(rules["data"][0]["id"], "rule-0");
+    assert_kind(&rules["data"][0], "pattern", "string");
+    assert_eq!(api.mission_groups().unwrap()["type"], "Collection");
+    assert_eq!(api.combat().unwrap()["type"], "Collection");
+    let a = api.analytics().unwrap();
+    assert_eq!(a["type"], "Analytics");
+    assert_kind(&a, "missions", "array");
+    let tree = api.activity_tree().unwrap();
+    assert_eq!(tree["type"], "GroupActivityTree");
+    assert_eq!(
+        tree["leafCount"].as_u64().unwrap() as usize,
+        tree["digests"].as_array().unwrap().len()
+    );
+    let info = api.log_info().unwrap();
+    assert_eq!(info["data"]["exists"], true);
+    let size = info["data"]["size"].as_u64().unwrap();
+    let slice = api.log_slice(None, Some(10)).unwrap();
+    assert_eq!(slice["data"]["end"], size);
+    assert_eq!(slice["data"]["start"], size.saturating_sub(1024));
+    let head = api.log_slice(Some(0), Some(2048)).unwrap();
+    assert!(head["data"]["text"].as_str().unwrap().starts_with('<'));
+
+    let started = api.reparse_start().unwrap();
+    assert_eq!(started["type"], "Reparse");
+    wait_for("reparse", || {
+        api.reparse_status().unwrap()["data"]["status"] == "done"
+    });
+    let job = api.reparse_status().unwrap()["data"].clone();
+    assert_eq!(job["files"], 1);
+    assert!(job["entries"].as_u64().unwrap() > 0);
+    assert_eq!(job["digest"].as_str().unwrap().len(), 64);
+
+    let bad = api.corpus_import(&serde_json::json!({})).unwrap_err();
+    assert_eq!(bad.status, 400);
+    core.shutdown();
+}
+
+#[test]
+fn fs_list_stays_inside_allowed_roots() {
+    let l = layout();
+    fs::copy(fixture("sample-audit"), &l.live).unwrap();
+    let core = Core::start_with(config(&l, false), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("start", || monitor(&api)["status"] == "STARTED");
+
+    // The install base above the channel folder is allowed.
+    let ok = api.fs_list(&l.root.to_string_lossy()).unwrap();
+    assert!(ok["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["name"] == "LIVE"));
+
+    // The file-system root is not (unless home is the root, never in CI).
+    let fs_root = l.root.ancestors().last().unwrap().to_path_buf();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if home.as_deref() != Some(fs_root.as_path()) {
+        let err = api.fs_list(&fs_root.to_string_lossy()).unwrap_err();
+        assert_eq!(err.status, 403);
+    }
+    // `..` cannot climb out of an allowed folder.
+    let tmp_root = l.root.parent().unwrap();
+    let inside_home = home.as_ref().is_some_and(|h| tmp_root.starts_with(h));
+    if !inside_home {
+        let sneaky = l.root.join("..");
+        let err = api.fs_list(&sneaky.to_string_lossy()).unwrap_err();
+        assert_eq!(err.status, 403);
+    }
+    core.shutdown();
+}
+
+#[test]
+fn shutdown_is_clean_and_quick() {
+    let l = layout();
+    fs::copy(fixture("death-fatal-collision-pilot"), &l.live).unwrap();
+    let core = Core::start_with(config(&l, true), tuning(50)).unwrap();
+    let api = core.api();
+    // Stop mid-flight, while the store is still being caught up.
+    std::thread::sleep(Duration::from_millis(30));
+    let t = Instant::now();
+    core.shutdown();
+    assert!(
+        t.elapsed() < Duration::from_secs(2),
+        "took {:?}",
+        t.elapsed()
+    );
+    assert_eq!(api.monitor(None).unwrap_err().status, 503);
+
+    // The database is consistent and the next run finishes the job.
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    let want = reference_counts(&["death-fatal-collision-pilot"]);
+    wait_for("finish after restart", || counts(&api) == want);
+    core.shutdown();
+}

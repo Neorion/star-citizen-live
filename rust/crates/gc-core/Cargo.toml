@@ -13,3 +13,15 @@ gc-parse = { path = "../gc-parse" }
 gc-tail = { path = "../gc-tail" }
 gc-store = { path = "../gc-store" }
 serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+regex = "1.11"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.150"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Time"] }
+
+[dev-dependencies]
+tempfile = "3.20.0"

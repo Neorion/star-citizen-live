@@ -1316,7 +1316,13 @@ dependencies = [
  "gc-parse",
  "gc-store",
  "gc-tail",
+ "hex",
+ "libc",
+ "regex",
  "serde_json",
+ "sha2",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
