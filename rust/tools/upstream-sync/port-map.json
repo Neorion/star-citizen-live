@@ -12,6 +12,11 @@
       "note": "Fork-only CI; kept as is by the sync."
     },
     {
+      "glob": ".github/workflows/upstream-drift.yml",
+      "category": "fork",
+      "note": "Fork-only CI; kept as is by the sync."
+    },
+    {
       "glob": "functions/parser.js",
       "category": "parser",
       "rust": "gc-parse",

@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PATCH_DIR_REL = "rust/tools/upstream-sync/patches"
 PORT_MAP_REL = "rust/tools/upstream-sync/port-map.json"
 UPSTREAM_MD_REL = "rust/UPSTREAM.md"
-FORK_KEEP = ("rust", ".github/workflows/rust.yml")
+FORK_KEEP = ("rust", ".github/workflows/rust.yml", ".github/workflows/upstream-drift.yml")
 SIDECAR_TEST = "tests/relay/sidecar-mode.test.js"
 CO_AUTHOR = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 MAX_LIST = 40
@@ -108,8 +108,8 @@ def upstream_md_text(info, patch_results=None):
         "",
         "The non-Rust part of this branch is exactly the upstream tree named",
         "below, plus the fork's JS sidecar patch series",
-        "(`rust/tools/upstream-sync/patches/`). The Rust tree (`rust/`) and",
-        "`.github/workflows/rust.yml` are fork-only. `rust/tools/upstream-sync/sync.py`",
+        "(`rust/tools/upstream-sync/patches/`). The Rust tree (`rust/`) and the",
+        "fork's workflows (`rust.yml`, `upstream-drift.yml`) are fork-only. `sync.py`",
         "reads this file to diff the next upstream ref against this base. Written",
         "by the tool; edit only the prose, never the block.",
         "",
@@ -429,15 +429,18 @@ def liverelay_breakdown(git, old_tree, new_tree, pm):
     handle_start_old = next((s for s, n in old_spans if n == "_handle"), 0)
     native = set(pm["liverelay_native_methods"]["methods"])
     touched = {}
-    for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff, re.M):
+    for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@.*\n((?:[-+\\].*\n?)*)", diff, re.M):
         o, oc, n, nc = int(m.group(1)), int(m.group(2) or 1), int(m.group(3)), int(m.group(4) or 1)
         size = max(oc, nc)
         where = set()
+        own = sorted(extract_routes(m.group(5)))
         for side_line, spans, lines, hstart in ((n, new_spans, new_lines, handle_start_new),
                                                  (o, old_spans, old_lines, handle_start_old)):
             meth = enclosing(spans, max(side_line, 1))
             if meth == "_handle":
-                r = nearest_route_above(lines, side_line, hstart)
+                # A hunk that adds or removes a route block belongs to that
+                # route; otherwise to the nearest route above it.
+                r = own[0] if own else nearest_route_above(lines, side_line, hstart)
                 where.add("_handle " + (r or "(dispatcher top)"))
             elif meth:
                 where.add(meth)
@@ -510,9 +513,9 @@ def json_paths_diff(a, b, prefix="", out=None, cap=60):
     if isinstance(a, dict) and isinstance(b, dict):
         for k in sorted(set(a) | set(b)):
             if k not in a:
-                out.append(("%s.%s" % (prefix, k), "only in old"))
+                out.append(("%s.%s" % (prefix, k), "only in the new JS"))
             elif k not in b:
-                out.append(("%s.%s" % (prefix, k), "only in new JS"))
+                out.append(("%s.%s" % (prefix, k), "only in our golden file (missing from the new JS)"))
             else:
                 json_paths_diff(a[k], b[k], "%s.%s" % (prefix, k), out, cap)
     elif isinstance(a, list) and isinstance(b, list):
@@ -600,17 +603,6 @@ def est(lines):
     return "L"
 
 
-def numstat(git, a, b, path):
-    out = git.out("diff", "--numstat", a, b, "--", path)
-    add = dele = 0
-    for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) >= 2 and parts[0].isdigit():
-            add += int(parts[0])
-            dele += int(parts[1])
-    return add, dele
-
-
 def md_escape(s):
     return str(s).replace("|", "\\|")
 
@@ -682,7 +674,6 @@ def cmd_sync(args):
     report["upstream_has_fork_paths"] = [c["path"] for c in changes if is_fork_path(c["path"])] + \
         [p for p in git.out("ls-tree", "-r", "--name-only", new_tree, "--", *FORK_KEEP).splitlines() if p]
     report["upstream_has_fork_paths"] = sorted(set(report["upstream_has_fork_paths"]))
-    patch_files = [p for _, p in stored_patches(root)]
     delta = set(delta_files(git, old))
     report["delta_overlap"] = sorted(c["path"] for c in changes if c["path"] in delta)
 
@@ -694,7 +685,6 @@ def cmd_sync(args):
     report["routes_src"] = {r: sorted(r_new.get(r) or r_old.get(r) or []) for r in
                             report["routes_added"] + report["routes_removed"]}
     natives = pm["rust_native_routes"]
-    all_native = natives["log"] + natives["statics"] + natives["fork_features"]
     report["native_missing_upstream"] = sorted(
         n for n in natives["log"] if not any(_route_match(r, [n]) for r in r_new))
     lits = rust_route_literals(git, fork)
@@ -726,11 +716,14 @@ def cmd_sync(args):
     if stale:
         gi.run("update-index", "--force-remove", "--", *stale)
     gi.run("read-tree", "--prefix=rust/", git.out("rev-parse", "%s:rust" % fork))
-    rust_yml = git.out("rev-parse", "%s:.github/workflows/rust.yml" % fork)
-    gi.run("update-index", "--add", "--cacheinfo", "100644,%s,.github/workflows/rust.yml" % rust_yml)
+    for keep in FORK_KEEP[1:]:
+        blob = git.run("rev-parse", "--verify", "--quiet", "%s:%s" % (fork, keep), check=False)
+        if blob.returncode == 0:
+            gi.run("update-index", "--add", "--cacheinfo",
+                   "100644,%s,%s" % (blob.stdout.decode().strip(), keep))
     tree1 = gi.out("write-tree")
     msg1 = ("Sync to upstream %s (%s): upstream tree, fork Rust tree\n\n"
-            "Non-Rust files are exactly upstream %s; rust/ and .github/workflows/rust.yml\n"
+            "Non-Rust files are exactly upstream %s; rust/ and the fork's own workflows\n"
             "come from fork %s. Built by rust/tools/upstream-sync/sync.py.\n\n%s\n"
             % (ref_label, new[:12], new, fork[:12], CO_AUTHOR))
     c1 = git.out("commit-tree", tree1, "-p", fork, "-p", new, input=msg1.encode(), env_extra=env_id)
@@ -887,7 +880,7 @@ def cmd_sync(args):
             git.run("worktree", "prune", check=False)
 
     notes = open(args.notes, encoding="utf-8").read().strip() if args.notes else None
-    text = scrub(render(report, pm, notes, patch_files))
+    text = scrub(render(report, pm, notes))
     if args.report:
         os.makedirs(os.path.dirname(os.path.abspath(args.report)), exist_ok=True)
         with open(args.report, "w", encoding="utf-8", newline="\n") as f:
@@ -905,7 +898,7 @@ def cmd_sync(args):
 
 # ------------------------------------------------------------ report
 
-def render(r, pm, notes, patch_files):
+def render(r, pm, notes):
     L = []
     w = L.append
     rel_text = {
@@ -1159,8 +1152,13 @@ def render(r, pm, notes, patch_files):
                 status = m["status"]
             else:
                 where, status = "not in the port map", "new: needs a port decision" if c["status"] == "A" else "unmapped"
-            w("| `%s` | %s | +%d/-%d | %s | %s | %s |" % (name, st, a, d, where.strip(), status,
-                                                         "-" if status in ("skip", "web-only") else est(a + d)))
+            if c["status"] == "D":
+                size = "n/a: removed upstream" + ("; the Rust screen loses its JS counterpart" if status in ("ported", "partial") else "")
+            elif status in ("skip", "web-only"):
+                size = "-"
+            else:
+                size = est(a + d)
+            w("| `%s` | %s | +%d/-%d | %s | %s | %s |" % (name, st, a, d, where.strip(), status, size))
     w("")
 
     # Routes.
