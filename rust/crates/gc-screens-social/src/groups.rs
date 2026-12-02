@@ -302,11 +302,18 @@ impl GroupsScreen {
         let me = util::me(cx);
         let busy = self.busy.is_busy();
         panel(ui, "New group", |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("Group name"));
+            // Wide enough for a 66-character public key, never past the panel.
+            let w = ui.available_width().min(560.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.name)
+                    .hint_text("Group name")
+                    .desired_width(w),
+            );
             ui.add(
                 egui::TextEdit::multiline(&mut self.members_text)
                     .hint_text("Other members' public keys (optional, comma or space separated)")
-                    .desired_rows(2),
+                    .desired_rows(2)
+                    .desired_width(w),
             );
             ui.horizontal(|ui| {
                 ui.label("Signatures needed");
