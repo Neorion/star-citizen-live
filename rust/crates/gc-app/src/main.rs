@@ -1,10 +1,78 @@
 //! The GoonCitizen desktop app: native window, live feed and history screens.
 //!
-//! Built in Wave 2. Spec: `rust/docs/port-specs/screens.md`.
+//! Spec: `rust/docs/port-specs/screens.md`. No launch-at-login is set up
+//! here; Settings offers it, off by default.
 
-fn main() {
-    println!(
-        "gc-app {} (scaffold: built in Wave 2)",
-        env!("CARGO_PKG_VERSION")
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use gc_app::runtime::{Runtime, RuntimeConfig, Waker};
+use gc_app::settings::{self, AppSettings};
+use gc_app::{overlay_view, App, Shell, ShellParts};
+use gc_screen::Prefs;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+
+/// Longest the window close waits for services to stop.
+const SHUTDOWN_BUDGET: Duration = Duration::from_millis(2600);
+
+fn main() -> eframe::Result {
+    let data_dir = settings::data_dir();
+    let _ = std::fs::create_dir_all(&data_dir);
+    let app_settings = AppSettings::load(&data_dir);
+    let prefs = Prefs::from_map(settings::load_prefs(&data_dir));
+    let slot: Arc<Mutex<Option<Runtime>>> = Arc::new(Mutex::new(None));
+    let slot_in = Arc::clone(&slot);
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("GoonCitizen")
+            .with_app_id("gooncitizen-rs")
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size([720.0, 480.0]),
+        ..Default::default()
+    };
+
+    let result = eframe::run_native(
+        "GoonCitizen",
+        options,
+        Box::new(move |cc| {
+            let ctx = cc.egui_ctx.clone();
+            let main_ctx = ctx.clone();
+            let waker = Waker {
+                main: Arc::new(move || main_ctx.request_repaint_of(egui::ViewportId::ROOT)),
+                overlay: Arc::new(move || ctx.request_repaint_of(overlay_view::overlay_id())),
+            };
+            let cfg = RuntimeConfig::for_app(&data_dir, &app_settings);
+            let (rt, started) = Runtime::start(cfg, waker)?;
+            *slot_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(rt);
+            let shell = Shell::new(ShellParts {
+                registry: gc_app::registry(),
+                local: started.local,
+                remote: started.remote,
+                prefs,
+                settings: app_settings,
+                data_dir,
+                events: started.events,
+                host: started.host,
+                sidecar: started.sidecar,
+                overlay: Some(started.overlay),
+            });
+            Ok(Box::new(App { shell }))
+        }),
     );
+
+    let rt = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(rt) = rt {
+        let (tx, rx) = mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("gc-app-shutdown".into())
+            .spawn(move || {
+                rt.shutdown();
+                let _ = tx.send(());
+            });
+        if rx.recv_timeout(SHUTDOWN_BUDGET).is_err() {
+            eprintln!("gc-app: services still stopping; exiting anyway");
+        }
+    }
+    result
 }

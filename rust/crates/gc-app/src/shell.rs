@@ -1,0 +1,1314 @@
+//! The app shell: tab strip, Network tab, detail pages, header chrome, gate
+//! screens, toasts and the settings modal. Pure UI: every side effect goes
+//! out as a [`HostCmd`] and every outside change comes in as an
+//! [`AppEvent`], so the shell runs headless in tests with no services.
+//!
+//! The shell never repaints on its own: frames come from input, from
+//! [`AppEvent`]s (the sender wakes the window) and from toast timers.
+
+use crate::overlay_view::{overlay_id, SharedOverlay};
+use crate::settings::AppSettings;
+use egui::{Align, Align2, Layout, RichText, Ui};
+use gc_model::{BusMessage, Counts, LocalApi};
+use gc_overlay::{OverlayAction, OverlayPlacement};
+use gc_screen::{
+    Action, Cx, Gates, Identity, PickKind, Prefs, Registry, Remote, Screen, ShellEvent, Slot,
+    Toast, ToastKind,
+};
+use gc_ui_kit::theme;
+use gc_ui_kit::widgets::{self, Toasts};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
+use std::time::Instant;
+use zeroize::Zeroizing;
+
+/// Id and title of the Network tab the shell owns.
+pub const NETWORK_TAB: &str = "network";
+/// Network tab sort order (screens.md section 1).
+pub const NETWORK_ORDER: i32 = 80;
+
+/// Where the Fabric sidecar stands, as the header shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SidecarPhase {
+    /// Not started (no Node, no app files, or switched off); the reason.
+    Disabled(String),
+    Starting,
+    Running,
+    /// Stopped or failed; the last detail.
+    Down(String),
+}
+
+/// Something that happened outside the UI thread.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AppEvent {
+    Bus(BusMessage),
+    Sidecar(SidecarPhase),
+    /// Result of the periodic health check (sent only when it changes).
+    Health(bool),
+    /// The sidecar's `/settings` payload (feature switches).
+    SidecarSettings(Value),
+    Unlocked {
+        pubkey: String,
+        nickname: Option<String>,
+    },
+    /// The key is kept and will be sent once the sidecar is up.
+    UnlockPending,
+    UnlockFailed(String),
+    Locked,
+    Picked {
+        id: u64,
+        paths: Vec<String>,
+    },
+    Toast(Toast),
+}
+
+/// A side effect the shell asks the host for. Nothing here blocks the UI.
+pub enum HostCmd {
+    Pick {
+        id: u64,
+        kind: PickKind,
+    },
+    Unlock {
+        xprv: Zeroizing<String>,
+        nickname: Option<String>,
+    },
+    Lock,
+    ReloadSidecarSettings,
+    Snapshot,
+    Notify {
+        title: String,
+        body: String,
+    },
+    SavePrefs(BTreeMap<String, Value>),
+    /// Save and apply (snapshot schedule, launch at sign-in).
+    SaveSettings(Box<AppSettings>),
+    CorpusImport {
+        dirs: Vec<String>,
+        files: Vec<String>,
+    },
+    CorpusRemove {
+        dirs: Vec<String>,
+        files: Vec<String>,
+    },
+    /// Sent by the runtime at shutdown (after everything the shell queued);
+    /// the shell never sends it.
+    Stop,
+}
+
+impl HostCmd {
+    /// Short name for tests and logs (never the payload: it may hold a key).
+    pub fn name(&self) -> &'static str {
+        match self {
+            HostCmd::Pick { .. } => "pick",
+            HostCmd::Unlock { .. } => "unlock",
+            HostCmd::Lock => "lock",
+            HostCmd::ReloadSidecarSettings => "reload-settings",
+            HostCmd::Snapshot => "snapshot",
+            HostCmd::Notify { .. } => "notify",
+            HostCmd::SavePrefs(_) => "save-prefs",
+            HostCmd::SaveSettings(_) => "save-settings",
+            HostCmd::CorpusImport { .. } => "corpus-import",
+            HostCmd::CorpusRemove { .. } => "corpus-remove",
+            HostCmd::Stop => "stop",
+        }
+    }
+}
+
+/// Everything the shell is built from.
+pub struct ShellParts {
+    pub registry: Registry,
+    pub local: Arc<dyn LocalApi>,
+    pub remote: Remote,
+    pub prefs: Prefs,
+    pub settings: AppSettings,
+    pub data_dir: PathBuf,
+    pub events: Receiver<AppEvent>,
+    pub host: Sender<HostCmd>,
+    pub sidecar: SidecarPhase,
+    /// `None` = no overlay window (tests).
+    pub overlay: Option<SharedOverlay>,
+}
+
+/// Pick ids at or above this belong to the shell's own settings pickers.
+const SHELL_PICK_BASE: u64 = 1 << 62;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShellPick {
+    LogPath,
+    CorpusDirs,
+    CorpusFiles,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabKey {
+    Reg(usize),
+    Network,
+}
+
+/// Local settings sections (ids), shown before the registry's.
+const LOCAL_SECTIONS: &[(&str, &str)] = &[
+    ("app/general", "General"),
+    ("app/log", "Game log"),
+    ("app/snapshots", "Snapshots"),
+    ("app/overlay", "Overlay"),
+    ("app/data", "Data folder"),
+];
+
+struct Screens {
+    tabs: Vec<(i32, Box<dyn Screen>)>,
+    settings: Vec<(i32, Box<dyn Screen>)>,
+    chrome: Vec<(Slot, Box<dyn Screen>)>,
+    pages: Vec<Box<dyn gc_screen::PageFactory>>,
+    network: Vec<(i32, Box<dyn Screen>)>,
+    /// Open detail pages, newest last.
+    stack: Vec<(String, Box<dyn Screen>)>,
+}
+
+impl Screens {
+    fn each_mut(&mut self, mut f: impl FnMut(&mut dyn Screen)) {
+        for (_, s) in &mut self.tabs {
+            f(s.as_mut());
+        }
+        for (_, s) in &mut self.settings {
+            f(s.as_mut());
+        }
+        for (_, s) in &mut self.chrome {
+            f(s.as_mut());
+        }
+        for (_, s) in &mut self.network {
+            f(s.as_mut());
+        }
+        for (_, s) in &mut self.stack {
+            f(s.as_mut());
+        }
+    }
+}
+
+/// What a [`Cx`] borrows, kept apart from the screens so both can be
+/// borrowed at once.
+struct CxState {
+    local: Arc<dyn LocalApi>,
+    remote: Remote,
+    gates: Gates,
+    prefs: Prefs,
+    actions: Vec<Action>,
+}
+
+impl CxState {
+    fn cx(&mut self, now: Instant) -> Cx<'_> {
+        Cx {
+            local: &self.local,
+            remote: &self.remote,
+            gates: &self.gates,
+            prefs: &mut self.prefs,
+            actions: &mut self.actions,
+            now,
+        }
+    }
+}
+
+fn shows(s: &dyn Screen, g: &Gates) -> bool {
+    g.allows(s.class()) && s.visible(g)
+}
+
+pub struct Shell {
+    screens: Screens,
+    st: CxState,
+    events: Receiver<AppEvent>,
+    host: Sender<HostCmd>,
+    settings: AppSettings,
+    data_dir: PathBuf,
+    themed: bool,
+
+    counts: Counts,
+    log_path: Option<String>,
+    log_open: bool,
+    archive: Option<(u32, u32)>,
+    sidecar: SidecarPhase,
+    healthy: bool,
+    sidecar_settings: Value,
+    identity: Option<Identity>,
+    unlock_pending: bool,
+    live_seen: u64,
+    last_live_kind: Option<String>,
+
+    selected: String,
+    network_sub: Option<String>,
+    settings_open: bool,
+    settings_section: String,
+    toasts: Toasts,
+    next_pick: u64,
+    picks: HashMap<u64, ShellPick>,
+    log_path_edit: String,
+
+    overlay: Option<SharedOverlay>,
+    overlay_interactive: bool,
+}
+
+impl Shell {
+    pub fn new(p: ShellParts) -> Shell {
+        let mut tabs = p.registry.tabs;
+        tabs.sort_by_key(|(o, _)| *o);
+        let mut settings_s = p.registry.settings;
+        settings_s.sort_by_key(|(o, _)| *o);
+        let mut network = p.registry.network;
+        network.sort_by_key(|(o, _)| *o);
+        let selected = tabs
+            .first()
+            .map(|(_, s)| s.id().to_string())
+            .unwrap_or_default();
+        let mut prefs = p.prefs;
+        let snaps = AppSettings::snapshots_dir(&p.data_dir)
+            .to_string_lossy()
+            .to_string();
+        prefs.set("snapshotsDir", Value::String(snaps));
+        let log_path_edit = p.settings.log_path.clone().unwrap_or_default();
+        Shell {
+            screens: Screens {
+                tabs,
+                settings: settings_s,
+                chrome: p.registry.chrome,
+                pages: p.registry.pages,
+                network,
+                stack: Vec::new(),
+            },
+            st: CxState {
+                local: p.local,
+                remote: p.remote,
+                gates: Gates::default(),
+                prefs,
+                actions: Vec::new(),
+            },
+            events: p.events,
+            host: p.host,
+            settings: p.settings,
+            data_dir: p.data_dir,
+            themed: false,
+            counts: Counts::default(),
+            log_path: None,
+            log_open: false,
+            archive: None,
+            sidecar: p.sidecar,
+            healthy: false,
+            sidecar_settings: Value::Null,
+            identity: None,
+            unlock_pending: false,
+            live_seen: 0,
+            last_live_kind: None,
+            selected,
+            network_sub: None,
+            settings_open: false,
+            settings_section: LOCAL_SECTIONS[0].0.to_string(),
+            toasts: Toasts::default(),
+            next_pick: SHELL_PICK_BASE,
+            picks: HashMap::new(),
+            log_path_edit,
+            overlay: p.overlay,
+            overlay_interactive: false,
+        }
+    }
+
+    // ----- read-only views (tests, header) -----
+
+    pub fn counts(&self) -> &Counts {
+        &self.counts
+    }
+    pub fn prefs(&self) -> &Prefs {
+        &self.st.prefs
+    }
+    /// Change prefs from outside a frame (tests); saved on the next frame.
+    pub fn prefs_mut(&mut self) -> &mut Prefs {
+        &mut self.st.prefs
+    }
+    pub fn gates(&self) -> &Gates {
+        &self.st.gates
+    }
+    pub fn settings(&self) -> &AppSettings {
+        &self.settings
+    }
+    pub fn live_seen(&self) -> u64 {
+        self.live_seen
+    }
+    pub fn last_live_kind(&self) -> Option<&str> {
+        self.last_live_kind.as_deref()
+    }
+    pub fn log_status(&self) -> (Option<&str>, bool) {
+        (self.log_path.as_deref(), self.log_open)
+    }
+    pub fn sidecar_phase(&self) -> &SidecarPhase {
+        &self.sidecar
+    }
+    pub fn settings_open(&self) -> bool {
+        self.settings_open
+    }
+    /// Selected tab id.
+    pub fn selected(&self) -> &str {
+        &self.selected
+    }
+    /// Route of the open detail page, if any.
+    pub fn page(&self) -> Option<&str> {
+        self.screens.stack.last().map(|(r, _)| r.as_str())
+    }
+    /// Ids of the tabs the strip shows now, in order.
+    pub fn visible_tabs(&self) -> Vec<String> {
+        self.visible_tab_keys()
+            .into_iter()
+            .map(|(k, _)| self.key_id(k).to_string())
+            .collect()
+    }
+    /// Ids of the Network sub-views shown now.
+    pub fn visible_network(&self) -> Vec<String> {
+        let g = &self.st.gates;
+        self.screens
+            .network
+            .iter()
+            .filter(|(_, s)| shows(s.as_ref(), g))
+            .map(|(_, s)| s.id().to_string())
+            .collect()
+    }
+
+    // ----- gates -----
+
+    /// Recompute the gates from prefs, sidecar state, identity and the
+    /// sidecar's feature switches.
+    fn compute_gates(&self) -> Gates {
+        let up = matches!(self.sidecar, SidecarPhase::Running) && self.healthy;
+        let s = gc_screen::data(&self.sidecar_settings);
+        let rt = s.get("runtime");
+        let mut features = BTreeMap::new();
+        // constants.js: wallet true, documents true, library false.
+        let mut wallet = true;
+        let mut documents = true;
+        if up {
+            let btc = rt
+                .and_then(|r| r.get("bitcoin"))
+                .and_then(|b| b.get("enable"));
+            wallet &= btc != Some(&Value::Bool(false));
+            let docs = rt
+                .and_then(|r| r.get("documents"))
+                .and_then(|b| b.get("enable"));
+            documents &= docs == Some(&Value::Bool(true));
+        }
+        features.insert("wallet".to_string(), wallet);
+        features.insert("documents".to_string(), documents);
+        features.insert("library".to_string(), false);
+        Gates {
+            offline: self.st.prefs.bool("offlineMode"),
+            advanced: self.st.prefs.bool("advancedMode"),
+            sidecar_up: up,
+            identity: self.identity.clone(),
+            features,
+        }
+    }
+
+    fn network_visible(&self) -> bool {
+        let g = &self.st.gates;
+        self.screens
+            .network
+            .iter()
+            .any(|(_, s)| shows(s.as_ref(), g))
+    }
+
+    fn visible_tab_keys(&self) -> Vec<(TabKey, i32)> {
+        let g = &self.st.gates;
+        let mut v: Vec<(TabKey, i32)> = self
+            .screens
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, s))| shows(s.as_ref(), g))
+            .map(|(i, (o, _))| (TabKey::Reg(i), *o))
+            .collect();
+        if self.network_visible() {
+            let at = v
+                .iter()
+                .position(|(_, o)| *o > NETWORK_ORDER)
+                .unwrap_or(v.len());
+            v.insert(at, (TabKey::Network, NETWORK_ORDER));
+        }
+        v
+    }
+
+    fn key_id(&self, k: TabKey) -> &str {
+        match k {
+            TabKey::Reg(i) => self.screens.tabs[i].1.id(),
+            TabKey::Network => NETWORK_TAB,
+        }
+    }
+
+    fn key_title(&self, k: TabKey) -> &str {
+        match k {
+            TabKey::Reg(i) => self.screens.tabs[i].1.title(),
+            TabKey::Network => "Network",
+        }
+    }
+
+    // ----- events -----
+
+    fn drain_events(&mut self) {
+        while let Ok(ev) = self.events.try_recv() {
+            self.handle_event(ev);
+        }
+    }
+
+    fn broadcast_shell(&mut self, ev: &ShellEvent) {
+        self.screens.each_mut(|s| s.on_shell(ev));
+    }
+
+    fn handle_event(&mut self, ev: AppEvent) {
+        match ev {
+            AppEvent::Bus(msg) => {
+                match &msg {
+                    BusMessage::LiveEvent(p) => {
+                        self.live_seen += 1;
+                        self.last_live_kind = Some(p.kind.clone());
+                    }
+                    BusMessage::HistoryUpdated(c) => self.counts = c.clone(),
+                    BusMessage::LogStatus { path, open } => {
+                        self.log_path = path.clone();
+                        self.log_open = *open;
+                    }
+                    BusMessage::ArchiveProgress { done, total } => {
+                        self.archive = (done < total).then_some((*done, *total));
+                    }
+                    BusMessage::SidecarStatus { running, detail } => {
+                        if *running {
+                            self.sidecar = SidecarPhase::Running;
+                        } else {
+                            self.healthy = false;
+                            self.sidecar = SidecarPhase::Down(detail.clone().unwrap_or_default());
+                        }
+                    }
+                }
+                self.screens.each_mut(|s| s.on_bus(&msg));
+            }
+            AppEvent::Sidecar(phase) => {
+                if phase != SidecarPhase::Running {
+                    self.healthy = false;
+                }
+                self.sidecar = phase;
+            }
+            AppEvent::Health(ok) => {
+                let was = self.healthy;
+                self.healthy = ok;
+                if ok {
+                    self.sidecar = SidecarPhase::Running;
+                    if !was {
+                        let _ = self.host.send(HostCmd::ReloadSidecarSettings);
+                    }
+                }
+            }
+            AppEvent::SidecarSettings(v) => {
+                self.sidecar_settings = v;
+                self.broadcast_shell(&ShellEvent::SettingsChanged);
+            }
+            AppEvent::Unlocked { pubkey, nickname } => {
+                self.unlock_pending = false;
+                self.identity = Some(Identity { pubkey, nickname });
+                self.toasts.success("Identity unlocked");
+                self.broadcast_shell(&ShellEvent::IdentityChanged);
+            }
+            AppEvent::UnlockPending => {
+                self.unlock_pending = true;
+                self.toasts
+                    .info("Identity will unlock when the Fabric sidecar is up");
+            }
+            AppEvent::UnlockFailed(e) => {
+                self.unlock_pending = false;
+                self.toasts.error(format!("Unlock failed: {e}"));
+            }
+            AppEvent::Locked => {
+                self.unlock_pending = false;
+                if self.identity.take().is_some() {
+                    self.broadcast_shell(&ShellEvent::IdentityChanged);
+                }
+            }
+            AppEvent::Picked { id, paths } => {
+                if let Some(which) = self.picks.remove(&id) {
+                    self.apply_shell_pick(which, paths);
+                } else {
+                    self.broadcast_shell(&ShellEvent::Picked { id, paths });
+                }
+            }
+            AppEvent::Toast(t) => self.push_toast(t),
+        }
+    }
+
+    fn push_toast(&mut self, t: Toast) {
+        match t.kind {
+            ToastKind::Info => self.toasts.info(t.text),
+            ToastKind::Success => self.toasts.success(t.text),
+            ToastKind::Error => self.toasts.error(t.text),
+        }
+    }
+
+    // ----- actions -----
+
+    fn navigate(&mut self, route: &str) {
+        let route = route.trim().trim_start_matches('#');
+        if route.starts_with('/') {
+            let opened = self
+                .screens
+                .pages
+                .iter()
+                .find(|f| route.starts_with(f.prefix()))
+                .and_then(|f| f.open(route));
+            match opened {
+                Some(page) => self.screens.stack.push((route.to_string(), page)),
+                None => self.toasts.error(format!("Unknown page {route}")),
+            }
+            return;
+        }
+        let (head, sub) = match route.split_once('/') {
+            Some((h, s)) => (h, Some(s)),
+            None => (route, None),
+        };
+        if head == NETWORK_TAB {
+            self.screens.stack.clear();
+            self.selected = NETWORK_TAB.to_string();
+            if let Some(sub) = sub {
+                self.network_sub = self.find_network(sub);
+            }
+            return;
+        }
+        if self.screens.tabs.iter().any(|(_, s)| s.id() == route) {
+            self.screens.stack.clear();
+            self.selected = route.to_string();
+            return;
+        }
+        // Legacy aliases (`#feed`, `#peers`, ...) open the Network sub-view.
+        if let Some(id) = self.find_network(route) {
+            self.screens.stack.clear();
+            self.selected = NETWORK_TAB.to_string();
+            self.network_sub = Some(id);
+            return;
+        }
+        self.toasts.error(format!("Unknown page {route}"));
+    }
+
+    fn find_network(&self, sub: &str) -> Option<String> {
+        self.screens
+            .network
+            .iter()
+            .map(|(_, s)| s.id())
+            .find(|id| *id == sub || id.rsplit('/').next() == Some(sub))
+            .map(str::to_string)
+    }
+
+    fn process_actions(&mut self, ctx: &egui::Context) {
+        let actions = std::mem::take(&mut self.st.actions);
+        for a in actions {
+            match a {
+                Action::Navigate(r) => self.navigate(&r),
+                Action::Back => {
+                    self.screens.stack.pop();
+                }
+                Action::Toast(t) => self.push_toast(t),
+                Action::Unlock { xprv, nickname } => {
+                    let _ = self.host.send(HostCmd::Unlock { xprv, nickname });
+                }
+                Action::Lock => {
+                    let _ = self.host.send(HostCmd::Lock);
+                }
+                Action::SettingsChanged => {
+                    let _ = self.host.send(HostCmd::ReloadSidecarSettings);
+                }
+                Action::Pick { id, kind } => {
+                    let _ = self.host.send(HostCmd::Pick { id, kind });
+                }
+                Action::Snapshot => {
+                    let _ = self.host.send(HostCmd::Snapshot);
+                }
+                Action::OpenUrl(url) => {
+                    if is_safe_https(&url) {
+                        ctx.open_url(egui::OpenUrl::new_tab(url));
+                    } else {
+                        self.toasts.error("Only https links can be opened");
+                    }
+                }
+                Action::Notify { title, body } => {
+                    if self.settings.notifications {
+                        let _ = self.host.send(HostCmd::Notify { title, body });
+                    }
+                }
+                Action::OverlayInteractive(on) => self.set_overlay_interactive(ctx, on),
+            }
+        }
+    }
+
+    fn save_settings(&self) {
+        let _ = self
+            .host
+            .send(HostCmd::SaveSettings(Box::new(self.settings.clone())));
+    }
+
+    fn shell_pick(&mut self, which: ShellPick, kind: PickKind) {
+        let id = self.next_pick;
+        self.next_pick += 1;
+        self.picks.insert(id, which);
+        let _ = self.host.send(HostCmd::Pick { id, kind });
+    }
+
+    fn apply_shell_pick(&mut self, which: ShellPick, paths: Vec<String>) {
+        if paths.is_empty() {
+            return;
+        }
+        match which {
+            ShellPick::LogPath => {
+                self.log_path_edit = paths[0].clone();
+                self.settings.log_path = Some(paths[0].clone());
+                self.save_settings();
+                self.toasts.info("Game log path applies at the next start");
+            }
+            ShellPick::CorpusDirs | ShellPick::CorpusFiles => {
+                let list = if which == ShellPick::CorpusDirs {
+                    &mut self.settings.corpus_dirs
+                } else {
+                    &mut self.settings.corpus_files
+                };
+                let new: Vec<String> = paths.into_iter().filter(|p| !list.contains(p)).collect();
+                if new.is_empty() {
+                    return;
+                }
+                list.extend(new.iter().cloned());
+                let (dirs, files) = if which == ShellPick::CorpusDirs {
+                    (new, Vec::new())
+                } else {
+                    (Vec::new(), new)
+                };
+                let _ = self.host.send(HostCmd::CorpusImport { dirs, files });
+                self.save_settings();
+            }
+        }
+    }
+
+    fn set_overlay_interactive(&mut self, ctx: &egui::Context, on: bool) {
+        self.overlay_interactive = on;
+        if let Some(o) = &self.overlay {
+            o.lock().interactive = on;
+            ctx.send_viewport_cmd_to(overlay_id(), gc_overlay::passthrough_command(on));
+            ctx.request_repaint_of(overlay_id());
+        }
+    }
+
+    fn handle_overlay(&mut self, ctx: &egui::Context) {
+        let Some(o) = self.overlay.clone() else {
+            return;
+        };
+        let (acts, pos) = {
+            let mut g = o.lock();
+            g.visible = self.settings.overlay.enabled;
+            g.opacity = self.settings.overlay.opacity;
+            (std::mem::take(&mut g.actions), g.outer_pos)
+        };
+        for a in acts {
+            match a {
+                OverlayAction::Done => {
+                    self.set_overlay_interactive(ctx, false);
+                    if let Some(p) = pos {
+                        self.settings.overlay.placement.pos = Some(p);
+                        self.save_settings();
+                    }
+                }
+                OverlayAction::Close => {
+                    self.set_overlay_interactive(ctx, false);
+                    self.settings.overlay.enabled = false;
+                    self.save_settings();
+                }
+            }
+        }
+        if self.settings.overlay.enabled {
+            o.show(ctx, &self.settings.overlay.placement);
+        }
+    }
+
+    // ----- drawing -----
+
+    /// Draw one frame into the root `Ui`.
+    pub fn ui(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        if !self.themed {
+            // Fonts take effect on the next frame; draw nothing until then.
+            theme::apply(&ctx);
+            self.themed = true;
+            ctx.request_repaint();
+            return;
+        }
+        let now = Instant::now();
+        self.drain_events();
+        self.st.gates = self.compute_gates();
+        self.fix_selection();
+
+        let gate_idx = {
+            let g = &self.st.gates;
+            self.screens
+                .chrome
+                .iter()
+                .position(|(slot, s)| *slot == Slot::Gate && shows(s.as_ref(), g) && s.blocking(g))
+        };
+        if let Some(i) = gate_idx {
+            let (screens, st) = (&mut self.screens, &mut self.st);
+            egui::CentralPanel::default().show(ui, |ui| {
+                let mut cx = st.cx(now);
+                screens.chrome[i].1.show(ui, &mut cx);
+            });
+        } else {
+            self.header(ui, now);
+            self.banner(ui, now);
+            self.tab_strip(ui);
+            self.content(ui, now);
+            self.dock(&ctx, now);
+            self.settings_modal(&ctx, now);
+        }
+        self.toasts.show(&ctx);
+        self.handle_overlay(&ctx);
+        self.process_actions(&ctx);
+        if self.st.prefs.take_dirty() {
+            let _ = self
+                .host
+                .send(HostCmd::SavePrefs(self.st.prefs.map().clone()));
+        }
+    }
+
+    fn fix_selection(&mut self) {
+        let keys = self.visible_tab_keys();
+        if keys.iter().any(|(k, _)| self.key_id(*k) == self.selected) {
+            return;
+        }
+        if let Some((k, _)) = keys.first() {
+            self.selected = self.key_id(*k).to_string();
+            self.screens.stack.clear();
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui, now: Instant) {
+        let (screens, st) = (&mut self.screens, &mut self.st);
+        let counts = &self.counts;
+        let mut open_settings = false;
+        egui::Panel::top("gc-header").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("GoonCitizen").heading());
+                ui.add_space(8.0);
+                for (n, label) in [
+                    (counts.missions, "missions"),
+                    (counts.deaths, "deaths"),
+                    (counts.players, "players"),
+                ] {
+                    widgets::pill(ui, &format!("{n} {label}"), theme::NEUTRAL);
+                }
+                let (text, color) = match (&self.log_path, self.log_open) {
+                    (Some(_), true) => ("Log: live".to_string(), theme::SUCCESS),
+                    (Some(_), false) => ("Log: waiting".to_string(), theme::WARNING),
+                    (None, _) => ("Log: not found".to_string(), theme::WARNING),
+                };
+                let r = widgets::pill(ui, &text, color);
+                if let Some(p) = &self.log_path {
+                    r.on_hover_text(p);
+                }
+                if let Some((d, t)) = self.archive {
+                    widgets::pill(ui, &format!("Archive {d}/{t}"), theme::NEUTRAL);
+                }
+                let (text, color, tip) = match &self.sidecar {
+                    SidecarPhase::Running if self.healthy => {
+                        ("Fabric: on", theme::SUCCESS, String::new())
+                    }
+                    SidecarPhase::Running => {
+                        ("Fabric: not answering", theme::WARNING, String::new())
+                    }
+                    SidecarPhase::Starting => ("Fabric: starting", theme::WARNING, String::new()),
+                    SidecarPhase::Disabled(why) => ("Fabric: off", theme::NEUTRAL, why.clone()),
+                    SidecarPhase::Down(why) => ("Fabric: down", theme::HOSTILE, why.clone()),
+                };
+                let r = widgets::pill(ui, text, color);
+                if !tip.is_empty() {
+                    r.on_hover_text(tip);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::ghost_button(ui, "Settings").clicked() {
+                        open_settings = true;
+                    }
+                    let g = st.gates.clone();
+                    for (slot, s) in screens.chrome.iter_mut() {
+                        if *slot == Slot::HeaderRight && shows(s.as_ref(), &g) {
+                            let mut cx = st.cx(now);
+                            s.show(ui, &mut cx);
+                        }
+                    }
+                });
+            });
+        });
+        if open_settings {
+            self.settings_open = true;
+        }
+    }
+
+    fn banner(&mut self, ui: &mut Ui, now: Instant) {
+        let g = self.st.gates.clone();
+        if !self
+            .screens
+            .chrome
+            .iter()
+            .any(|(slot, s)| *slot == Slot::Banner && shows(s.as_ref(), &g))
+        {
+            return;
+        }
+        let (screens, st) = (&mut self.screens, &mut self.st);
+        egui::Panel::top("gc-banner").show(ui, |ui| {
+            for (slot, s) in screens.chrome.iter_mut() {
+                if *slot == Slot::Banner && shows(s.as_ref(), &g) {
+                    let mut cx = st.cx(now);
+                    s.show(ui, &mut cx);
+                }
+            }
+        });
+    }
+
+    fn tab_strip(&mut self, ui: &mut Ui) {
+        let keys = self.visible_tab_keys();
+        let labels: Vec<(TabKey, String)> = keys
+            .iter()
+            .map(|(k, _)| (*k, self.key_title(*k).to_string()))
+            .collect();
+        let mut current = keys
+            .iter()
+            .map(|(k, _)| *k)
+            .find(|k| self.key_id(*k) == self.selected);
+        let mut changed = false;
+        egui::Panel::top("gc-tabs").show(ui, |ui| {
+            if let Some(cur) = current.as_mut() {
+                let items: Vec<(TabKey, &str)> =
+                    labels.iter().map(|(k, l)| (*k, l.as_str())).collect();
+                changed = widgets::tab_bar(ui, cur, &items);
+            } else {
+                ui.label(RichText::new("No screens yet").color(theme::DIM));
+            }
+        });
+        if let (true, Some(k)) = (changed, current) {
+            self.selected = self.key_id(k).to_string();
+            self.screens.stack.clear();
+        }
+    }
+
+    fn content(&mut self, ui: &mut Ui, now: Instant) {
+        let (screens, st) = (&mut self.screens, &mut self.st);
+        let selected = self.selected.clone();
+        let mut back = false;
+        let mut network_sub = self.network_sub.clone();
+        egui::CentralPanel::default().show(ui, |ui| {
+            if let Some((_, page)) = screens.stack.last_mut() {
+                if widgets::ghost_button(ui, "Back").clicked() {
+                    back = true;
+                }
+                ui.add_space(4.0);
+                if shows(page.as_ref(), &st.gates) {
+                    let mut cx = st.cx(now);
+                    page.show(ui, &mut cx);
+                } else {
+                    unavailable(ui, page.class());
+                }
+                return;
+            }
+            let network_shown = screens
+                .network
+                .iter()
+                .any(|(_, s)| shows(s.as_ref(), &st.gates));
+            if selected == NETWORK_TAB && network_shown {
+                network_tab(ui, screens, st, &mut network_sub, now);
+                return;
+            }
+            if let Some((_, s)) = screens.tabs.iter_mut().find(|(_, s)| s.id() == selected) {
+                let mut cx = st.cx(now);
+                s.show(ui, &mut cx);
+            } else {
+                widgets::empty_state(
+                    ui,
+                    "Nothing here yet",
+                    "Screens appear here once they are installed.",
+                    None,
+                );
+            }
+        });
+        self.network_sub = network_sub;
+        if back {
+            self.screens.stack.pop();
+        }
+    }
+
+    fn dock(&mut self, ctx: &egui::Context, now: Instant) {
+        let g = self.st.gates.clone();
+        if !self
+            .screens
+            .chrome
+            .iter()
+            .any(|(slot, s)| *slot == Slot::Dock && shows(s.as_ref(), &g))
+        {
+            return;
+        }
+        let (screens, st) = (&mut self.screens, &mut self.st);
+        egui::Area::new(egui::Id::new("gc-dock"))
+            .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -16.0))
+            .show(ctx, |ui| {
+                for (slot, s) in screens.chrome.iter_mut() {
+                    if *slot == Slot::Dock && shows(s.as_ref(), &g) {
+                        let mut cx = st.cx(now);
+                        s.show(ui, &mut cx);
+                    }
+                }
+            });
+    }
+
+    fn settings_modal(&mut self, ctx: &egui::Context, now: Instant) {
+        if !self.settings_open {
+            return;
+        }
+        let g = self.st.gates.clone();
+        let mut sections: Vec<(String, String)> = LOCAL_SECTIONS
+            .iter()
+            .map(|(id, t)| (id.to_string(), t.to_string()))
+            .collect();
+        sections.extend(
+            self.screens
+                .settings
+                .iter()
+                .filter(|(_, s)| shows(s.as_ref(), &g))
+                .map(|(_, s)| (s.id().to_string(), s.title().to_string())),
+        );
+        if !sections.iter().any(|(id, _)| *id == self.settings_section) {
+            self.settings_section = sections[0].0.clone();
+        }
+        let mut close = false;
+        let size = ctx.content_rect().size();
+        let resp = egui::Modal::new(egui::Id::new("gc-settings")).show(ctx, |ui| {
+            ui.set_width((size.x - 80.0).clamp(320.0, 860.0));
+            ui.set_max_height((size.y - 80.0).max(240.0));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Settings").heading());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::ghost_button(ui, "Close").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.separator();
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(160.0);
+                    for (id, title) in &sections {
+                        let sel = *id == self.settings_section;
+                        if ui.selectable_label(sel, title.as_str()).clicked() {
+                            self.settings_section = id.clone();
+                        }
+                    }
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("gc-settings-body")
+                        .show(ui, |ui| self.settings_body(ui, ctx, now));
+                });
+            });
+        });
+        if close || resp.should_close() {
+            self.settings_open = false;
+        }
+    }
+
+    fn settings_body(&mut self, ui: &mut Ui, ctx: &egui::Context, now: Instant) {
+        let section = self.settings_section.clone();
+        match section.as_str() {
+            "app/general" => self.general_settings(ui),
+            "app/log" => self.log_settings(ui),
+            "app/snapshots" => self.snapshot_settings(ui),
+            "app/overlay" => self.overlay_settings(ui, ctx),
+            "app/data" => {
+                widgets::section_label(ui, "Data folder");
+                ui.label("Settings, history and snapshots live here, apart from the Electron app.");
+                ui.add(egui::Label::new(
+                    RichText::new(self.data_dir.to_string_lossy()).monospace(),
+                ));
+            }
+            id => {
+                let (screens, st) = (&mut self.screens, &mut self.st);
+                if let Some((_, s)) = screens.settings.iter_mut().find(|(_, s)| s.id() == id) {
+                    let mut cx = st.cx(now);
+                    s.show(ui, &mut cx);
+                }
+            }
+        }
+    }
+
+    fn general_settings(&mut self, ui: &mut Ui) {
+        widgets::section_label(ui, "General");
+        let mut changed = false;
+        changed |= ui
+            .checkbox(&mut self.settings.notifications, "Desktop notifications")
+            .changed();
+        let mut adv = self.st.prefs.bool("advancedMode");
+        if ui.checkbox(&mut adv, "Advanced mode").changed() {
+            self.st.prefs.set("advancedMode", Value::Bool(adv));
+        }
+        ui.label(
+            RichText::new("Shows files, the activity tree, parser rules and raw lines.")
+                .small()
+                .color(theme::DIM),
+        );
+        let mut off = self.st.prefs.bool("offlineMode");
+        if ui.checkbox(&mut off, "Offline Mode").changed() {
+            self.st.prefs.set("offlineMode", Value::Bool(off));
+        }
+        ui.label(
+            RichText::new("Hides chat, groups, wallet, documents and the peer network.")
+                .small()
+                .color(theme::DIM),
+        );
+        changed |= ui
+            .checkbox(&mut self.settings.start_with_windows, "Start with Windows")
+            .changed();
+        ui.label(
+            RichText::new("Off by default: starting at sign-in slows the PC's boot.")
+                .small()
+                .color(theme::DIM),
+        );
+        if changed {
+            self.save_settings();
+        }
+    }
+
+    fn log_settings(&mut self, ui: &mut Ui) {
+        widgets::section_label(ui, "Game log");
+        ui.label("Game.log path (empty: find it automatically)");
+        ui.horizontal(|ui| {
+            let r = ui.text_edit_singleline(&mut self.log_path_edit);
+            if r.lost_focus() {
+                let v = self.log_path_edit.trim();
+                let new = (!v.is_empty()).then(|| v.to_string());
+                if new != self.settings.log_path {
+                    self.settings.log_path = new;
+                    self.save_settings();
+                    self.toasts.info("Game log path applies at the next start");
+                }
+            }
+            if widgets::secondary_button(ui, "Choose file").clicked() {
+                self.shell_pick(ShellPick::LogPath, PickKind::File);
+            }
+        });
+        ui.add_space(8.0);
+        widgets::section_label(ui, "Imported archives");
+        let mut remove: Option<(bool, String)> = None;
+        for d in &self.settings.corpus_dirs {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(d).monospace());
+                if ui.small_button("Remove").clicked() {
+                    remove = Some((true, d.clone()));
+                }
+            });
+        }
+        for f in &self.settings.corpus_files {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(f).monospace());
+                if ui.small_button("Remove").clicked() {
+                    remove = Some((false, f.clone()));
+                }
+            });
+        }
+        if let Some((is_dir, p)) = remove {
+            let (dirs, files) = if is_dir {
+                self.settings.corpus_dirs.retain(|x| *x != p);
+                (vec![p], Vec::new())
+            } else {
+                self.settings.corpus_files.retain(|x| *x != p);
+                (Vec::new(), vec![p])
+            };
+            let _ = self.host.send(HostCmd::CorpusRemove { dirs, files });
+            self.save_settings();
+        }
+        ui.horizontal(|ui| {
+            if widgets::secondary_button(ui, "Add folder").clicked() {
+                self.shell_pick(ShellPick::CorpusDirs, PickKind::Folder);
+            }
+            if widgets::secondary_button(ui, "Add log files").clicked() {
+                self.shell_pick(ShellPick::CorpusFiles, PickKind::LogFiles);
+            }
+        });
+    }
+
+    fn snapshot_settings(&mut self, ui: &mut Ui) {
+        widgets::section_label(ui, "Snapshots");
+        let s = &mut self.settings.snapshots;
+        let mut changed = false;
+        changed |= ui
+            .checkbox(&mut s.enabled, "Take snapshots automatically")
+            .changed();
+        ui.horizontal(|ui| {
+            ui.label("Every");
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut s.interval_secs)
+                        .range(2..=3600)
+                        .suffix(" s"),
+                )
+                .changed();
+        });
+        changed |= ui
+            .checkbox(&mut s.auto_purge, "Delete the oldest beyond the limit")
+            .changed();
+        ui.add_enabled_ui(s.auto_purge, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Limit");
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut s.max_mb)
+                            .range(16..=65536)
+                            .suffix(" MB"),
+                    )
+                    .changed();
+            });
+        });
+        if widgets::secondary_button(ui, "Take one now").clicked() {
+            let _ = self.host.send(HostCmd::Snapshot);
+        }
+        ui.label(
+            RichText::new(
+                AppSettings::snapshots_dir(&self.data_dir)
+                    .to_string_lossy()
+                    .to_string(),
+            )
+            .small()
+            .monospace()
+            .color(theme::DIM),
+        );
+        if changed {
+            self.save_settings();
+        }
+    }
+
+    fn overlay_settings(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        widgets::section_label(ui, "Overlay");
+        let mut changed = false;
+        changed |= ui
+            .checkbox(
+                &mut self.settings.overlay.enabled,
+                "Show the in-game overlay",
+            )
+            .changed();
+        let mut edit = self.overlay_interactive;
+        if ui
+            .add_enabled(
+                self.settings.overlay.enabled,
+                egui::Checkbox::new(&mut edit, "Edit mode (move it)"),
+            )
+            .changed()
+        {
+            self.set_overlay_interactive(ctx, edit);
+        }
+        ui.horizontal(|ui| {
+            ui.label("Opacity");
+            changed |= ui
+                .add(egui::Slider::new(
+                    &mut self.settings.overlay.opacity,
+                    0.2..=1.0,
+                ))
+                .changed();
+        });
+        if widgets::secondary_button(ui, "Reset position").clicked() {
+            let monitor = ctx.input(|i| i.viewport().monitor_size);
+            let p = match monitor {
+                Some(m) => OverlayPlacement::top_right([0.0, 0.0], [m.x, m.y], 16.0),
+                None => OverlayPlacement::default(),
+            };
+            if let Some(pos) = p.pos {
+                ctx.send_viewport_cmd_to(
+                    overlay_id(),
+                    egui::ViewportCommand::OuterPosition(pos.into()),
+                );
+            }
+            self.settings.overlay.placement = p;
+            changed = true;
+        }
+        ui.label(
+            RichText::new("Works over borderless windowed games, not exclusive fullscreen.")
+                .small()
+                .color(theme::DIM),
+        );
+        if changed {
+            if !self.settings.overlay.enabled && self.overlay_interactive {
+                self.set_overlay_interactive(ctx, false);
+            }
+            self.save_settings();
+        }
+    }
+}
+
+fn network_tab(
+    ui: &mut Ui,
+    screens: &mut Screens,
+    st: &mut CxState,
+    sub: &mut Option<String>,
+    now: Instant,
+) {
+    let g = st.gates.clone();
+    let visible: Vec<usize> = screens
+        .network
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, s))| shows(s.as_ref(), &g))
+        .map(|(i, _)| i)
+        .collect();
+    let Some(&first) = visible.first() else {
+        widgets::empty_state(ui, "Network unavailable", "Nothing to show here now.", None);
+        return;
+    };
+    let mut cur = visible
+        .iter()
+        .copied()
+        .find(|i| sub.as_deref() == Some(screens.network[*i].1.id()))
+        .unwrap_or(first);
+    let labels: Vec<(usize, String)> = visible
+        .iter()
+        .map(|i| (*i, screens.network[*i].1.title().to_string()))
+        .collect();
+    let items: Vec<(usize, &str)> = labels.iter().map(|(i, l)| (*i, l.as_str())).collect();
+    widgets::tab_bar(ui, &mut cur, &items);
+    *sub = Some(screens.network[cur].1.id().to_string());
+    ui.add_space(6.0);
+    let mut cx = st.cx(now);
+    screens.network[cur].1.show(ui, &mut cx);
+}
+
+fn unavailable(ui: &mut Ui, class: gc_screen::ScreenClass) {
+    let body = match class {
+        gc_screen::ScreenClass::Local => "This page is turned off right now.",
+        gc_screen::ScreenClass::Sidecar => "This page needs the Fabric sidecar.",
+        gc_screen::ScreenClass::Fabric => {
+            "This page needs the Fabric sidecar and an unlocked identity (not in Offline Mode)."
+        }
+    };
+    widgets::empty_state(ui, "Unavailable", body, None);
+}
+
+/// Only plain `https://` addresses with no spaces or control characters.
+pub fn is_safe_https(url: &str) -> bool {
+    url.len() > "https://".len()
+        && url.starts_with("https://")
+        && !url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '\\')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_https_urls() {
+        assert!(is_safe_https("https://robertsspaceindustries.com/"));
+        assert!(!is_safe_https("http://example.com"));
+        assert!(!is_safe_https("https://"));
+        assert!(!is_safe_https("file:///etc/passwd"));
+        assert!(!is_safe_https("https://a.example/ b"));
+        assert!(!is_safe_https("javascript:alert(1)"));
+    }
+}

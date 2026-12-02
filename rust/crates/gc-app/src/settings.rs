@@ -1,0 +1,313 @@
+//! The data folder, local settings (`app-settings.json`), persisted screen
+//! prefs (`prefs.json`) and the background writer that saves them.
+//!
+//! Both files are tiny; they are read once at start on the main thread and
+//! written only on the writer thread, coalesced, through a temp file and a
+//! rename so a crash never leaves half a file.
+
+use gc_overlay::OverlayPlacement;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+/// Folder name under the platform app-data folder. Not `GoonCitizen`, so the
+/// Electron app and this one can run side by side without sharing files.
+pub const APP_DIR_NAME: &str = "GoonCitizen-rs";
+/// Overrides the data folder (tests, portable installs).
+pub const ENV_DATA_DIR: &str = "GC_DATA_DIR";
+pub const SETTINGS_FILE: &str = "app-settings.json";
+pub const PREFS_FILE: &str = "prefs.json";
+
+/// The app's data folder: `GC_DATA_DIR`, else the platform app-data folder
+/// (`%APPDATA%` on Windows, `~/.local/share` on Linux, `~/Library/Application
+/// Support` on macOS) plus [`APP_DIR_NAME`].
+pub fn data_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os(ENV_DATA_DIR).filter(|d| !d.is_empty()) {
+        return PathBuf::from(d);
+    }
+    dirs::data_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(APP_DIR_NAME)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SnapshotSettings {
+    pub enabled: bool,
+    /// Seconds between automatic snapshots (at least 2).
+    pub interval_secs: u64,
+    /// Delete the oldest snapshots beyond `max_mb`.
+    pub auto_purge: bool,
+    pub max_mb: u64,
+}
+
+impl Default for SnapshotSettings {
+    fn default() -> Self {
+        SnapshotSettings {
+            enabled: false,
+            interval_secs: 30,
+            auto_purge: true,
+            max_mb: 512,
+        }
+    }
+}
+
+impl SnapshotSettings {
+    pub fn interval(&self) -> Duration {
+        Duration::from_secs(self.interval_secs).max(gc_capture::MIN_INTERVAL)
+    }
+    /// Disk cap for the store; 0 = never purge.
+    pub fn max_bytes(&self) -> u64 {
+        if self.auto_purge {
+            self.max_mb.max(1).saturating_mul(1024 * 1024)
+        } else {
+            0
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OverlaySettings {
+    pub enabled: bool,
+    /// Whole-overlay opacity, 0.2 to 1.0.
+    pub opacity: f32,
+    pub placement: OverlayPlacement,
+}
+
+impl Default for OverlaySettings {
+    fn default() -> Self {
+        OverlaySettings {
+            enabled: false,
+            opacity: 1.0,
+            placement: OverlayPlacement::default(),
+        }
+    }
+}
+
+/// `app-settings.json`: what only this machine needs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AppSettings {
+    /// The live `Game.log`; `None` = find it.
+    pub log_path: Option<String>,
+    /// Imported archive folders and files (mirrors gc-core's lists).
+    pub corpus_dirs: Vec<String>,
+    pub corpus_files: Vec<String>,
+    pub snapshots: SnapshotSettings,
+    pub overlay: OverlaySettings,
+    pub notifications: bool,
+    /// Launch at Windows sign-in. Off by default on purpose (boot lag).
+    pub start_with_windows: bool,
+    /// Start the Fabric sidecar when Node and the app files are found.
+    pub sidecar: bool,
+    /// Local web server port (the Electron app uses 3041 too; we fall back).
+    pub server_port: u16,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        AppSettings {
+            log_path: None,
+            corpus_dirs: Vec::new(),
+            corpus_files: Vec::new(),
+            snapshots: SnapshotSettings::default(),
+            overlay: OverlaySettings::default(),
+            notifications: true,
+            start_with_windows: false,
+            sidecar: true,
+            server_port: gc_server::DEFAULT_PORT,
+        }
+    }
+}
+
+impl AppSettings {
+    /// Read `app-settings.json`; defaults when missing or unreadable.
+    pub fn load(dir: &Path) -> Self {
+        std::fs::read(dir.join(SETTINGS_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn snapshots_dir(dir: &Path) -> PathBuf {
+        dir.join("snapshots")
+    }
+}
+
+/// Read `prefs.json` (a flat JSON object); empty when missing.
+pub fn load_prefs(dir: &Path) -> BTreeMap<String, Value> {
+    std::fs::read(dir.join(PREFS_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Write `bytes` to `path` through a temp file and a rename.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+enum Job {
+    Prefs(BTreeMap<String, Value>),
+    Settings(Box<AppSettings>),
+    Flush(Sender<()>),
+}
+
+/// Saves prefs and settings on its own thread, coalescing bursts (a slider
+/// drag) into one write after [`Writer::DEBOUNCE`] of quiet.
+pub struct Writer {
+    tx: Sender<Job>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl Writer {
+    pub const DEBOUNCE: Duration = Duration::from_millis(400);
+
+    pub fn spawn(dir: PathBuf) -> Writer {
+        let (tx, rx) = mpsc::channel();
+        let join = std::thread::Builder::new()
+            .name("gc-app-writer".into())
+            .spawn(move || writer_loop(&dir, rx))
+            .ok();
+        Writer { tx, join }
+    }
+
+    pub fn save_prefs(&self, map: BTreeMap<String, Value>) {
+        let _ = self.tx.send(Job::Prefs(map));
+    }
+
+    pub fn save_settings(&self, s: &AppSettings) {
+        let _ = self.tx.send(Job::Settings(Box::new(s.clone())));
+    }
+
+    /// Write anything pending now and wait (at most `timeout`).
+    pub fn flush(&self, timeout: Duration) {
+        let (tx, rx) = mpsc::channel();
+        if self.tx.send(Job::Flush(tx)).is_ok() {
+            let _ = rx.recv_timeout(timeout);
+        }
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.flush(Duration::from_secs(1));
+        // Closing the channel ends the thread; do not wait on it.
+        self.join.take();
+    }
+}
+
+fn writer_loop(dir: &Path, rx: Receiver<Job>) {
+    let mut prefs: Option<BTreeMap<String, Value>> = None;
+    let mut settings: Option<Box<AppSettings>> = None;
+    let write = |prefs: &mut Option<BTreeMap<String, Value>>,
+                 settings: &mut Option<Box<AppSettings>>| {
+        if let Some(p) = prefs.take() {
+            if let Ok(b) = serde_json::to_vec_pretty(&p) {
+                if let Err(e) = write_atomic(&dir.join(PREFS_FILE), &b) {
+                    eprintln!("gc-app: saving prefs failed: {e}");
+                }
+            }
+        }
+        if let Some(s) = settings.take() {
+            if let Ok(b) = serde_json::to_vec_pretty(&*s) {
+                if let Err(e) = write_atomic(&dir.join(SETTINGS_FILE), &b) {
+                    eprintln!("gc-app: saving settings failed: {e}");
+                }
+            }
+        }
+    };
+    loop {
+        let pending = prefs.is_some() || settings.is_some();
+        let job = if pending {
+            match rx.recv_timeout(Writer::DEBOUNCE) {
+                Ok(j) => j,
+                Err(RecvTimeoutError::Timeout) => {
+                    write(&mut prefs, &mut settings);
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    write(&mut prefs, &mut settings);
+                    return;
+                }
+            }
+        } else {
+            match rx.recv() {
+                Ok(j) => j,
+                Err(_) => return,
+            }
+        };
+        match job {
+            Job::Prefs(p) => prefs = Some(p),
+            Job::Settings(s) => settings = Some(s),
+            Job::Flush(done) => {
+                write(&mut prefs, &mut settings);
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip_and_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(AppSettings::load(dir.path()), AppSettings::default());
+        assert!(!AppSettings::default().start_with_windows);
+        assert!(!AppSettings::default().snapshots.enabled);
+        let mut s = AppSettings::default();
+        s.snapshots.enabled = true;
+        s.corpus_dirs.push("archive".into());
+        let w = Writer::spawn(dir.path().to_path_buf());
+        w.save_settings(&s);
+        let mut p = BTreeMap::new();
+        p.insert("advancedMode".to_string(), Value::Bool(true));
+        w.save_prefs(p.clone());
+        w.flush(Duration::from_secs(5));
+        assert_eq!(AppSettings::load(dir.path()), s);
+        assert_eq!(load_prefs(dir.path()), p);
+    }
+
+    #[test]
+    fn snapshot_interval_and_cap() {
+        let s = SnapshotSettings {
+            interval_secs: 0,
+            auto_purge: false,
+            ..Default::default()
+        };
+        assert_eq!(s.interval(), gc_capture::MIN_INTERVAL);
+        assert_eq!(s.max_bytes(), 0);
+        let s = SnapshotSettings {
+            max_mb: 2,
+            ..Default::default()
+        };
+        assert_eq!(s.max_bytes(), 2 * 1024 * 1024);
+    }
+
+    #[test]
+    fn partial_settings_file_keeps_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(SETTINGS_FILE),
+            br#"{"notifications":false}"#,
+        )
+        .unwrap();
+        let s = AppSettings::load(dir.path());
+        assert!(!s.notifications);
+        assert!(s.sidecar);
+    }
+}

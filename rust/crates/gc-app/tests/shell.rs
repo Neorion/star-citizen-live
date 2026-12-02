@@ -1,0 +1,385 @@
+//! Headless shell tests (egui_kittest): gates, gate screens, navigation,
+//! header counts, the settings modal, and that an idle shell does not keep
+//! repainting.
+
+use egui::vec2;
+use egui_kittest::kittest::Queryable;
+use egui_kittest::Harness;
+use gc_app::settings::AppSettings;
+use gc_app::{AppEvent, HostCmd, Shell, ShellParts, SidecarPhase};
+use gc_model::{BusMessage, Counts};
+use gc_screen::testing::{FakeLocal, FakeTransport};
+use gc_screen::{
+    Action, Cx, Gates, PageFactory, Prefs, Registry, Screen, ScreenClass, ShellEvent, Slot,
+};
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+
+type Rule = Box<dyn Fn(&Gates) -> bool>;
+
+struct TestScreen {
+    id: String,
+    title: String,
+    class: ScreenClass,
+    visible: Rule,
+    blocking: Rule,
+    /// Button label -> route to navigate to.
+    link: Option<(String, String)>,
+    bus: Arc<AtomicUsize>,
+    shell_events: Arc<AtomicUsize>,
+}
+
+impl TestScreen {
+    fn new(id: &str, title: &str, class: ScreenClass) -> Self {
+        TestScreen {
+            id: id.into(),
+            title: title.into(),
+            class,
+            visible: Box::new(|_| true),
+            blocking: Box::new(|_| false),
+            link: None,
+            bus: Arc::new(AtomicUsize::new(0)),
+            shell_events: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+    fn visible(mut self, f: impl Fn(&Gates) -> bool + 'static) -> Self {
+        self.visible = Box::new(f);
+        self
+    }
+    fn blocking(mut self, f: impl Fn(&Gates) -> bool + 'static) -> Self {
+        self.blocking = Box::new(f);
+        self
+    }
+    fn link(mut self, label: &str, route: &str) -> Self {
+        self.link = Some((label.into(), route.into()));
+        self
+    }
+}
+
+impl Screen for TestScreen {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn title(&self) -> &str {
+        &self.title
+    }
+    fn class(&self) -> ScreenClass {
+        self.class
+    }
+    fn visible(&self, g: &Gates) -> bool {
+        (self.visible)(g)
+    }
+    fn blocking(&self, g: &Gates) -> bool {
+        (self.blocking)(g)
+    }
+    fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx<'_>) {
+        ui.label(format!("screen:{}", self.id));
+        if let Some((label, route)) = &self.link {
+            if ui.button(label.as_str()).clicked() {
+                cx.actions.push(Action::Navigate(route.clone()));
+            }
+        }
+    }
+    fn on_bus(&mut self, _msg: &BusMessage) {
+        self.bus.fetch_add(1, Ordering::SeqCst);
+    }
+    fn on_shell(&mut self, _ev: &ShellEvent) {
+        self.shell_events.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+struct Groups;
+
+impl PageFactory for Groups {
+    fn prefix(&self) -> &str {
+        "/groups/"
+    }
+    fn open(&self, route: &str) -> Option<Box<dyn Screen>> {
+        let id = route.strip_prefix("/groups/")?;
+        Some(Box::new(TestScreen::new(
+            &format!("group-{id}"),
+            "Group",
+            ScreenClass::Local,
+        )))
+    }
+}
+
+struct Env {
+    h: Harness<'static, Shell>,
+    events: Sender<AppEvent>,
+    host: Receiver<HostCmd>,
+}
+
+impl Env {
+    fn new(registry: Registry) -> Env {
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let (host_tx, host_rx) = mpsc::channel();
+        let dir = std::env::temp_dir().join("gc-app-shell-test");
+        let shell = Shell::new(ShellParts {
+            registry,
+            local: FakeLocal::new(),
+            remote: FakeTransport::new().remote(),
+            prefs: Prefs::default(),
+            settings: AppSettings::default(),
+            data_dir: dir,
+            events: ev_rx,
+            host: host_tx,
+            sidecar: SidecarPhase::Disabled("test".into()),
+            overlay: None,
+        });
+        let mut h = Harness::builder()
+            .with_size(vec2(1200.0, 800.0))
+            .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+        h.run();
+        Env {
+            h,
+            events: ev_tx,
+            host: host_rx,
+        }
+    }
+    fn send(&mut self, ev: AppEvent) {
+        self.events.send(ev).unwrap();
+        self.h.run();
+    }
+    fn shell(&self) -> &Shell {
+        self.h.state()
+    }
+    fn tabs(&self) -> Vec<String> {
+        self.shell().visible_tabs()
+    }
+    fn host_cmds(&self) -> Vec<&'static str> {
+        self.host.try_iter().map(|c| c.name()).collect()
+    }
+    fn sidecar_up(&mut self) {
+        self.send(AppEvent::Sidecar(SidecarPhase::Running));
+        self.send(AppEvent::Health(true));
+    }
+    fn unlock(&mut self) {
+        self.send(AppEvent::Unlocked {
+            pubkey: "02aa00000000000000000000000000000000000000000000000000000000000001".into(),
+            nickname: Some("TestPilot".into()),
+        });
+    }
+}
+
+fn gated_registry() -> Registry {
+    let mut r = Registry::default();
+    r.tab(0, TestScreen::new("home", "Home", ScreenClass::Local));
+    r.tab(
+        30,
+        TestScreen::new("documents", "Files", ScreenClass::Local)
+            .visible(|g| g.advanced && g.feature("documents") && !g.offline),
+    );
+    r.tab(40, TestScreen::new("groups", "Groups", ScreenClass::Fabric));
+    r.tab(50, TestScreen::new("fleet", "Fleets", ScreenClass::Sidecar));
+    r.tab(
+        70,
+        TestScreen::new("wallet", "Wallet", ScreenClass::Fabric).visible(|g| g.feature("wallet")),
+    );
+    r.tab(
+        90,
+        TestScreen::new("library", "Library", ScreenClass::Local).visible(|g| g.feature("library")),
+    );
+    r.network(0, TestScreen::new("feed", "Feed", ScreenClass::Local));
+    r.network(10, TestScreen::new("peers", "Peers", ScreenClass::Fabric));
+    r
+}
+
+#[test]
+fn tabs_follow_gates_and_offline_mode_keeps_network_feed() {
+    let mut e = Env::new(gated_registry());
+    // No sidecar: local tabs only; Network shows for its local Feed.
+    assert_eq!(e.tabs(), ["home", "network"]);
+    assert_eq!(e.shell().visible_network(), ["feed"]);
+    assert!(e.h.query_by_label("Home").is_some());
+    assert!(e.h.query_by_label("Groups").is_none());
+
+    // Sidecar up: sidecar tabs appear, settings are fetched once.
+    e.sidecar_up();
+    assert_eq!(e.tabs(), ["home", "fleet", "network"]);
+    assert!(e.host_cmds().contains(&"reload-settings"));
+
+    // Identity unlocked: Fabric tabs and the Peers sub-view appear.
+    e.unlock();
+    assert_eq!(e.tabs(), ["home", "groups", "fleet", "wallet", "network"]);
+    assert_eq!(e.shell().visible_network(), ["feed", "peers"]);
+    assert!(e.shell().gates().signed_in());
+
+    // Sidecar settings switch the wallet off and documents on.
+    e.send(AppEvent::SidecarSettings(json!({
+        "runtime": {"bitcoin": {"enable": false}, "documents": {"enable": true}}
+    })));
+    assert!(!e.shell().gates().feature("wallet"));
+    assert!(e.shell().gates().feature("documents"));
+    assert!(!e.shell().gates().feature("library"));
+    assert_eq!(e.tabs(), ["home", "groups", "fleet", "network"]);
+    e.h.state_mut()
+        .prefs_mut()
+        .set("advancedMode", Value::Bool(true));
+    e.h.run();
+    assert_eq!(
+        e.tabs(),
+        ["home", "documents", "groups", "fleet", "network"]
+    );
+
+    // Offline Mode hides the Fabric tabs and Files but keeps Network > Feed.
+    e.h.state_mut()
+        .prefs_mut()
+        .set("offlineMode", Value::Bool(true));
+    e.h.run();
+    assert_eq!(e.tabs(), ["home", "fleet", "network"]);
+    assert_eq!(e.shell().visible_network(), ["feed"]);
+    e.h.get_by_label("Network").click();
+    e.h.run();
+    assert_eq!(e.shell().selected(), "network");
+    assert!(e.h.query_by_label("screen:feed").is_some());
+    assert!(e.h.query_by_label("Peers").is_none());
+    assert!(e.host_cmds().contains(&"save-prefs"));
+}
+
+#[test]
+fn hidden_selected_tab_falls_back_to_first() {
+    let mut e = Env::new(gated_registry());
+    e.sidecar_up();
+    e.h.get_by_label("Fleets").click();
+    e.h.run();
+    assert_eq!(e.shell().selected(), "fleet");
+    e.send(AppEvent::Sidecar(SidecarPhase::Down("crashed".into())));
+    assert_eq!(e.shell().selected(), "home");
+    assert!(!e.shell().gates().sidecar_up);
+}
+
+#[test]
+fn blocking_gate_screen_replaces_the_window() {
+    let mut r = Registry::default();
+    r.tab(0, TestScreen::new("home", "Home", ScreenClass::Local));
+    r.chrome(
+        Slot::Gate,
+        TestScreen::new("onboarding", "Welcome", ScreenClass::Local)
+            .blocking(|g| g.identity.is_none()),
+    );
+    let mut e = Env::new(r);
+    assert!(e.h.query_by_label("screen:onboarding").is_some());
+    assert!(e.h.query_by_label("screen:home").is_none());
+    assert!(e.h.query_by_label("Settings").is_none());
+    e.unlock();
+    assert!(e.h.query_by_label("screen:onboarding").is_none());
+    assert!(e.h.query_by_label("screen:home").is_some());
+    assert!(e.h.query_by_label("Settings").is_some());
+}
+
+#[test]
+fn navigate_to_page_and_back() {
+    let mut r = Registry::default();
+    r.tab(
+        0,
+        TestScreen::new("home", "Home", ScreenClass::Local).link("Open group", "/groups/abc"),
+    );
+    r.tab(
+        10,
+        TestScreen::new("missions", "Missions", ScreenClass::Local).link("Nowhere", "/nope/1"),
+    );
+    r.page(Groups);
+    let mut e = Env::new(r);
+    e.h.get_by_label("Open group").click();
+    e.h.run();
+    assert_eq!(e.shell().page(), Some("/groups/abc"));
+    assert!(e.h.query_by_label("screen:group-abc").is_some());
+    assert!(e.h.query_by_label("screen:home").is_none());
+    e.h.get_by_label("Back").click();
+    e.h.run();
+    assert_eq!(e.shell().page(), None);
+    assert!(e.h.query_by_label("screen:home").is_some());
+
+    // Unknown routes stay put (with a toast).
+    e.h.get_by_label("Missions").click();
+    e.h.run();
+    e.h.get_by_label("Nowhere").click();
+    e.h.run();
+    assert_eq!(e.shell().page(), None);
+    assert_eq!(e.shell().selected(), "missions");
+    assert!(e.h.query_by_label_contains("Unknown page").is_some());
+}
+
+#[test]
+fn header_counts_follow_history_updates_and_screens_get_the_bus() {
+    let home = TestScreen::new("home", "Home", ScreenClass::Local);
+    let bus = Arc::clone(&home.bus);
+    let shell_events = Arc::clone(&home.shell_events);
+    let mut r = Registry::default();
+    r.tab(0, home);
+    let mut e = Env::new(r);
+    assert!(e.h.query_by_label("0 missions").is_some());
+    e.send(AppEvent::Bus(BusMessage::HistoryUpdated(Counts {
+        missions: 12,
+        deaths: 3,
+        players: 41,
+        ..Default::default()
+    })));
+    assert_eq!(e.shell().counts().missions, 12);
+    assert!(e.h.query_by_label("12 missions").is_some());
+    assert!(e.h.query_by_label("3 deaths").is_some());
+    assert!(e.h.query_by_label("41 players").is_some());
+    e.send(AppEvent::Bus(BusMessage::LogStatus {
+        path: Some("Game.log".into()),
+        open: true,
+    }));
+    assert!(e.h.query_by_label("Log: live").is_some());
+    assert_eq!(bus.load(Ordering::SeqCst), 2);
+    e.unlock();
+    assert_eq!(shell_events.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn settings_modal_toggles_advanced_mode() {
+    let mut r = Registry::default();
+    r.tab(0, TestScreen::new("home", "Home", ScreenClass::Local));
+    r.settings(
+        10,
+        TestScreen::new("settings/fabric", "Fabric", ScreenClass::Local),
+    );
+    let mut e = Env::new(r);
+    assert!(!e.shell().settings_open());
+    e.h.get_by_label("Settings").click();
+    e.h.run();
+    assert!(e.shell().settings_open());
+    assert!(
+        e.h.query_by_label("Fabric").is_some(),
+        "registry section listed"
+    );
+    assert!(!e.shell().prefs().bool("advancedMode"));
+    e.h.get_by_label("Advanced mode").click();
+    e.h.run();
+    assert!(e.shell().prefs().bool("advancedMode"));
+    assert!(e.shell().gates().advanced);
+    assert!(e.host_cmds().contains(&"save-prefs"));
+    assert!(
+        e.shell().prefs().str("snapshotsDir").is_some(),
+        "Library finds snapshots"
+    );
+    e.h.get_by_label("Fabric").click();
+    e.h.run();
+    assert!(e.h.query_by_label("screen:settings/fabric").is_some());
+    e.h.get_by_label("Close").click();
+    e.h.run();
+    assert!(!e.shell().settings_open());
+}
+
+#[test]
+fn idle_shell_does_not_repaint_continuously() {
+    let mut e = Env::new(gated_registry());
+    // `run` panics if frames keep asking for an immediate repaint.
+    let steps = e.h.run();
+    assert!(steps <= 2, "idle shell ran {steps} frames");
+}
+
+#[test]
+fn empty_registry_still_works() {
+    let mut e = Env::new(Registry::default());
+    assert!(e.tabs().is_empty());
+    assert!(e.h.query_by_label("No screens yet").is_some());
+    e.send(AppEvent::Bus(BusMessage::HistoryUpdated(Counts::default())));
+    let _ = e.host_cmds();
+}

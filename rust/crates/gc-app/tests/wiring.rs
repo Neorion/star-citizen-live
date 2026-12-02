@@ -1,0 +1,312 @@
+//! Wiring smoke test: the real gc-core (and gc-server) on a copy of a golden
+//! fixture log in a temp folder, sidecar disabled, driving the real shell.
+
+use egui::vec2;
+use egui_kittest::Harness;
+use gc_app::runtime::{Runtime, RuntimeConfig, SidecarMode, Waker};
+use gc_app::settings::AppSettings;
+use gc_app::{HostCmd, Shell, ShellParts, SidecarPhase};
+use gc_bridge::SidecarConfig;
+use gc_core::{CoreConfig, Tuning};
+use gc_screen::{Prefs, Registry};
+use gc_server::ServerConfig;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
+
+const WAIT: Duration = Duration::from_secs(20);
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../golden/fixtures/{name}.log"))
+}
+
+fn http_get(url: &str, path: &str) -> (u16, String) {
+    let authority = url.strip_prefix("http://").unwrap();
+    let mut s = TcpStream::connect(authority).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(
+        s,
+        "GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let status = out
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    (status, out)
+}
+
+fn run_until(h: &mut Harness<'_, Shell>, what: &str, f: impl Fn(&Shell) -> bool) {
+    let start = Instant::now();
+    loop {
+        h.run();
+        if f(h.state()) {
+            return;
+        }
+        assert!(start.elapsed() < WAIT, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+#[test]
+fn real_core_live_event_reaches_the_shell() {
+    let tmp = tempfile::tempdir().unwrap();
+    let live_dir = tmp.path().join("StarCitizen").join("LIVE");
+    fs::create_dir_all(live_dir.join("logbackups")).unwrap();
+    let live = live_dir.join("Game.log");
+    fs::copy(fixture("sample-missions"), &live).unwrap();
+    let data = tmp.path().join("data");
+
+    let settings = AppSettings::default();
+    let cfg = RuntimeConfig {
+        data_dir: data.clone(),
+        core: CoreConfig {
+            data_dir: data.join("engine"),
+            log_path: Some(live.clone()),
+            utc_offset_minutes: Some(0),
+            backfill: false,
+            ..Default::default()
+        },
+        tuning: Some(Tuning {
+            poll_interval: Duration::from_millis(50),
+            flush_interval: Duration::from_millis(50),
+            scan_install_roots: false,
+            ..Tuning::default()
+        }),
+        server: Some(ServerConfig {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            port_fallback: false,
+            ..Default::default()
+        }),
+        sidecar: SidecarMode::Disabled("test".into()),
+        settings: settings.clone(),
+    };
+    let (rt, started) = Runtime::start(cfg, Waker::none()).unwrap();
+    assert!(started.remote.is_offline(), "no sidecar: offline remote");
+    assert_eq!(started.sidecar, SidecarPhase::Disabled("test".into()));
+    let url = rt.server_url().expect("server started");
+
+    let shell = Shell::new(ShellParts {
+        registry: Registry::default(),
+        local: started.local,
+        remote: started.remote,
+        prefs: Prefs::default(),
+        settings,
+        data_dir: data.clone(),
+        events: started.events,
+        host: started.host,
+        sidecar: started.sidecar,
+        overlay: Some(started.overlay),
+    });
+    let mut h = Harness::builder()
+        .with_size(vec2(1000.0, 700.0))
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+
+    run_until(&mut h, "log open", |s| s.log_status().1);
+    run_until(&mut h, "seeded counts", |s| s.counts().missions > 0);
+    assert!(!h.state().gates().sidecar_up);
+
+    let extra = fs::read_to_string(fixture("sample-combat")).unwrap();
+    OpenOptions::new()
+        .append(true)
+        .open(&live)
+        .unwrap()
+        .write_all(extra.as_bytes())
+        .unwrap();
+    run_until(&mut h, "live event", |s| s.live_seen() > 0);
+    assert!(h.state().last_live_kind().is_some());
+
+    // The local web server answers from the same core.
+    let (status, body) = http_get(&url, "/services/star-citizen");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("StarCitizen"));
+
+    // A pref change is saved to the data folder.
+    h.state_mut()
+        .prefs_mut()
+        .set("homeLogScope", serde_json::json!("all"));
+    h.run();
+
+    let t0 = Instant::now();
+    rt.shutdown();
+    assert!(
+        t0.elapsed() < Duration::from_secs(3),
+        "shutdown took {:?}",
+        t0.elapsed()
+    );
+    let prefs = gc_app::settings::load_prefs(&data);
+    assert_eq!(prefs.get("homeLogScope"), Some(&serde_json::json!("all")));
+    assert!(prefs.contains_key("snapshotsDir"));
+}
+
+const FAKE_SIDECAR: &str = include_str!("../../gc-bridge/tests/support/fake_sidecar.js");
+
+fn fake_records(dir: &std::path::Path, event: &str) -> usize {
+    fs::read_to_string(dir.join("fake-record.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains(&format!("\"event\":\"{event}\"")))
+        .count()
+}
+
+#[test]
+fn fake_sidecar_gates_unlock_ingest_proxy_and_stop() {
+    let Ok(node) = gc_bridge::locate_node(&SidecarConfig::new("unused")) else {
+        eprintln!("skipping: Node.js not found");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    fs::create_dir_all(app.join("scripts")).unwrap();
+    fs::write(app.join("scripts/node.js"), FAKE_SIDECAR).unwrap();
+    let live_dir = tmp.path().join("LIVE");
+    fs::create_dir_all(&live_dir).unwrap();
+    let live = live_dir.join("Game.log");
+    fs::copy(fixture("sample-missions"), &live).unwrap();
+    let data = tmp.path().join("data");
+    let sidecar_dir = data.join("sidecar");
+
+    let mut sc = SidecarConfig::new(&sidecar_dir);
+    sc.node = Some(node);
+    sc.app_dir = Some(app);
+    sc.fabric_enabled = false;
+    sc.start_timeout = Duration::from_secs(20);
+    sc.stop_timeout = Duration::from_millis(1500);
+    sc.ingest_interval = Duration::from_millis(50);
+    let settings = AppSettings::default();
+    let cfg = RuntimeConfig {
+        data_dir: data.clone(),
+        core: CoreConfig {
+            data_dir: data.join("engine"),
+            log_path: Some(live.clone()),
+            utc_offset_minutes: Some(0),
+            ..Default::default()
+        },
+        tuning: Some(Tuning {
+            poll_interval: Duration::from_millis(50),
+            flush_interval: Duration::from_millis(50),
+            scan_install_roots: false,
+            ..Tuning::default()
+        }),
+        server: Some(ServerConfig {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            port_fallback: false,
+            ..Default::default()
+        }),
+        sidecar: SidecarMode::Auto(Box::new(sc)),
+        settings: settings.clone(),
+    };
+    let (rt, started) = Runtime::start(cfg, Waker::none()).unwrap();
+    assert_eq!(started.sidecar, SidecarPhase::Starting);
+    assert!(!started.remote.is_offline());
+    let remote = started.remote.clone();
+    let host = started.host.clone();
+    let url = rt.server_url().unwrap();
+    let shell = Shell::new(ShellParts {
+        registry: Registry::default(),
+        local: started.local,
+        remote: started.remote,
+        prefs: Prefs::default(),
+        settings,
+        data_dir: data.clone(),
+        events: started.events,
+        host: started.host,
+        sidecar: started.sidecar,
+        overlay: Some(started.overlay),
+    });
+    let mut h = Harness::builder()
+        .with_size(vec2(1000.0, 700.0))
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    run_until(&mut h, "sidecar up", |s| s.gates().sidecar_up);
+
+    // Screens reach the sidecar through the Remote (token added).
+    let mut p = remote.get("/services/star-citizen/sidecar/health");
+    let health = p.wait(WAIT).cloned().unwrap().unwrap();
+    assert_eq!(health["ok"], true);
+    // The web server proxies to it too.
+    let (status, body) = http_get(&url, "/services/star-citizen/sidecar/health");
+    assert_eq!(status, 200, "{body}");
+
+    // Unlock: the key goes to the sidecar, the pubkey into the gates.
+    host.send(HostCmd::Unlock {
+        xprv: Zeroizing::new("xprv-test-0001".to_string()),
+        nickname: Some("TestPilot".into()),
+    })
+    .unwrap();
+    run_until(&mut h, "identity", |s| s.gates().signed_in());
+    let id = h.state().gates().identity.clone().unwrap();
+    assert_eq!(id.pubkey, "pub-of-xprv-test-0001");
+    assert_eq!(id.nickname.as_deref(), Some("TestPilot"));
+
+    // Live lines are forwarded to the sidecar.
+    let extra = fs::read_to_string(fixture("sample-combat")).unwrap();
+    OpenOptions::new()
+        .append(true)
+        .open(&live)
+        .unwrap()
+        .write_all(extra.as_bytes())
+        .unwrap();
+    run_until(&mut h, "live event", |s| s.live_seen() > 0);
+    let start = Instant::now();
+    while fake_records(&sidecar_dir, "ingest") == 0 {
+        assert!(start.elapsed() < WAIT, "no ingest reached the sidecar");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    host.send(HostCmd::Lock).unwrap();
+    run_until(&mut h, "locked", |s| !s.gates().signed_in());
+
+    let t0 = Instant::now();
+    rt.shutdown();
+    assert!(
+        t0.elapsed() < Duration::from_secs(3),
+        "shutdown took {:?}",
+        t0.elapsed()
+    );
+    assert_eq!(fake_records(&sidecar_dir, "shutdown"), 1);
+}
+
+#[test]
+fn unlock_without_a_sidecar_fails_cleanly() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let cfg = RuntimeConfig {
+        data_dir: data.clone(),
+        core: CoreConfig {
+            data_dir: data.join("engine"),
+            log_path: Some(tmp.path().join("missing").join("Game.log")),
+            ..Default::default()
+        },
+        tuning: Some(Tuning {
+            scan_install_roots: false,
+            ..Tuning::default()
+        }),
+        server: None,
+        sidecar: SidecarMode::Disabled("off".into()),
+        settings: AppSettings::default(),
+    };
+    let (rt, started) = Runtime::start(cfg, Waker::none()).unwrap();
+    started
+        .host
+        .send(HostCmd::Unlock {
+            xprv: Zeroizing::new("xprv-test-0002".to_string()),
+            nickname: None,
+        })
+        .unwrap();
+    let start = Instant::now();
+    loop {
+        match started.events.recv_timeout(WAIT) {
+            Ok(gc_app::AppEvent::UnlockFailed(_)) => break,
+            Ok(_) => {}
+            Err(e) => panic!("no unlock answer: {e}"),
+        }
+        assert!(start.elapsed() < WAIT);
+    }
+    rt.shutdown();
+}
