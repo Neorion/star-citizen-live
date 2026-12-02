@@ -1,0 +1,150 @@
+//! Reverse proxy to the Node sidecar, and the degradation contract of
+//! server.md section 1 for when it is absent or down.
+
+use crate::{json_response, SIDECAR_TOKEN_HEADER};
+use axum::body::{Body, Bytes};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode, Uri};
+use hyper_util::client::legacy::{connect::HttpConnector, Client};
+use hyper_util::rt::TokioExecutor;
+use serde_json::{json, Value};
+use std::time::Duration;
+
+pub type SidecarClient = Client<HttpConnector, Body>;
+
+pub fn new_client() -> SidecarClient {
+    let mut c = HttpConnector::new();
+    c.set_connect_timeout(Some(Duration::from_secs(2)));
+    c.set_nodelay(true);
+    Client::builder(TokioExecutor::new()).build(c)
+}
+
+pub struct Sidecar {
+    /// `host:port`.
+    pub authority: String,
+    pub token: Option<String>,
+}
+
+fn hop_by_hop(name: &HeaderName) -> bool {
+    matches!(
+        name.as_str(),
+        "connection"
+            | "keep-alive"
+            | "proxy-authenticate"
+            | "proxy-authorization"
+            | "proxy-connection"
+            | "te"
+            | "trailer"
+            | "transfer-encoding"
+            | "upgrade"
+    )
+}
+
+/// Forward one request. `Err(())` means the sidecar is unavailable.
+pub async fn forward(
+    client: &SidecarClient,
+    sc: &Sidecar,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    body: Bytes,
+) -> Result<Response<Body>, ()> {
+    let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
+    let target: Uri = format!("http://{}{}", sc.authority, pq)
+        .parse()
+        .map_err(|_| ())?;
+    let mut req = axum::http::Request::builder()
+        .method(method.clone())
+        .uri(target);
+    {
+        let h = req.headers_mut().ok_or(())?;
+        for (k, v) in headers {
+            let n = k.as_str();
+            if hop_by_hop(k)
+                || n == "host"
+                || n == "origin"
+                || n == "content-length"
+                || n == SIDECAR_TOKEN_HEADER
+            {
+                continue;
+            }
+            h.append(k.clone(), v.clone());
+        }
+        h.insert(
+            header::HOST,
+            HeaderValue::from_str(&sc.authority).map_err(|_| ())?,
+        );
+        if let Some(t) = &sc.token {
+            h.insert(
+                HeaderName::from_static(SIDECAR_TOKEN_HEADER),
+                HeaderValue::from_str(t).map_err(|_| ())?,
+            );
+        }
+    }
+    let req = req.body(Body::from(body)).map_err(|_| ())?;
+    let resp = client.request(req).await.map_err(|_| ())?;
+    let (mut parts, body) = resp.into_parts();
+    let drop: Vec<HeaderName> = parts
+        .headers
+        .keys()
+        .filter(|k| hop_by_hop(k))
+        .cloned()
+        .collect();
+    for k in drop {
+        parts.headers.remove(&k);
+    }
+    Ok(Response::from_parts(parts, Body::new(body)))
+}
+
+pub fn fabric_down() -> Response<Body> {
+    json_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        &json!({"error": "fabric sidecar unavailable", "code": "FABRIC_DOWN"}),
+    )
+}
+
+/// Fallback answers for routes the dashboard needs even with the sidecar off.
+pub fn degraded(method: &Method, path: &str) -> Option<Response<Body>> {
+    let read = matches!(*method, Method::GET | Method::HEAD);
+    let path = path.trim_end_matches('/');
+    match path {
+        "/settings" if read => Some(json_response(StatusCode::OK, &settings_defaults())),
+        "/overlay/primary-group" | "/services/star-citizen/overlay/primary-group" if read => {
+            Some(json_response(
+                StatusCode::OK,
+                &json!({"groupId": null, "name": null, "members": [], "overlayEnabled": false,
+                        "voice": {"joined": false}}),
+            ))
+        }
+        "/services/peering" if read || *method == Method::OPTIONS => Some(json_response(
+            StatusCode::OK,
+            &json!({"kind": "PeeringCapability",
+                    "endpoints": {"starCitizen": "/services/star-citizen"},
+                    "degraded": true}),
+        )),
+        _ => None,
+    }
+}
+
+fn settings_defaults() -> Value {
+    json!({
+        "success": true,
+        "settings": {},
+        "editable": false,
+        "allowedKeys": [],
+        "degraded": true,
+        "runtime": {
+            "mode": "relay",
+            "fabricConnected": 0,
+            "fabricReady": false,
+            "identity": null,
+            "localProfile": {},
+            "offlineMode": false,
+            "groupOverlay": false,
+            "primaryGroupId": null,
+            "primaryGroupColor": null,
+            "bitcoin": {"enable": false},
+            "documents": {"enable": false},
+            "discord": {"enable": false}
+        }
+    })
+}
