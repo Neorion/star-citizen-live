@@ -500,7 +500,11 @@ fn fs_list_stays_inside_allowed_roots() {
 
     // The file-system root is not (unless home is the root, never in CI).
     let fs_root = l.root.ancestors().last().unwrap().to_path_buf();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    // Same rule as gc-core: HOME, else USERPROFILE (Windows).
+    let home = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))
+        .map(PathBuf::from);
     if home.as_deref() != Some(fs_root.as_path()) {
         let err = api.fs_list(&fs_root.to_string_lossy()).unwrap_err();
         assert_eq!(err.status, 403);
