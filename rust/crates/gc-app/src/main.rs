@@ -46,7 +46,7 @@ fn main() -> eframe::Result {
             let (rt, started) = Runtime::start(cfg, waker)?;
             *slot_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(rt);
             let shell = Shell::new(ShellParts {
-                registry: gc_app::registry(),
+                registry: gc_app::registry(&data_dir),
                 local: started.local,
                 remote: started.remote,
                 prefs,

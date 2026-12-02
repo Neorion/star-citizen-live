@@ -55,7 +55,8 @@ Newest first. "Open" items wait for Neo.
   the live tail keeps a 700 ms metadata-only check behind file-system events.
 - gc-store writes rows, heat, counters and the file cursor in one SQLite
   transaction; a batch must start at the stored cursor. rusqlite is pinned to
-  0.37 to keep Rust 1.85 support.
+  0.37 (it once kept Rust 1.85 support; the workspace now needs 1.95, see
+  Wave 2b notes).
 - gc-ui-kit bundles Inter, Archivo and Geist Mono (SIL Open Font License) and
   credits ArtCraft (MIT or Apache-2.0). Screenshot snapshots need a GPU and
   are behind the `snapshots` feature; generate them on a PC with
@@ -126,6 +127,13 @@ Newest first. "Open" items wait for Neo.
 11. **Lagging subscribers.** `BusMessage` has no `Lagged` variant; gc-core
    resends the latest `LogStatus` and `HistoryUpdated` instead. Add a proper
    variant only if a screen needs it.
+12. **Signing in the UI.** Approving a contract that has authorities needs a
+   signature; add `Action::SignMessage` or a sidecar sign route.
+13. **macOS CI flake.** `gc-core` test `shutdown_is_clean_and_quick` timed
+   out once on macOS ("finish after restart"); not reproduced on Linux in 85
+   runs. Could be a slow runner or a real restart race; investigate.
+14. **Library "Delete all"** opens its own SnapshotStore; route it through the
+   shell so the running snapshotter's index is not overwritten.
 7. **@fabric packages.** The pinned git commits must stay fetchable for the
    sidecar build; confirm with Eric.
 

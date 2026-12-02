@@ -20,10 +20,14 @@ pub use shell::{AppEvent, HostCmd, Shell, ShellParts, SidecarPhase};
 use gc_screen::Registry;
 
 /// The registry with every screens crate's tabs, settings, chrome and pages.
-pub fn registry() -> Registry {
+/// The encrypted identity lives under `data_dir/identity`.
+pub fn registry(data_dir: &std::path::Path) -> Registry {
     let mut r = Registry::default();
     gc_screens_local::register(&mut r);
-    gc_screens_identity::register(&mut r);
+    gc_screens_identity::register_with(
+        &mut r,
+        gc_screens_identity::IdentityConfig::with_data_dir(data_dir),
+    );
     gc_screens_social::register(&mut r);
     r
 }
