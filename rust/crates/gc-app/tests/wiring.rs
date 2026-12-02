@@ -89,6 +89,7 @@ fn real_core_live_event_reaches_the_shell() {
         settings: settings.clone(),
     };
     let (rt, started) = Runtime::start(cfg, Waker::none()).unwrap();
+    let overlay = started.overlay.clone();
     assert!(started.remote.is_offline(), "no sidecar: offline remote");
     assert_eq!(started.sidecar, SidecarPhase::Disabled("test".into()));
     let url = rt.server_url().expect("server started");
@@ -122,6 +123,28 @@ fn real_core_live_event_reaches_the_shell() {
         .unwrap();
     run_until(&mut h, "live event", |s| s.live_seen() > 0);
     assert!(h.state().last_live_kind().is_some());
+
+    // A live kill of the signed-in player (login seen only in the seeded
+    // part of the log) lands under Deaths on the overlay, not Kills.
+    let killed = "<2026-06-17T09:00:00.000Z> [Notice] <Actor Death> CActor::Kill: \
+        'TestPilot' [456789012345] in zone 'OOC_Stanton_3a_Lyria' killed by 'Outlaw-Joe' \
+        [223456789012] using 'BEHR_Pistol_S1_123456789012' [Class BEHR_Pistol_S1] with damage \
+        type 'Bullet' from direction x: 0.1, y: 0.2, z: 0.3 [Team_ActorTech][Actor]\n";
+    OpenOptions::new()
+        .append(true)
+        .open(&live)
+        .unwrap()
+        .write_all(killed.as_bytes())
+        .unwrap();
+    run_until(&mut h, "overlay death", |_| {
+        overlay
+            .lock()
+            .model
+            .deaths
+            .iter()
+            .any(|d| d.ends_with("Killed by Outlaw-Joe"))
+    });
+    assert_eq!(overlay.lock().model.player.as_deref(), Some("TestPilot"));
 
     // The local web server answers from the same core.
     let (status, body) = http_get(&url, "/services/star-citizen");
