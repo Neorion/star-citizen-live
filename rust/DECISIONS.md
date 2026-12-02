@@ -206,7 +206,27 @@ Newest first. "Open" items wait for Neo.
   catalog fallback for place names is not ported (`set_location_fallback`).
 - **Still open:** contracts with more than one authority (item 12); the
   3D explorer and member markers on the map; server routes for ledger,
-  deaths, shards and mining (Wave 2d).
+  deaths, shards and mining (done in Wave 2d, see below).
+
+## Wave 2d notes (2026-12-02)
+
+- **Owner-feature routes in gc-server** (server.md section 2.7): deaths,
+  shards, ledger and the mining reference, each with and without the
+  `/services/star-citizen` prefix, in the JS JSON shapes. gc-server
+  defines small traits (`gc_server::features`) and does not depend on the
+  feature crates; `gc_app::assemble` now returns `(Registry, Observers,
+  ServerFeeds)` and `Runtime::start` fills `ServerConfig::features` once
+  gc-core runs. Rescan and ingest go through gc-core's new `Replayer`
+  (`Core::replayer()`: start, 409 when one runs, wait up to 5 minutes, then
+  202 `running`). Verified: route tests with fakes and one end-to-end test
+  on the real core, observers and server. Inferred, not tested: the web
+  dashboard's own Deaths and Ledger tabs against these routes (no browser
+  run).
+- **Local only:** these routes answer 401 to a non-loopback peer, because
+  gc-server cannot check a sidecar session (the JS accepted one). Small
+  additions outside gc-server for this: `gc_insights::http` (JSON shapes),
+  `install` in gc-insights and gc-ledger returns its shared state, and the
+  ledger counts files per replay (`State::replay_files`).
 
 ## Findings to carry (verified in code, effect on SNOWFLAKE inferred)
 

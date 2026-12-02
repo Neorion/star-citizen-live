@@ -1,7 +1,7 @@
 //! Line observers see every stored line once, and a replay feeds the same
 //! lines again without touching the store.
 
-use gc_core::{Core, CoreConfig, LineObserver, ObservedBatch, Observers, Tuning};
+use gc_core::{Core, CoreConfig, LineObserver, ObservedBatch, Observers, ReplayStart, Tuning};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -120,7 +120,21 @@ fn observers_get_each_line_once_and_replay_feeds_them_again() {
     );
     assert_eq!(t.stored, stored, "a replay does not go through the store");
     drop(t);
+
+    // The replayer handle: start, refuse a second start, wait for the end.
+    let r = core.replayer();
+    assert_eq!(r.start("nobody"), ReplayStart::Unknown);
+    let hold = tally.lock().unwrap(); // keeps the replay inside on_replay_start
+    assert_eq!(r.start("counter"), ReplayStart::Started);
+    assert_eq!(r.start("counter"), ReplayStart::Running);
+    assert!(r.running("counter"));
+    assert!(!r.wait("counter", Duration::from_millis(50)), "still held");
+    drop(hold);
+    assert!(r.wait("counter", Duration::from_secs(20)));
+    assert!(!r.running("counter"));
+    assert_eq!(tally.lock().unwrap().replay_done, 2);
     core.shutdown();
+    assert_eq!(r.start("counter"), ReplayStart::Stopped, "core gone");
 
     // A restart does not feed lines the store already has.
     let tally2 = Arc::new(Mutex::new(Tally::default()));

@@ -57,11 +57,13 @@ pub const LEDGER_TAB_ORDER: i32 = 16;
 /// loadout tool.
 pub const MINING_TAB_ORDER: i32 = 55;
 
-/// Adds the `ledger` line observer and the Ledger and Mining tabs. The
-/// ledger keeps its file in `data_dir/ledger`.
-pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) {
+/// Adds the `ledger` line observer and the Ledger and Mining tabs, and
+/// returns the ledger (the app hands it to gc-server's routes). The ledger
+/// keeps its file in `data_dir/ledger`.
+pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) -> LedgerHandle {
     let ledger = LedgerHandle::open(&data_dir.join("ledger"));
     observers.add(ledger.observer());
-    r.tab(LEDGER_TAB_ORDER, LedgerScreen::new(ledger));
+    r.tab(LEDGER_TAB_ORDER, LedgerScreen::new(ledger.clone()));
     r.tab(MINING_TAB_ORDER, MiningScreen::new());
+    ledger
 }

@@ -121,6 +121,11 @@ fn backfill_live_and_replay_build_the_ledger() {
         "a replay adds no duplicates"
     );
     assert_eq!(st.stats().pending_unpaired, 0);
+    assert!(
+        st.replay_files >= 2,
+        "archive and live file: {}",
+        st.replay_files
+    );
     drop(st);
     h.flush();
     let saved = std::fs::read_to_string(data.join("ledger").join("ledger.json")).unwrap();

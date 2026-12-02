@@ -12,9 +12,11 @@
 
 pub mod overlay_view;
 pub mod runtime;
+pub mod server_feeds;
 pub mod settings;
 pub mod shell;
 
+pub use server_feeds::ServerFeeds;
 pub use shell::{AppEvent, HostCmd, Shell, ShellParts, SidecarPhase};
 
 use gc_core::Observers;
@@ -27,9 +29,10 @@ pub fn registry(data_dir: &std::path::Path) -> Registry {
 }
 
 /// The registry plus the line observers (deaths, shards, ledger) that the
-/// screens crates read from. The observers go into gc-core's config before
-/// it starts, so they see every stored line.
-pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers) {
+/// screens crates read from, and the feature state gc-server's owner routes
+/// read. The observers go into gc-core's config before it starts, so they
+/// see every stored line; the feeds go into [`runtime::RuntimeConfig`].
+pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers, ServerFeeds) {
     let mut r = Registry::default();
     let mut obs = Observers::default();
     gc_screens_local::register(&mut r);
@@ -39,11 +42,17 @@ pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers) {
     );
     gc_screens_social::register(&mut r);
     gc_screens_places::install(data_dir, &mut obs, &mut r);
-    gc_insights::install(data_dir, &mut obs, &mut r);
-    gc_ledger::install(data_dir, &mut obs, &mut r);
+    let insights = gc_insights::install(data_dir, &mut obs, &mut r);
+    let ledger = gc_ledger::install(data_dir, &mut obs, &mut r);
     gc_screens_fleets::install(data_dir, &mut obs, &mut r);
     gc_screens_files::install(data_dir, &mut obs, &mut r);
-    (r, obs)
+    let feeds = ServerFeeds {
+        deaths: insights.deaths,
+        shards: insights.shards,
+        ledger,
+        rescan_wait: server_feeds::RESCAN_WAIT,
+    };
+    (r, obs, feeds)
 }
 
 /// The eframe app: one shell, drawn into the root viewport.

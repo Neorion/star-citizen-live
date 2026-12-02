@@ -124,6 +124,8 @@ pub struct State {
     replay_source: Option<String>,
     /// True between `on_replay_start` and `on_replay_end`.
     pub replaying: bool,
+    /// Files read by the current (or last) replay.
+    pub replay_files: usize,
     /// The ledger file did not exist when it was opened.
     pub new_store: bool,
     /// An archive (non-live) batch arrived since start.
@@ -147,6 +149,7 @@ impl State {
             replays: HashMap::new(),
             replay_source: None,
             replaying: false,
+            replay_files: 0,
             new_store: false,
             backfill_seen: false,
             last_error: None,
@@ -267,6 +270,7 @@ impl State {
             if self.replay_source.as_deref() != Some(b.source) {
                 self.flush_replays(Some(b.source));
                 self.replay_source = Some(b.source.to_string());
+                self.replay_files += 1;
             }
             self.replays
                 .remove(b.source)
@@ -425,6 +429,7 @@ impl LineObserver for LedgerObserver {
     fn on_replay_start(&mut self) {
         let mut st = self.0.lock();
         st.replaying = true;
+        st.replay_files = 0;
         st.replays.clear();
         st.replay_source = None;
         st.repaint(false);

@@ -11,6 +11,9 @@
 //! - Static pages (rows 1-3): the SPA shell, the overlay HTML and the
 //!   allow-listed map files, read from [`ServerConfig::assets_dir`]
 //!   (`statics.rs`).
+//! - Owner features (rows 97-100): death reports, shard capture, ledger
+//!   and the mining reference, with and without the prefix, from the
+//!   [`features::Features`] the app fills at start (`features.rs`).
 //! - Everything else is reverse-proxied to the Node sidecar; the per-launch
 //!   token goes in the [`SIDECAR_TOKEN_HEADER`] request header (any copy sent
 //!   by the client is stripped). With no sidecar, or when it is down, the
@@ -23,6 +26,7 @@
 //! The server runs on its own thread with its own tokio runtime, so a host
 //! without async (the egui app) can embed it.
 
+pub mod features;
 mod guard;
 mod proxy;
 mod query;
@@ -78,6 +82,8 @@ pub struct ServerConfig {
     pub max_body_bytes: usize,
     /// SSE keep-alive comment interval.
     pub keep_alive: Duration,
+    /// Owner-feature routes (deaths, shards, ledger, mining reference).
+    pub features: features::Features,
 }
 
 impl Default for ServerConfig {
@@ -92,6 +98,7 @@ impl Default for ServerConfig {
             allowed_origins: Vec::new(),
             max_body_bytes: 4 * 1024 * 1024,
             keep_alive: Duration::from_secs(15),
+            features: features::Features::default(),
         }
     }
 }
@@ -108,6 +115,7 @@ pub(crate) struct AppState {
     pub spa: statics::SpaCache,
     pub max_body: usize,
     pub keep_alive: Duration,
+    pub features: features::Features,
     pub shutdown: tokio::sync::watch::Receiver<bool>,
 }
 
@@ -172,11 +180,13 @@ impl Server {
                         spa: statics::SpaCache::default(),
                         max_body: config.max_body_bytes,
                         keep_alive: config.keep_alive,
+                        features: config.features.clone(),
                         shutdown: stop_rx.clone(),
                     });
                     let app = Router::new().fallback(handle).with_state(state);
                     let _ = ready_tx.send(Ok(()));
                     let mut stop = stop_rx;
+                    let app = app.into_make_service_with_connect_info::<SocketAddr>();
                     let _ = axum::serve(listener, app)
                         .with_graceful_shutdown(async move {
                             let _ = stop.wait_for(|v| *v).await;
@@ -333,6 +343,13 @@ async fn handle(State(st): State<Arc<AppState>>, req: Request) -> Response<Body>
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "Content-Type must be application/json",
         );
+    }
+    let peer = parts
+        .extensions
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|c| c.0);
+    if let Some(r) = features::dispatch(&st, peer, &parts.method, &parts.uri, &bytes).await {
+        return r;
     }
     if let Some(r) = routes::dispatch(&st, &parts.method, &parts.uri, &bytes).await {
         return r;

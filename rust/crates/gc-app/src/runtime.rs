@@ -65,6 +65,9 @@ pub struct RuntimeConfig {
     pub tuning: Option<Tuning>,
     /// `None`: no local web server.
     pub server: Option<ServerConfig>,
+    /// Owner-feature state for the server's routes (from
+    /// [`crate::assemble`]); `None` leaves those routes unserved.
+    pub feeds: Option<crate::ServerFeeds>,
     pub sidecar: SidecarMode,
     pub settings: AppSettings,
 }
@@ -103,6 +106,7 @@ impl RuntimeConfig {
             core,
             tuning: None,
             server: Some(server),
+            feeds: None,
             sidecar,
             settings: settings.clone(),
         }
@@ -228,8 +232,14 @@ impl Runtime {
         let (host_tx, host_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
-        let server = match &cfg.server {
-            Some(sc) => match Server::start(sc.clone(), Arc::clone(&local)) {
+        let server_cfg = cfg.server.clone().map(|mut sc| {
+            if let Some(f) = &cfg.feeds {
+                sc.features = f.features(core.replayer());
+            }
+            sc
+        });
+        let server = match server_cfg {
+            Some(sc) => match Server::start(sc, Arc::clone(&local)) {
                 Ok(h) => Some(h),
                 Err(e) => {
                     eprintln!("gc-app: local web server not started: {e}");

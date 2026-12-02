@@ -84,6 +84,7 @@ fn real_core_live_event_reaches_the_shell() {
             port_fallback: false,
             ..Default::default()
         }),
+        feeds: None,
         sidecar: SidecarMode::Disabled("test".into()),
         settings: settings.clone(),
     };
@@ -199,6 +200,7 @@ fn fake_sidecar_gates_unlock_ingest_proxy_and_stop() {
             port_fallback: false,
             ..Default::default()
         }),
+        feeds: None,
         sidecar: SidecarMode::Auto(Box::new(sc)),
         settings: settings.clone(),
     };
@@ -288,6 +290,7 @@ fn unlock_without_a_sidecar_fails_cleanly() {
             ..Tuning::default()
         }),
         server: None,
+        feeds: None,
         sidecar: SidecarMode::Disabled("off".into()),
         settings: AppSettings::default(),
     };

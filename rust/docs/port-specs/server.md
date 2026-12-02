@@ -181,6 +181,36 @@ Missions register / wallet / documents (player-posted missions, not log missions
 | 95 | GET,POST | `P/groups/:id/wallet`, `/withdrawals`, POST `/withdrawals/:id/{witness,finalize}` | group Taproot wallet | wallet | F | LL:10473-10573 |
 | 96 | GET,POST | `P/documents`, `/documents/inventory`, `/documents/offers`, `/documents/:id`, POST `/publish`, `/cluster-sync`, `/purchase`(501), `/claim`(501) | document exchange (gated `settings.documents.enable`) | fabric | F | LL:10363-10470 |
 
+### 2.7 Owner features (fork branches; Rust-local since Wave 2d)
+
+Source: the fork's branches, not `feature/rsi`: `origin/feat/death-report` `functions/deathReportHttp.js` (DR), `origin/feat/shard-capture` `functions/shardHttp.js` (SH), `origin/feat/ledger` `functions/ledgerHttp.js` (LH), `origin/feature/mining-calculator` `app/server.js:297` (MC). Every route is served **with and without** the `P` prefix (the JS mounted DR/SH/LH both ways; MC only under `P`, Rust adds the bare alias). All are local only (D-017): nothing is published.
+
+| # | Method | Path | Answer | Src |
+|---|---|---|---|---|
+| 97 | GET | `deathreports?limit=&offset=&cause=&status=&player=` | `{type:'Collection',total,data:[ListRow]}` newest first; limit `parseInt \|\| 50` clamped 1..500, offset >= 0 | DR |
+| 97 | POST | `deathreports/rescan` `{all:true}` or `{path}` | `{type:'DeathReportRescan',files,lines,created,updated,skippedDuplicates}`; 400 `path or all:true required` / `path is not a known log file (…)`; 409 `death report rescan already running` | DR |
+| 97 | GET | `deathreports/:id` (`[0-9a-f]{32}`) | `{type:'DeathReport',data:Report}`; 404 `Death report not found`; any other id shape is the generic 404 | DR |
+| 97 | GET | `deathreports/:id/export?format=md\|json` | download, `text/markdown; charset=utf-8` or `application/json`, `Content-Disposition: attachment; filename="death-report-<id8>.<fmt>"`; 400 `format must be md or json` | DR |
+| 97 | DELETE | `deathreports/:id` | `{type:'DeathReportRemoved',id}`; 404 | DR |
+| 98 | GET | `shard` | `{type:'ShardCapture',enabled:true,current,counts,shards,regions,handoffsByPlace,authorityByPlace}` | SH |
+| 98 | GET | `shard/events?kind=joins\|handoffs\|authority&limit=` | `{type:'Collection',kind,total,data}` newest first; kind default `handoffs` else 400; limit `\|\| 200` clamped 1..5000 | SH |
+| 98 | GET | `shard/export.csv` | `text/csv; charset=utf-8`, `shard-capture.csv` | SH |
+| 98 | POST | `shard/rescan` | `{type:'ShardRescan',files,lines,added,skippedDuplicates}`; body and 400/409 as DR | SH |
+| 98 | any | `shard*` while capture is off | 503 `{enabled:false,error:'Shard capture is off (…)'}`; other methods 405 `{error:'method not allowed'}` | SH |
+| 99 | GET | `ledger?from=&to=&system=&locationId=&direction=&kind=&includeNonSuccess=1&limit=&offset=` | `{type:'Collection',total,data:[Row]}`, oldest first, paged from the newest end; limit `intParam` 5000 (1..20000) | LH |
+| 99 | GET | `ledger/summary?from=&to=` | `{type:'LedgerSummary',count,spend,income,net,bySystem}` (Success rows) | LH |
+| 99 | GET | `ledger/stats` | `{type:'LedgerStats',transactions,commodityNamesLearned,pendingUnpaired}` (no `filesIngested`: no per-file cursors in Rust) | LH |
+| 99 | GET | `ledger/export.csv?includeNonSuccess=1` | `text/csv; charset=utf-8`, `ledger.csv` | LH |
+| 99 | POST | `ledger/ingest` | `{type:'LedgerIngest',filesFound,filesScanned,filesSkippedUnchanged:0,transactionsAdded,…stats}`; body and 400/409 as DR | LH |
+| 99 | POST | `ledger/action` `{action:'learnLocation'\|'learnItem',id,display}` | `{type:'LedgerAction',ok:true,action,id}`; id trimmed, display stripped of C0/C1 controls; 400 `id and display required` / `id or display too long` (200 / 120 UTF-16 units) / `unknown action` | LH |
+| 100 | GET | `mining/reference` | the baked reference JSON (gc-ledger `REFERENCE_JSON`) | MC |
+
+Rust implementation (verified by `gc-server/tests/features.rs` with fakes and `gc-app/tests/server_features.rs` end to end):
+- gc-server owns paths, methods, limits, id and body checks and framing (`src/features.rs`); the data comes through the traits `DeathReports`, `ShardCapture`, `LedgerRoutes` and the reference text in `ServerConfig::features`. gc-server does not depend on gc-insights or gc-ledger: `gc_app::assemble` returns `ServerFeeds` (the observers' shared state) and `Runtime::start` turns it into `Features` once gc-core runs (`ServerFeeds::features(core.replayer())`). A server without features leaves these paths to the old fallthrough.
+- Rescan / ingest call gc-core's `Replayer` (`Core::replay`): start, 409 when a replay of that observer already runs (also one started from the screen), then wait up to `RESCAN_WAIT` (5 min) for the end and answer the observer's counts; past that, 202 `{type, running:true}` (new; the JS always waited). A `{path}` body is checked against the live log plus the corpus file list (resolved paths, case-blind on Windows), but the replay covers every known file (idempotent by id).
+- Stricter than the JS: a non-loopback peer gets 401 (`Authentication required …`) on every one of these routes, since this server cannot check a sidecar session; cross-site requests are refused by the server-wide Origin guard (403 `Forbidden origin`, not the JS `cross-origin request refused`), and a body must be `application/json` (415). Filter values longer than 256 characters are cut.
+- Differences in data (inferred harmless for the dashboard, which reads none of them): `current.shard` has no `env`/`index`; `regions` key order follows serde_json (sorted); ledger stats has no `filesIngested`.
+
 ## 3. `GET /services/star-citizen/monitor?limit=N` — exact shape
 
 Dashboard `poll()` (components/Dashboard.js:1320) calls `…/monitor?limit=300` every **2000 ms** (setInterval Dashboard.js:855-858, only while `state.auto` true and not static/visitor). `limit` default 250, hard max 1000 (LL:7806). `newest(arr)=arr.slice(-limit).reverse()` (newest first). Handler LL:7804-7848. Every key below is always present unless noted. 401 only in hosted mode.
@@ -247,5 +277,6 @@ Rows above are route *entries* (a path template or tight group, one row each; mu
 
 - **Local (Rust implements):** rows 1-3, 6-18, 20-24, 27-28, 31-41, 43-49 = see tally below.
 - **Fabric-backed (proxy):** rows 4-5, 19, 29-30, 42, 50-96.
+- **Owner features (local, Wave 2d):** rows 97-100 (section 2.7).
 - **Skip:** 25, 26, 57-android-only parts, 61.
 Tally is stated in the final report (counted from this table; row groupings are coarse — the underlying `if` branches in LL:7576-10640 number ~262 `req.method/pathname` tests).

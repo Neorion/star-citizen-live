@@ -1,5 +1,6 @@
-//! Pure pieces of the fork's ledger routes (`functions/ledgerHttp.js`), for
-//! a later gc-server row. No route is mounted by this crate.
+//! Pure pieces of the fork's ledger routes (`functions/ledgerHttp.js`).
+//! The routes are mounted by gc-server (`features.rs`); the app connects
+//! them to this crate's [`crate::LedgerHandle`] at start.
 //!
 //! JS routes (each also mounted without the `/services/star-citizen`
 //! prefix): `GET /ledger`, `GET /ledger/summary`, `GET /ledger/stats`,
