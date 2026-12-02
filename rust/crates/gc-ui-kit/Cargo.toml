@@ -7,5 +7,14 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Screenshot snapshot tests (need a wgpu adapter; off by default so `cargo test` is headless-safe).
+snapshots = ["egui_kittest/wgpu", "egui_kittest/snapshot"]
+
 [dependencies]
 gc-model.workspace = true
+egui = "0.36"
+
+[dev-dependencies]
+egui_kittest = "0.36"
+eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "accesskit", "wayland", "x11"] }
