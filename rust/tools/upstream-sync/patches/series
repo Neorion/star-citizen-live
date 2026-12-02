@@ -1,0 +1,5 @@
+0001-functions-androidRelaySettings.js.patch
+0002-functions-sidecarHttp.js.patch
+0003-scripts-node.js.patch
+0004-services-LiveRelay.js.patch
+0005-tests-relay-sidecar-mode.test.js.patch

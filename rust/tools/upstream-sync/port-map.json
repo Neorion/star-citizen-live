@@ -1,0 +1,746 @@
+{
+  "about": "How each part of the JS app reaches the Rust build. Read by sync.py to sort an upstream diff. Built from rust/docs/port-specs/*.md (base feature/rsi b9c88e6) and the screens crates as of wave 3. Status values: ported, partial, not-ported, skip (dead code in the JS), web-only (served unchanged to the browser dashboard). Keep it current when a screen or route moves into Rust.",
+  "file_rules": [
+    {
+      "glob": "rust/*",
+      "category": "fork",
+      "note": "Fork-only Rust tree; kept as is by the sync."
+    },
+    {
+      "glob": ".github/workflows/rust.yml",
+      "category": "fork",
+      "note": "Fork-only CI; kept as is by the sync."
+    },
+    {
+      "glob": ".github/workflows/upstream-drift.yml",
+      "category": "fork",
+      "note": "Fork-only CI; kept as is by the sync."
+    },
+    {
+      "glob": "functions/parser.js",
+      "category": "parser",
+      "rust": "gc-parse",
+      "spec": "parse.md",
+      "note": "Game.log line rules; checked line by line against the golden files."
+    },
+    {
+      "glob": "functions/liveFeed.js",
+      "category": "parser",
+      "rust": "gc-parse, gc-core (feed)",
+      "spec": "parse.md"
+    },
+    {
+      "glob": "functions/cumulativeHistory.js",
+      "category": "history",
+      "rust": "gc-store, gc-core",
+      "spec": "store.md",
+      "note": "history.json schema, ids, counts; golden history files."
+    },
+    {
+      "glob": "functions/logCorpus.js",
+      "category": "tail",
+      "rust": "gc-tail, gc-core (corpus routes)",
+      "spec": "tail.md"
+    },
+    {
+      "glob": "functions/locate.js",
+      "category": "tail",
+      "rust": "gc-tail",
+      "spec": "tail.md"
+    },
+    {
+      "glob": "functions/fsBrowser.js",
+      "category": "local-route",
+      "rust": "gc-core (P/fs)",
+      "spec": "server.md row 17"
+    },
+    {
+      "glob": "functions/mapStaticAssets.js",
+      "category": "local-route",
+      "rust": "gc-server (statics.rs)",
+      "spec": "server.md row 3"
+    },
+    {
+      "glob": "functions/isLoopbackRequest.js",
+      "category": "local-route",
+      "rust": "gc-server (guard.rs)",
+      "spec": "server.md section 0"
+    },
+    {
+      "glob": "functions/httpSharedMode.js",
+      "category": "local-route",
+      "rust": "gc-server (bind rules)",
+      "spec": "server.md section 0"
+    },
+    {
+      "glob": "functions/httpRemoteAuth.js",
+      "category": "local-route",
+      "rust": "gc-server (guard.rs)",
+      "spec": "server.md section 0"
+    },
+    {
+      "glob": "services/LiveRelay.js",
+      "category": "liverelay",
+      "rust": "gc-server + gc-core for the log routes; sidecar for the rest",
+      "spec": "server.md",
+      "note": "Split per method and route block, see the LiveRelay section of the report."
+    },
+    {
+      "glob": "services/SnapshotManager.js",
+      "category": "shell",
+      "rust": "gc-capture, gc-server (snapshots)",
+      "spec": "overlay-capture.md"
+    },
+    {
+      "glob": "main.js",
+      "category": "shell",
+      "rust": "gc-app, gc-overlay, gc-capture",
+      "spec": "overlay-capture.md",
+      "note": "Electron shell behaviour; the Rust app re-implements what it needs."
+    },
+    {
+      "glob": "preload*.js",
+      "category": "shell",
+      "rust": "gc-app (no IPC bridge in Rust)",
+      "spec": "overlay-capture.md"
+    },
+    {
+      "glob": "functions/voicePtt*",
+      "category": "shell",
+      "rust": "not ported (voice)",
+      "spec": "overlay-capture.md"
+    },
+    {
+      "glob": "assets/overlay.html",
+      "category": "shell",
+      "rust": "gc-overlay (native); also served as is by gc-server",
+      "spec": "overlay-capture.md"
+    },
+    {
+      "glob": "assets/index.html",
+      "category": "web-asset",
+      "rust": "served as is by gc-server for the browser dashboard"
+    },
+    {
+      "glob": "assets/*",
+      "category": "web-asset",
+      "rust": "served as is (map tiles, scripts) or bundled for the sidecar"
+    },
+    {
+      "glob": "components/*",
+      "category": "ui"
+    },
+    {
+      "glob": "package.json",
+      "category": "packaging",
+      "note": "Node engine and @fabric pins; the installer (rust/tools/installer/bundle.py NODE_VERSION) and rust.yml node-version follow package.json engines."
+    },
+    {
+      "glob": "package-lock.json",
+      "category": "packaging"
+    },
+    {
+      "glob": "scripts/node.js",
+      "category": "sidecar",
+      "note": "Sidecar entry point (also in the fork patch series)."
+    },
+    {
+      "glob": "functions/*",
+      "category": "sidecar"
+    },
+    {
+      "glob": "services/*",
+      "category": "sidecar"
+    },
+    {
+      "glob": "types/*",
+      "category": "sidecar"
+    },
+    {
+      "glob": "settings/*",
+      "category": "sidecar"
+    },
+    {
+      "glob": "contracts/*",
+      "category": "sidecar"
+    },
+    {
+      "glob": "data/*",
+      "category": "sidecar"
+    },
+    {
+      "glob": "scripts/*",
+      "category": "sidecar"
+    },
+    {
+      "glob": "constants.js",
+      "category": "sidecar"
+    },
+    {
+      "glob": "LICENSE",
+      "category": "sidecar"
+    },
+    {
+      "glob": "*",
+      "category": "none",
+      "note": "Docs, tests, Android, deploy, reports, other CI: no effect on the Rust build or the sidecar bundle."
+    }
+  ],
+  "categories": {
+    "fork": "Fork-only, kept by the sync",
+    "parser": "Log parser: Rust port needed (golden check below)",
+    "history": "History store: Rust port needed (golden history files)",
+    "tail": "Log discovery and corpus: Rust port needed",
+    "local-route": "Local HTTP behaviour in gc-server: Rust port needed",
+    "liverelay": "LiveRelay.js: mixed, see the method breakdown",
+    "shell": "Electron shell behaviour: review the Rust app, overlay or capture",
+    "ui": "UI components: native screens to review or port",
+    "web-asset": "Web assets: carried (served as is)",
+    "packaging": "Packaging: carried, but check the installer pins",
+    "sidecar": "Sidecar JS: carried automatically (runs in Node)",
+    "none": "No effect on the Rust build"
+  },
+  "components": {
+    "Account.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/identity.rs",
+      "screen": "account pages",
+      "class": "F",
+      "status": "ported"
+    },
+    "ActiveVoicePanel.js": {
+      "crate": null,
+      "module": null,
+      "screen": "voice panel",
+      "class": "F",
+      "status": "not-ported",
+      "note": "Needs the sidecar WebRTC mesh."
+    },
+    "ActivityHeatmap.js": {
+      "crate": "gc-screens-local",
+      "module": "src/charts.rs",
+      "screen": "home (When you fly)",
+      "class": "L",
+      "status": "ported"
+    },
+    "AppSearch.js": {
+      "crate": "gc-screens-files",
+      "module": "src/search.rs",
+      "screen": "header search",
+      "class": "F",
+      "status": "ported"
+    },
+    "BitcoinWalletPanel.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/wallet.rs",
+      "screen": "wallet",
+      "class": "F",
+      "status": "ported"
+    },
+    "BodyMap.js": {
+      "crate": "gc-screens-places",
+      "module": "src/universe.rs",
+      "screen": "map (body view)",
+      "class": "L",
+      "status": "ported"
+    },
+    "Chat.js": {
+      "crate": "gc-screens-social",
+      "module": "src/chat.rs",
+      "screen": "chat tab",
+      "class": "F",
+      "status": "ported"
+    },
+    "CollectionRecord.js": {
+      "crate": "gc-screens-files",
+      "module": "src/collection_page.rs",
+      "screen": "/collections page",
+      "class": "F",
+      "status": "ported"
+    },
+    "Dashboard.js": {
+      "crate": "gc-app + gc-screens-local",
+      "module": "gc-app/src/shell.rs, gc-screens-local/src/home.rs, src/feed.rs",
+      "screen": "shell, tabs, home, network feed",
+      "class": "L+F",
+      "status": "ported"
+    },
+    "DataSyncStatus.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/identity.rs",
+      "screen": "identity/sync pill",
+      "class": "F",
+      "status": "ported"
+    },
+    "DeliverySync.js": {
+      "crate": "gc-screens-social",
+      "module": "src/chat.rs",
+      "screen": "chat delivery ticks",
+      "class": "F",
+      "status": "ported"
+    },
+    "DiscordChatSettings.js": {
+      "crate": "gc-screens-social",
+      "module": "src/discord.rs",
+      "screen": "chat settings",
+      "class": "F",
+      "status": "ported"
+    },
+    "DocumentExchange.js": {
+      "crate": "gc-screens-files",
+      "module": "src/files_tab.rs",
+      "screen": "files tab",
+      "class": "F",
+      "status": "ported"
+    },
+    "FabricLoginModal.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/identity.rs",
+      "screen": "fabric:// sign-in prompt",
+      "class": "F",
+      "status": "ported"
+    },
+    "FabricMessages.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/network.rs",
+      "screen": "network/messages",
+      "class": "F",
+      "status": "ported"
+    },
+    "FilePage.js": {
+      "crate": "gc-screens-files",
+      "module": "src/file_page.rs",
+      "screen": "/files page",
+      "class": "F",
+      "status": "ported"
+    },
+    "Fleet.js": {
+      "crate": "gc-screens-fleets",
+      "module": "src/fleet.rs",
+      "screen": "fleets tab",
+      "class": "L+F",
+      "status": "ported"
+    },
+    "GalaxyMap.js": {
+      "crate": "gc-screens-places",
+      "module": "src/universe.rs",
+      "screen": "map (galaxy view)",
+      "class": "L",
+      "status": "ported"
+    },
+    "GlobalChatDock.js": {
+      "crate": "gc-screens-social",
+      "module": "src/dock.rs",
+      "screen": "chat-dock",
+      "class": "F",
+      "status": "ported"
+    },
+    "GroupBitcoinPanel.js": {
+      "crate": "gc-screens-social",
+      "module": "src/group_detail.rs",
+      "screen": "group page wallet",
+      "class": "F",
+      "status": "ported"
+    },
+    "GroupComposition.js": {
+      "crate": "gc-screens-social",
+      "module": "src/group_detail.rs",
+      "screen": "group page",
+      "class": "F",
+      "status": "not-ported",
+      "note": "Member ship map not drawn natively (inferred: no Rust code names it)."
+    },
+    "GroupContractSummary.js": {
+      "crate": "gc-screens-social",
+      "module": "src/group_detail.rs",
+      "screen": "group page",
+      "class": "F",
+      "status": "partial",
+      "note": "Inferred from the module; no Rust code names the component."
+    },
+    "GroupFabricInspector.js": {
+      "crate": null,
+      "module": null,
+      "screen": "group page (advanced)",
+      "class": "F",
+      "status": "not-ported"
+    },
+    "GroupOfferModal.js": {
+      "crate": "gc-screens-social",
+      "module": "src/groups.rs",
+      "screen": "groups tab",
+      "class": "F",
+      "status": "ported"
+    },
+    "GroupPage.js": {
+      "crate": "gc-screens-social",
+      "module": "src/group_detail.rs",
+      "screen": "/groups page",
+      "class": "F",
+      "status": "ported"
+    },
+    "Groups.js": {
+      "crate": "gc-screens-social",
+      "module": "src/groups.rs",
+      "screen": "groups tab",
+      "class": "F",
+      "status": "ported"
+    },
+    "Identity.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/identity.rs",
+      "screen": "identity/chip",
+      "class": "F",
+      "status": "ported"
+    },
+    "IdentityNotePanel.js": {
+      "crate": "gc-screens-fleets",
+      "module": "src/profile.rs",
+      "screen": "profile page notes",
+      "class": "F",
+      "status": "ported"
+    },
+    "Interface.js": {
+      "crate": null,
+      "module": null,
+      "screen": null,
+      "class": null,
+      "status": "skip",
+      "note": "Dead in the JS (screens.md 2.1)."
+    },
+    "Library.js": {
+      "crate": "gc-screens-local",
+      "module": "src/library.rs",
+      "screen": "library",
+      "class": "L",
+      "status": "ported"
+    },
+    "LinkedDevices.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/identity.rs, src/settings.rs",
+      "screen": "account devices",
+      "class": "F",
+      "status": "ported"
+    },
+    "LocalGroups.js": {
+      "crate": "gc-screens-social",
+      "module": "src/local_groups.rs",
+      "screen": "groups tab (local tags)",
+      "class": "F",
+      "status": "ported"
+    },
+    "LocationPage.js": {
+      "crate": "gc-screens-places",
+      "module": "src/location_page.rs",
+      "screen": "/locations page",
+      "class": "L",
+      "status": "ported"
+    },
+    "LocationPicker.js": {
+      "crate": "gc-screens-places",
+      "module": "src/picker.rs",
+      "screen": "location picker",
+      "class": "L",
+      "status": "ported"
+    },
+    "LogBrowser.js": {
+      "crate": "gc-screens-local",
+      "module": "src/logs.rs",
+      "screen": "my logs",
+      "class": "L",
+      "status": "ported"
+    },
+    "MapPage.js": {
+      "crate": "gc-screens-places",
+      "module": "src/map_page.rs",
+      "screen": "map tab",
+      "class": "L",
+      "status": "ported"
+    },
+    "MasterSeedWizard.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/onboarding.rs",
+      "screen": "identity/onboarding",
+      "class": "F",
+      "status": "ported"
+    },
+    "MissionBroadcastBanner.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/notifications.rs",
+      "screen": "notifications/broadcasts",
+      "class": "F",
+      "status": "ported"
+    },
+    "MissionHome.js": {
+      "crate": null,
+      "module": null,
+      "screen": null,
+      "class": null,
+      "status": "skip",
+      "note": "Dead in the JS (screens.md 2.1)."
+    },
+    "MissionOutcomesChart.js": {
+      "crate": "gc-screens-local",
+      "module": "src/charts.rs",
+      "screen": "home (missions)",
+      "class": "L",
+      "status": "ported"
+    },
+    "MissionPage.js": {
+      "crate": "gc-screens-social",
+      "module": "src/contracts.rs",
+      "screen": "contracts board page",
+      "class": "F",
+      "status": "ported"
+    },
+    "Missions.js": {
+      "crate": "gc-screens-social",
+      "module": "src/contracts.rs",
+      "screen": "contracts board",
+      "class": "F",
+      "status": "ported"
+    },
+    "Notifications.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/notifications.rs",
+      "screen": "notifications/bell",
+      "class": "F",
+      "status": "ported"
+    },
+    "OfflineNotice.js": {
+      "crate": "gc-screen",
+      "module": "src/lib.rs (Gates)",
+      "screen": "offline gate",
+      "class": "L",
+      "status": "partial",
+      "note": "The Rust shell hides tabs offline; no separate notice screen."
+    },
+    "Onboarding.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/onboarding.rs",
+      "screen": "identity/onboarding",
+      "class": "F",
+      "status": "ported"
+    },
+    "Peers.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/network.rs",
+      "screen": "network/peers",
+      "class": "F",
+      "status": "ported"
+    },
+    "ProfilePage.js": {
+      "crate": "gc-screens-fleets",
+      "module": "src/profile.rs",
+      "screen": "/profiles page",
+      "class": "F",
+      "status": "ported"
+    },
+    "PubkeyEmoji.js": {
+      "crate": null,
+      "module": null,
+      "screen": "helper",
+      "class": "L",
+      "status": "not-ported",
+      "note": "Emoji fingerprint helper; inferred not drawn natively."
+    },
+    "QrScanOverlay.js": {
+      "crate": null,
+      "module": null,
+      "screen": "QR scan",
+      "class": "F",
+      "status": "not-ported",
+      "note": "identity.rs says adding a device by QR is not in the app yet."
+    },
+    "RegisterEventLog.js": {
+      "crate": "gc-screens-social",
+      "module": "src/contracts.rs",
+      "screen": "contracts board page",
+      "class": "F",
+      "status": "ported"
+    },
+    "Settings.js": {
+      "crate": "gc-app + gc-screens-identity",
+      "module": "gc-app/src/settings.rs, gc-screens-identity/src/settings.rs",
+      "screen": "settings",
+      "class": "L+F",
+      "status": "ported"
+    },
+    "ShipPicker.js": {
+      "crate": "gc-screens-fleets",
+      "module": "src/ship_picker.rs",
+      "screen": "ship picker",
+      "class": "L",
+      "status": "ported"
+    },
+    "SiteLogin.js": {
+      "crate": null,
+      "module": null,
+      "screen": "hosted site login",
+      "class": "F",
+      "status": "web-only",
+      "note": "Browser build only (Passport popup); the native app signs in through fabric:// in identity.rs."
+    },
+    "StarCitizenHome.js": {
+      "crate": null,
+      "module": null,
+      "screen": null,
+      "class": null,
+      "status": "skip",
+      "note": "Dead in the JS (screens.md 2.1)."
+    },
+    "StarMap.js": {
+      "crate": "gc-screens-places",
+      "module": "src/universe.rs",
+      "screen": "map (system view)",
+      "class": "L",
+      "status": "ported"
+    },
+    "UniverseExplorer.js": {
+      "crate": "gc-screens-places",
+      "module": "src/universe.rs",
+      "screen": "map (3D)",
+      "class": "L",
+      "status": "not-ported",
+      "note": "Deferred (gc-screens-places lib.rs)."
+    },
+    "UniverseMap.js": {
+      "crate": "gc-screens-places",
+      "module": "src/universe.rs, src/map_page.rs",
+      "screen": "map tab",
+      "class": "L",
+      "status": "ported"
+    },
+    "VoiceSettingsPanel.js": {
+      "crate": null,
+      "module": null,
+      "screen": "settings voice",
+      "class": "F",
+      "status": "not-ported"
+    },
+    "Wallet.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/wallet.rs",
+      "screen": "wallet",
+      "class": "F",
+      "status": "ported"
+    },
+    "WalletConstruct.js": {
+      "crate": null,
+      "module": null,
+      "screen": "/wallet/construct",
+      "class": "F",
+      "status": "not-ported",
+      "note": "Served to the browser dashboard; no native page (inferred)."
+    }
+  },
+  "rust_native_routes": {
+    "about": "Routes gc-server answers itself (crates/gc-server/src/routes.rs, features.rs, statics.rs). Every other path is passed through to the sidecar. P = /services/star-citizen.",
+    "log": [
+      "P",
+      "P/monitor",
+      "P/feed",
+      "P/rules",
+      "P/missiongroups",
+      "P/combat",
+      "P/analytics",
+      "P/corpus",
+      "P/corpus/sync",
+      "P/corpus/import",
+      "P/corpus/remove",
+      "P/fs",
+      "P/activity-tree",
+      "P/loginfo",
+      "P/logslice",
+      "P/reparse",
+      "P/snapshots",
+      "P/snapshots/:id/image",
+      "P/activities",
+      "P/players",
+      "P/logins",
+      "P/vehicles",
+      "P/kills",
+      "P/incaps",
+      "P/deaths",
+      "P/missionlog",
+      "P/notifications",
+      "P/messages"
+    ],
+    "rust_only": [
+      "P/events/stream"
+    ],
+    "fork_features": [
+      "P/deathreports",
+      "P/deathreports/*",
+      "P/shard",
+      "P/shard/*",
+      "P/ledger",
+      "P/ledger/*",
+      "P/mining/reference"
+    ],
+    "statics": [
+      "/",
+      "P/ui",
+      "/groups",
+      "/groups/:id",
+      "/profiles",
+      "/profiles/:id",
+      "/missions",
+      "/missions/:id",
+      "/collections",
+      "/collections/:id/:id",
+      "/files",
+      "/files/:id",
+      "/locations",
+      "/locations/:id",
+      "/wallet/construct",
+      "/overlay",
+      "/overlay.html",
+      "/assets/map/*",
+      "/assets/scripts/universe-explorer.js",
+      "/sessions"
+    ],
+    "degraded_when_sidecar_down": [
+      "/settings",
+      "/overlay/primary-group",
+      "P/overlay/primary-group",
+      "/services/peering"
+    ],
+    "sidecar_only": [
+      "P/sidecar/shutdown",
+      "P/sidecar/health",
+      "P/ingest/lines",
+      "P/identity/session",
+      "/identity/session",
+      "P/identity/derive",
+      "P/identity/sign",
+      "P/fabric-login/open",
+      "P/fabric-login/resolve"
+    ]
+  },
+  "liverelay_native_methods": {
+    "about": "LiveRelay.js methods whose behaviour the Rust log engine (gc-core, gc-store, gc-tail, gc-server) re-implements. A change inside one of them needs a Rust port review. _handle hunks are attributed to the nearest route above them instead.",
+    "methods": [
+      "handleLogChange",
+      "_logInfo",
+      "_runReparse",
+      "_liveFeedSnapshot",
+      "_historyFile",
+      "_loadHistory",
+      "_markHistoryDirty",
+      "_flushHistory",
+      "_syncCumulativeHistory",
+      "_corpusDirs",
+      "_corpusFiles",
+      "_importCorpus",
+      "_discoverCorpusFileList",
+      "_corpusStatus",
+      "_applyHistoryEvent",
+      "_analyticsDataset",
+      "_formatMissionGroup",
+      "_missionGroupsSnapshot",
+      "_sessionCounts",
+      "missionStats"
+    ]
+  }
+}

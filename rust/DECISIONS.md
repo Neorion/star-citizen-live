@@ -4,6 +4,47 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-02 How upstream features flow in** (Neo: "This will need to
+  consume features from upstream from the master branch. We must ensure
+  that's possible even if it requires rework before it can work with the
+  rust build.")
+  - By tree sync, not by merge. `rust/tools/upstream-sync/sync.py sync <ref>`
+    builds a local branch whose non-Rust files are exactly the upstream ref's
+    tree, re-applies the fork's JS sidecar delta from a patch series
+    (`rust/tools/upstream-sync/patches/`, one patch per file), keeps `rust/`
+    and the fork's workflows, and records the upstream commit in
+    `rust/UPSTREAM.md` so the next sync diffs from it. This works without
+    shared git history (verified against `master`, which has none with our
+    base). Nothing is pushed or merged by the tool; a sync branch is merged
+    into `rust-rebuild` only after the gate passes and Neo agrees.
+  - What is carried automatically: everything the Node sidecar runs
+    (Fabric, Passport, catalogs, groups, wallet, chat: the JS under
+    `functions/`, `services/`, `types/` and the rest) and the web assets
+    gc-server serves as is. What needs Rust work: changes to the log parser,
+    history store, log discovery, the log routes gc-server answers itself,
+    Electron shell behaviour, and the native screens. The report sorts every
+    changed file with `port-map.json`, compares the new JS parser with the
+    Rust parser line by line on the golden fixtures, lists added and removed
+    routes and the Rust screens that call a removed one, and runs the sidecar
+    Node test and `cargo test --workspace` on the synced tree.
+  - The fork's own JS stays inside the patch series. After changing it, run
+    `sync.py export-patches`; the `upstream-drift` workflow fails when the
+    series is stale.
+  - `upstream-drift` (`.github/workflows/upstream-drift.yml`, weekly and on
+    demand) runs the report against upstream `master`, read-only, and keeps
+    it as a workflow artifact. Its own workflow file, so the schedule does
+    not start the build, installer and performance jobs.
+  - **Today `master` is older than our base** (master be749d8, 2026-08-12;
+    base `feature/rsi` b9c88e6, 2026-10-13; verified). Syncing to it would
+    remove features, not add them (519 files deleted, 70 routes gone, 3 of 5
+    patches conflict). The path is in place and the weekly report will show
+    when `master` moves past our base. The newest upstream work is on
+    `feature/passport`; what syncing to it costs is in
+    `rust/docs/upstream/feature-passport.md` (parser unchanged; sidecar
+    patch, identity and group-wallet screens, Node 26 and a lock file that
+    `npm ci` rejects).
+  - Open for Neo: sync to `feature/passport` now, or wait until upstream
+    merges it into `master`? (Eric may be the one to ask about merging.)
 - **2026-12-02 Passport and the Fabric screens ship in v1** (Neo: "as long
   as we can continue to leverage fabric from the master branch then yes go
   ahead"). They run through the Node sidecar, so they move into Wave 2.

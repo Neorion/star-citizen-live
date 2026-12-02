@@ -1,0 +1,79 @@
+name: upstream-drift
+
+# Weekly (and on demand): what would it take to sync the Rust rebuild to
+# upstream GoonCitizen master? Runs rust/tools/upstream-sync/sync.py in dry-run
+# mode and keeps the Markdown report as a workflow artifact. Read-only: the
+# upstream repo is fetched anonymously, nothing is pushed, merged, tagged or
+# published, and no branch is left behind. Kept in its own workflow so the
+# schedule does not start the build, installer and performance jobs in rust.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Upstream branch to compare (GoonCitizen/star-citizen-live)'
+        required: false
+        default: 'master'
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  upstream-drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      UPSTREAM_URL: https://github.com/GoonCitizen/star-citizen-live.git
+      UPSTREAM_REF: ${{ github.event.inputs.ref || 'master' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: the patch series is diffed against the upstream base
+          # commit recorded in rust/UPSTREAM.md.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: upstream-drift
+      - name: Fetch upstream (read-only, anonymous)
+        run: |
+          case "$UPSTREAM_REF" in *[!A-Za-z0-9._/-]*|'') echo "bad ref"; exit 1;; esac
+          base=$(sed -n 's/^commit: \([0-9a-f]\{40\}\)$/\1/p' rust/UPSTREAM.md)
+          git fetch --no-tags "$UPSTREAM_URL" "+refs/heads/$UPSTREAM_REF:refs/remotes/upstream/$UPSTREAM_REF"
+          # The recorded base must be present to diff from; fetch it if the
+          # fork's history does not already hold it.
+          git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags "$UPSTREAM_URL" "$base"
+      - name: Patch series matches the branch
+        id: patches
+        continue-on-error: true
+        run: python3 rust/tools/upstream-sync/sync.py check-patches
+      - name: Dry-run sync and report
+        run: |
+          mkdir -p "$RUNNER_TEMP/upstream-drift"
+          python3 rust/tools/upstream-sync/sync.py sync "upstream/$UPSTREAM_REF" \
+            --label "$UPSTREAM_REF" --dry-run --npm-ci \
+            --cargo-target-dir rust/target \
+            --report "$RUNNER_TEMP/upstream-drift/upstream-$(echo "$UPSTREAM_REF" | tr '/' '-').md"
+          cat "$RUNNER_TEMP"/upstream-drift/*.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-drift-${{ github.run_id }}
+          path: ${{ runner.temp }}/upstream-drift/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Stale patch series
+        if: steps.patches.outcome == 'failure'
+        run: |
+          echo "rust/tools/upstream-sync/patches is stale: run sync.py export-patches and commit." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
