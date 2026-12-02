@@ -9,3 +9,10 @@ publish.workspace = true
 
 [dependencies]
 gc-model.workspace = true
+
+[dev-dependencies]
+gc-parse = { path = "../gc-parse" }
+gc-tail = { path = "../gc-tail" }
+gc-store = { path = "../gc-store" }
+serde_json.workspace = true
+tempfile = "3"

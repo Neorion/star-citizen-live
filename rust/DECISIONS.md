@@ -34,6 +34,21 @@ Newest first. "Open" items wait for Neo.
 - **2026-12-02 Ids.** Record ids stay bit-exact with the JS `idFor` (sha256,
   first 32 hex chars). Verified for every record type in the golden files.
 
+## Wave 1 notes (2026-12-02)
+
+- gc-parse ports the 55 base rules; only `mission:notification` needs
+  `fancy-regex` (lookahead). Owner-feature parsers (death report, ledger,
+  shard capture, mining) are a follow-up.
+- gc-tail checks fixed drives only on Windows and never walks whole drives;
+  the live tail keeps a 700 ms metadata-only check behind file-system events.
+- gc-store writes rows, heat, counters and the file cursor in one SQLite
+  transaction; a batch must start at the stored cursor. rusqlite is pinned to
+  0.37 to keep Rust 1.85 support.
+- gc-ui-kit bundles Inter, Archivo and Geist Mono (SIL Open Font License) and
+  credits ArtCraft (MIT or Apache-2.0). Screenshot snapshots need a GPU and
+  are behind the `snapshots` feature; generate them on a PC with
+  `UPDATE_SNAPSHOTS=1 cargo test -p gc-ui-kit --features snapshots`.
+
 ## Open
 
 1. (Decided 2026-12-02: yes, see above.)
@@ -47,6 +62,16 @@ Newest first. "Open" items wait for Neo.
 5. **Wallet and documents in v1?** They depend on the sidecar mode above.
 6. **Who holds the signing key** for the sidecar's Fabric identity, and should
    the sidecar accept inbound Fabric connections or only dial out?
+8. **Heat across daylight saving.** The JS buckets heat in local time line by
+   line; gc-store uses one offset per batch, so old archives that cross a
+   clock change differ slightly. Recommendation: switch heat to UTC on
+   purpose and convert when drawing.
+9. **Rotated live log counted twice.** When `Game.log` rotates into
+   `logbackups`, the JS counts its heat and session again. Fix in Wave 2 by
+   matching the backup to the live file's identity before ingesting.
+10. **Status colours and overlay opacity** chosen by the design-kit agent
+   (friendly teal, crimestat orange-red, overlay about 45% opaque versus 22%
+   today) need Neo's eye on a screenshot.
 7. **@fabric packages.** The pinned git commits must stay fetchable for the
    sidecar build; confirm with Eric.
 

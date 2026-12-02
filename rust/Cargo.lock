@@ -1287,6 +1287,11 @@ name = "gc-app"
 version = "0.1.0"
 dependencies = [
  "gc-model",
+ "gc-parse",
+ "gc-store",
+ "gc-tail",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
