@@ -1541,6 +1541,7 @@ dependencies = [
  "gc-core",
  "gc-model",
  "gc-screen",
+ "gc-ui-kit",
  "serde",
  "serde_json",
  "tempfile",
