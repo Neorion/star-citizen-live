@@ -81,8 +81,10 @@ lines update the relay but nothing is uplinked.
 ## gc-bridge
 
 - `Sidecar::start(config, on_status)`: finds Node (`config.node`,
-  `GC_SIDECAR_NODE`, `PATH`) and the app tree (`config.app_dir`,
-  `GC_SIDECAR_APP_DIR`, nearest ancestor holding `scripts/node.js`), makes
+  `GC_SIDECAR_NODE`, the bundled `node/node.exe` next to the exe, `PATH`)
+  and the app tree (`config.app_dir`, `GC_SIDECAR_APP_DIR`, nearest
+  ancestor holding `scripts/node.js` itself or in its `app/` folder, which
+  is the installed layout), makes
   the token, spawns at low priority (nice 10; `BELOW_NORMAL_PRIORITY_CLASS`
   and `CREATE_NO_WINDOW` on Windows), blocks until healthy. A background
   thread health-checks it, restarts it with backoff after a crash or a hang,
@@ -101,6 +103,15 @@ lines update the relay but nothing is uplinked.
   `X-Sidecar-Token: Sidecar::token()` (stable across restarts; read the URL
   per use since a restart may move the port). It should drop any incoming
   `X-Sidecar-Token` and `Origin` headers before forwarding.
+
+## Installed layout and self-check
+
+The MSI (`rust/tools/installer/`, CI job `windows-msi`) installs
+`gc-app.exe`, `node/node.exe` and `app/` (the JS tree with production
+`node_modules`) side by side, so no environment variable is needed.
+`gc-app --self-check` reports what was found and starts and stops the
+sidecar once (Fabric off, temporary data folder); on Windows redirect its
+output (`gc-app.exe --self-check > check.txt`).
 
 ## Tests
 

@@ -19,8 +19,9 @@
 //! `GC_MAP_ASSETS_DIR` (the `assets/map` folder itself), then
 //! `GC_SIDECAR_APP_DIR` + `assets/map`, then the nearest ancestor of the
 //! executable or of the working directory that holds
-//! `assets/map/manifest.json`. That this finds the folder in an installed
-//! app is inferred (the installer layout is Wave 3).
+//! `assets/map/manifest.json`, itself or in its `app` folder (the installed
+//! layout: `<install>/app/assets/map`, unit-tested here; a real install is
+//! exercised by the `windows-msi` CI job's self-check).
 
 use crate::model::safe_tile;
 use crate::util::Load;
@@ -138,11 +139,20 @@ fn find_root() -> Option<PathBuf> {
             .and_then(|p| p.parent().map(Path::to_path_buf)),
         std::env::current_dir().ok(),
     ];
-    for start in starts.into_iter().flatten() {
+    find_in_ancestors(starts.into_iter().flatten())
+}
+
+/// The nearest ancestor of each start holding `assets/map/manifest.json`,
+/// itself or in its `app` folder (the installed layout, gc-bridge's
+/// `BUNDLED_APP_DIR`: `<install>/app/assets/map`).
+fn find_in_ancestors(starts: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    for start in starts {
         for dir in start.ancestors() {
-            let m = dir.join("assets").join("map");
-            if has_manifest(&m) {
-                return Some(m);
+            for base in [dir.to_path_buf(), dir.join("app")] {
+                let m = base.join("assets").join("map");
+                if has_manifest(&m) {
+                    return Some(m);
+                }
             }
         }
     }
@@ -264,4 +274,37 @@ pub fn decode_png(path: &Path, max: u32) -> Option<ColorImage> {
         [rgba.width() as usize, rgba.height() as usize],
         rgba.as_raw(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), b"{}").unwrap();
+    }
+
+    #[test]
+    fn finds_map_assets_in_the_installed_layout() {
+        // <install>/gc-app.exe and <install>/app/assets/map/manifest.json
+        let tmp = tempfile::tempdir().unwrap();
+        let install = tmp.path().join("GoonCitizen-rs");
+        std::fs::create_dir_all(&install).unwrap();
+        assert_eq!(find_in_ancestors([install.clone()]), None);
+        let m = install.join("app").join("assets").join("map");
+        manifest(&m);
+        assert_eq!(find_in_ancestors([install]), Some(m));
+    }
+
+    #[test]
+    fn finds_map_assets_above_the_exe_in_a_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let m = repo.join("assets").join("map");
+        manifest(&m);
+        let exe_dir = repo.join("rust").join("target").join("debug");
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        assert_eq!(find_in_ancestors([exe_dir]), Some(m));
+    }
 }

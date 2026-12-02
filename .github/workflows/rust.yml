@@ -64,6 +64,109 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows-msi:
+    # Per-user MSI of gc-app with the Node sidecar bundled (official Node.js
+    # runtime, the app's JS files, npm ci --omit=dev node_modules with the
+    # @fabric packages exactly as pinned). Built, installed silently on the
+    # runner, self-checked, uninstalled, then kept as a workflow artifact.
+    # Unsigned; nothing is published. Details: rust/tools/installer/.
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      WIX_VERSION: '5.0.2'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Work folders
+        run: |
+          "STAGE=$env:RUNNER_TEMP\gc-stage" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "OLD_STAGE=$env:RUNNER_TEMP\gc-stage-old" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "OUT=$env:RUNNER_TEMP\gc-msi" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # npm for `npm ci` only; the runtime in the MSI is the pinned official
+      # zip (bundle.py), the same version as package.json "engines".
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+      - name: Check the installer scripts parse
+        run: |
+          $errs = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\rust\tools\installer\test-msi.ps1", [ref]$null, [ref]$errs) | Out-Null
+          if ($errs) { $errs | ForEach-Object { Write-Error $_.Message }; exit 1 }
+          python -m py_compile rust/tools/installer/bundle.py
+      - name: Build release exe
+        working-directory: rust
+        run: cargo build --release -p gc-app
+      - name: Assemble the bundle (Node, app files, npm ci --omit=dev)
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python rust/tools/installer/bundle.py assemble --repo . --exe rust/target/release/gc-app.exe --stage "$env:STAGE"
+      - name: Install WiX
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet tool install --global wix --version $env:WIX_VERSION
+          $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+          $tools | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & (Join-Path $tools 'wix.exe') --version
+      - name: Build the MSI
+        id: msi
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force -Path "$env:OUT\old" | Out-Null
+          $version = (python rust/tools/installer/bundle.py version --manifest-path rust/Cargo.toml).Trim()
+          $msi = Join-Path $env:OUT "GoonCitizen-rs-$version-x64.msi"
+          python rust/tools/installer/bundle.py wxs --stage "$env:STAGE" --out "$env:OUT\bundle.wxs"
+          wix build -arch x64 -d "Version=$version" -d "StageDir=$env:STAGE" -d "IconFile=$PWD\assets\icon.ico" `
+            -o $msi rust/tools/installer/gc-app.wxs "$env:OUT\bundle.wxs"
+          # An older build with the same UpgradeCode, to test upgrade in place.
+          New-Item -ItemType Directory -Force -Path "$env:OLD_STAGE\app" | Out-Null
+          Copy-Item "$env:STAGE\gc-app.exe" "$env:OLD_STAGE\gc-app.exe"
+          Set-Content -LiteralPath "$env:OLD_STAGE\app\old-only.txt" -Value 'only in the older version'
+          python rust/tools/installer/bundle.py wxs --stage "$env:OLD_STAGE" --out "$env:OUT\old.wxs"
+          wix build -arch x64 -d "Version=0.0.1" -d "StageDir=$env:OLD_STAGE" -d "IconFile=$PWD\assets\icon.ico" `
+            -o "$env:OUT\old\GoonCitizen-rs-0.0.1-x64.msi" rust/tools/installer/gc-app.wxs "$env:OUT\old.wxs"
+          $mb = [math]::Round((Get-Item $msi).Length / 1MB, 1)
+          "Installer: $(Split-Path -Leaf $msi), $mb MB" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          "version=$version" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          "msi=$msi" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+      - name: ICE validation (informational)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          wix msi validate "${{ steps.msi.outputs.msi }}"
+      - name: Install, self-check, uninstall
+        run: >
+          ./rust/tools/installer/test-msi.ps1
+          -Msi "${{ steps.msi.outputs.msi }}"
+          -OldMsi "$env:OUT\old\GoonCitizen-rs-0.0.1-x64.msi"
+          -Version "${{ steps.msi.outputs.version }}"
+          -StageDir "$env:STAGE"
+          -LogDir "$env:OUT\logs"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GoonCitizen-rs-msi-${{ github.sha }}
+          path: ${{ steps.msi.outputs.msi }}
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: GoonCitizen-rs-msi-logs-${{ github.sha }}
+          path: ${{ runner.temp }}/gc-msi/logs
+          if-no-files-found: ignore
+          retention-days: 7
+
   golden-fresh:
     # The golden files must be exactly what the current JS produces.
     runs-on: ubuntu-latest

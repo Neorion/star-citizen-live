@@ -202,6 +202,80 @@ Newest first. "Open" items wait for Neo.
 7. **@fabric packages.** The pinned git commits must stay fetchable for the
    sidecar build; confirm with Eric.
 
+## Wave 3 installer notes (2026-12-02)
+
+- **Tool: WiX Toolset v5.0.2**, installed in CI with
+  `dotnet tool install --global wix --version 5.0.2` (the .NET SDK is on
+  `windows-latest`; no MSI or Chocolatey step). Why: per-user MSIs need
+  hand-written components (HKCU key paths, RemoveFolder) that cargo-wix's
+  template does not give, and cargo-wix drives WiX v3 (candle and light),
+  which is no longer on the newest runner images (inferred from the
+  cargo-wix docs as remembered, not re-checked). v5 over v6/v7: v5 is under the MS-RL
+  licence alone; v7 needs an explicit acceptance of the Open Source
+  Maintenance Fee EULA in CI (FireGiant's v7 notes; for v6, inferred, not
+  read). v5 is out of community support, so moving to v6+ is a later
+  call for Neo. Source: `rust/tools/installer/gc-app.wxs`.
+- **Package:** `Scope="perUser"` (no elevation; summary word count bit 8),
+  installs to `%LOCALAPPDATA%\Programs\GoonCitizen-rs`, one Start menu
+  shortcut, no Run key or Startup shortcut. UpgradeCode
+  `FB3D6B1D-B674-4789-9AD0-81273C73639D` is fixed for good: every later
+  MSI removes the older one first (major upgrade scheduled
+  `afterInstallValidate`, same-version rebuilds included), so Apps keeps
+  one entry. Version: gc-app's Cargo version, which must stay plain
+  `x.y.z` (bundle.py refuses pre-release versions). Unsigned.
+- **Uninstall keeps the data folder** (`%APPDATA%\GoonCitizen-rs`): the
+  package never contains it. There is no "also delete my data" box: an MSI
+  removed from Settings > Apps shows no dialog. Neo may want one later
+  (a small uninstall-only custom action or a button in the app).
+- **Layout next to the exe:** `node\node.exe` (+ LICENSE) and `app\`
+  (the JS tree and its `node_modules`). gc-bridge looks for
+  `<exe dir>\node\node.exe` after `GC_SIDECAR_NODE` and before `PATH`,
+  and `locate_app_dir` accepts an ancestor's `app` folder; gc-screens-places
+  finds `app\assets\map` the same way. Unit-tested on Linux.
+- **Node runtime:** official `node-v24.15.0-win-x64.zip` (the exact
+  `engines` version), checked against a sha256 pinned in `bundle.py` and
+  against the release's SHASUMS256.txt (verified, including a tampered
+  zip and a mismatching list being refused). Only `node.exe` and LICENSE
+  are kept.
+- **App files:** taken from `git ls-files` for package.json and its lock,
+  LICENSE, constants.js, `settings/local.js` and `example.js` (not
+  `auth.txt`), and the folders scripts, services, functions, types,
+  components, contracts, data, assets. Chosen by tracing the sidecar's
+  requires and file reads over its routes plus a static scan of relative
+  requires (only an unused browser component points outside).
+- **node_modules:** `npm ci --omit=dev --allow-git=all` against the
+  committed lock, nothing deleted afterwards, @fabric packages untouched;
+  bundle.py checks each @fabric package is installed at the commit the
+  lock pins, and fails with a pointer to open item 7 if the git pins
+  cannot be fetched. Measured on Linux (same lock): 1,042 packages,
+  about 43,300 files in 4,500 folders, 930 MB, longest path 157 characters
+  (limit checked: 185). Size, inferred from gzip: an MSI around 250 MB.
+- **`gc-app --version` / `--self-check`:** print and exit, no window. The
+  self-check finds Node and the app folder, the four @fabric packages, the
+  web assets and map manifest, then starts the sidecar with Fabric off in
+  a temporary folder, reads its health and stops it. Verified on Linux
+  from an assembled bundle (bundled Node found with no node on `PATH`;
+  sidecar healthy, stopped, nothing left running, nothing written into
+  the app folder) and a failing run with node_modules removed.
+- **CI job `windows-msi`:** builds the exe, the bundle and the MSI, plus a
+  tiny 0.0.1 MSI with the same UpgradeCode; installs both silently in that
+  order, checks the upgrade, files (installed set equals staged set),
+  shortcut, HKCU-only registration, no login entry, runs `--version` and
+  `--self-check` from the install, uninstalls and checks removal and that
+  the data folder stays. ICE validation runs but does not fail the job.
+  Uploads the MSI as an artifact (14 days). Not run yet: written only;
+  everything Windows-specific in it is inferred until the first run.
+- **Open for the lead/Neo:**
+  - `@choreruiz/capacitor-node-js` (Android only, 362 MB, about 100 MB of
+    the MSI) is a production dependency in package.json, so npm installs it
+    and the MSI ships it. The Electron build excluded it. Moving it to
+    `optionalDependencies` or dropping it from the desktop bundle needs a
+    decision.
+  - Node 24.15.0 matches `engines` but is not the newest 24.x
+    (24.22.3 was a security release, 24.23.0 is current); bumping is a
+    two-line change in bundle.py once Fabric's engines allow it.
+  - Code signing (later, with Neo's decision).
+
 ## Wave 2d notes (2026-12-02)
 
 - **Merged:** gc-screens-fleets (Fleets tab, `ShipPicker`, `/profiles/<pk>`),

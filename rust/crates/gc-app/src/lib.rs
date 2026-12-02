@@ -12,6 +12,7 @@
 
 pub mod overlay_view;
 pub mod runtime;
+pub mod self_check;
 pub mod server_feeds;
 pub mod settings;
 pub mod shell;
