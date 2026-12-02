@@ -755,3 +755,29 @@ fn snapshots_list_delete_image() {
     h.shutdown();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn sidecar_can_be_set_after_start() {
+    let (h, _) = start(ServerConfig::default());
+    let a = h.addr();
+    assert_eq!(request(a, "GET", "/teapot", &[], "").status, 503);
+    let sc = start_sidecar();
+    h.set_sidecar(Some(SidecarConfig {
+        base_url: format!("http://{sc}"),
+        token: Some("late-token".into()),
+    }))
+    .unwrap();
+    let r = request(a, "GET", "/teapot", &[], "");
+    assert_eq!(r.status, 418);
+    let r = request(a, "GET", "/peers", &[], "");
+    assert_eq!(r.json()["token"], "late-token");
+    assert!(h
+        .set_sidecar(Some(SidecarConfig {
+            base_url: "https://nope".into(),
+            token: None,
+        }))
+        .is_err());
+    h.set_sidecar(None).unwrap();
+    assert_eq!(request(a, "GET", "/teapot", &[], "").status, 503);
+    h.shutdown();
+}

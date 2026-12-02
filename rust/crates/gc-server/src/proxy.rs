@@ -18,6 +18,7 @@ pub fn new_client() -> SidecarClient {
     Client::builder(TokioExecutor::new()).build(c)
 }
 
+#[derive(Clone)]
 pub struct Sidecar {
     /// `host:port`.
     pub authority: String,

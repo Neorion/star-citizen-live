@@ -36,7 +36,7 @@ use serde_json::Value;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 /// Port spec this crate implements, relative to `rust/`.
@@ -91,7 +91,9 @@ impl Default for ServerConfig {
 pub(crate) struct AppState {
     pub api: Arc<dyn LocalApi>,
     pub guard: guard::Guard,
-    pub sidecar: Option<proxy::Sidecar>,
+    /// Swappable: the sidecar may start after the server, or move ports
+    /// after a restart ([`ServerHandle::set_sidecar`]).
+    pub sidecar: Arc<RwLock<Option<proxy::Sidecar>>>,
     pub client: proxy::SidecarClient,
     pub snapshots_dir: Option<PathBuf>,
     pub max_body: usize,
@@ -121,28 +123,8 @@ impl Server {
                 "refusing to bind a non-loopback address without allow_non_loopback",
             ));
         }
-        let sidecar = match &config.sidecar {
-            None => None,
-            Some(s) => {
-                let rest = s.base_url.strip_prefix("http://").ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "sidecar base_url must be http://",
-                    )
-                })?;
-                let authority = rest.trim_end_matches('/');
-                if authority.is_empty() || authority.contains('/') {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "sidecar base_url must be http://host:port",
-                    ));
-                }
-                Some(proxy::Sidecar {
-                    authority: authority.to_string(),
-                    token: s.token.clone(),
-                })
-            }
-        };
+        let sidecar = Arc::new(RwLock::new(parse_sidecar(config.sidecar.as_ref())?));
+        let sidecar_slot = Arc::clone(&sidecar);
         let (listener, addr) = bind(&config)?;
         listener.set_nonblocking(true)?;
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -194,6 +176,7 @@ impl Server {
         match ready_rx.recv() {
             Ok(Ok(())) => Ok(ServerHandle {
                 addr,
+                sidecar: sidecar_slot,
                 stop: stop_tx,
                 join: Some(join),
             }),
@@ -201,6 +184,27 @@ impl Server {
             Err(_) => Err(io::Error::other("server thread exited during start")),
         }
     }
+}
+
+fn parse_sidecar(s: Option<&SidecarConfig>) -> io::Result<Option<proxy::Sidecar>> {
+    let Some(s) = s else { return Ok(None) };
+    let rest = s.base_url.strip_prefix("http://").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "sidecar base_url must be http://",
+        )
+    })?;
+    let authority = rest.trim_end_matches('/');
+    if authority.is_empty() || authority.contains('/') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "sidecar base_url must be http://host:port",
+        ));
+    }
+    Ok(Some(proxy::Sidecar {
+        authority: authority.to_string(),
+        token: s.token.clone(),
+    }))
 }
 
 fn bind(config: &ServerConfig) -> io::Result<(TcpListener, SocketAddr)> {
@@ -225,6 +229,7 @@ fn bind(config: &ServerConfig) -> io::Result<(TcpListener, SocketAddr)> {
 /// A running server. Dropping it shuts it down.
 pub struct ServerHandle {
     addr: SocketAddr,
+    sidecar: Arc<RwLock<Option<proxy::Sidecar>>>,
     stop: tokio::sync::watch::Sender<bool>,
     join: Option<std::thread::JoinHandle<()>>,
 }
@@ -242,6 +247,14 @@ impl ServerHandle {
     /// `http://127.0.0.1:<port>`-style base URL.
     pub fn base_url(&self) -> String {
         format!("http://{}", self.addr)
+    }
+
+    /// Point the proxy at a sidecar (or at none) from now on. The sidecar
+    /// usually starts after the server, and a restart may move its port.
+    pub fn set_sidecar(&self, sidecar: Option<SidecarConfig>) -> io::Result<()> {
+        let parsed = parse_sidecar(sidecar.as_ref())?;
+        *self.sidecar.write().unwrap_or_else(|e| e.into_inner()) = parsed;
+        Ok(())
     }
 
     /// Stop accepting, end SSE streams, wait for the thread.
@@ -292,7 +305,8 @@ async fn handle(State(st): State<Arc<AppState>>, req: Request) -> Response<Body>
         return r;
     }
     let path = parts.uri.path();
-    let Some(sc) = &st.sidecar else {
+    let sidecar = st.sidecar.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let Some(sc) = &sidecar else {
         return proxy::degraded(&parts.method, path).unwrap_or_else(proxy::fabric_down);
     };
     match proxy::forward(

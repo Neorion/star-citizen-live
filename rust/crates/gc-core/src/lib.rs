@@ -322,6 +322,12 @@ impl Core {
             cfg: config,
         });
 
+        // Every subscriber starts from the stored counts, before any batch.
+        let initial = shared.counts();
+        shared
+            .bus
+            .publish(gc_model::BusMessage::HistoryUpdated(initial));
+
         let w = worker::Worker::new(Arc::clone(&shared), store, worker_rx, ledger);
         let worker = std::thread::Builder::new()
             .name("gc-core-store".into())
