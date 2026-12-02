@@ -52,7 +52,7 @@ use std::path::Path;
 
 /// Tab order of the Ledger: after Missions (10), before Map (20), where the
 /// JS `TABS` put it.
-pub const LEDGER_TAB_ORDER: i32 = 15;
+pub const LEDGER_TAB_ORDER: i32 = 16;
 /// Tab order of the Mining calculator: after Fleets (50), the other
 /// loadout tool.
 pub const MINING_TAB_ORDER: i32 = 55;

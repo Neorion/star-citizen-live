@@ -29,6 +29,8 @@ gc-screens-social = { path = "../gc-screens-social" }
 gc-screens-places = { path = "../gc-screens-places" }
 gc-insights = { path = "../gc-insights" }
 gc-ledger = { path = "../gc-ledger" }
+gc-screens-fleets = { path = "../gc-screens-fleets" }
+gc-screens-files = { path = "../gc-screens-files" }
 serde.workspace = true
 serde_json.workspace = true
 egui = "0.36"

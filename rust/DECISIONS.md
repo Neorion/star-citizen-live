@@ -180,6 +180,34 @@ Newest first. "Open" items wait for Neo.
 7. **@fabric packages.** The pinned git commits must stay fetchable for the
    sidecar build; confirm with Eric.
 
+## Wave 2c notes (2026-12-02)
+
+- **Merged:** gc-insights (deaths, shards), gc-ledger (ledger, mining
+  calculator), gc-screens-places (Map, location page, `LocationPicker`) and
+  the integration branch (server serves the SPA shell, overlay page and map
+  files; Library delete via the shell; `Cx::active_tab`; contract signing;
+  Windows release build in CI). 402 Rust tests and the 13 sidecar Node tests
+  pass on the merge (verified locally).
+- **Signing shape (lead's call, Neo can overrule):** the narrow sidecar route
+  `identity/sign` replaces the planned `Action::SignMessage`; see item 12.
+- **Tab order:** Home 0, Missions 10, Deaths 14, Ledger 16, Map 20, Files 30,
+  Groups 40, Fleets 50, Mining 55, Chat 60, Wallet 70, Library 90, Shards 95
+  (Advanced or capture on). That is many tabs; grouping waits for Neo's eye.
+- **Map needs the sidecar.** It stays hidden while the sidecar is down,
+  because every map read comes from the sidecar's catalog (the JS showed it
+  to signed-out web visitors, a case the desktop app does not have).
+  Tiles are read from the app folder on disk (`GC_MAP_ASSETS_DIR`, then the
+  sidecar's app folder, then folders above the exe); an installed app
+  finding them is inferred until Wave 3's installer.
+- **Insights storage** is append-only JSONL under `insights/`; exports go to
+  a picked folder (no save dialog yet). Times show in UTC for now.
+- **Ledger:** pairing is per source (live log, each archive, each replay);
+  a later answer upgrades an `Unknown` row (the JS did not). The wiki
+  catalog fallback for place names is not ported (`set_location_fallback`).
+- **Still open:** contracts with more than one authority (item 12); the
+  3D explorer and member markers on the map; server routes for ledger,
+  deaths, shards and mining (Wave 2d).
+
 ## Findings to carry (verified in code, effect on SNOWFLAKE inferred)
 
 - History and cursors are saved together after the whole archive sync; if

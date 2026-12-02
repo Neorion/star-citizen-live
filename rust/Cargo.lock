@@ -1459,6 +1459,8 @@ dependencies = [
  "gc-overlay",
  "gc-parse",
  "gc-screen",
+ "gc-screens-files",
+ "gc-screens-fleets",
  "gc-screens-identity",
  "gc-screens-local",
  "gc-screens-places",
@@ -1588,6 +1590,22 @@ dependencies = [
  "serde",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "gc-screens-files"
+version = "0.1.0"
+dependencies = [
+ "gc-core",
+ "gc-screen",
+]
+
+[[package]]
+name = "gc-screens-fleets"
+version = "0.1.0"
+dependencies = [
+ "gc-core",
+ "gc-screen",
 ]
 
 [[package]]

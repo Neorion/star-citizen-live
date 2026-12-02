@@ -31,7 +31,7 @@ pub use ui::shards::ShardsScreen;
 /// This crate's folder under the app's data folder.
 pub const FOLDER: &str = "insights";
 /// Tab order: after Missions (10), before Map (20), like the JS `TABS`.
-pub const DEATHS_TAB_ORDER: i32 = 15;
+pub const DEATHS_TAB_ORDER: i32 = 14;
 /// Tab order: last, after Library (90).
 pub const SHARDS_TAB_ORDER: i32 = 95;
 

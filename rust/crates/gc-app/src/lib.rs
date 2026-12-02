@@ -41,6 +41,8 @@ pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers) {
     gc_screens_places::install(data_dir, &mut obs, &mut r);
     gc_insights::install(data_dir, &mut obs, &mut r);
     gc_ledger::install(data_dir, &mut obs, &mut r);
+    gc_screens_fleets::install(data_dir, &mut obs, &mut r);
+    gc_screens_files::install(data_dir, &mut obs, &mut r);
     (r, obs)
 }
 
