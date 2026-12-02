@@ -201,6 +201,8 @@ struct CxState {
     gates: Gates,
     prefs: Prefs,
     actions: Vec<Action>,
+    /// [`Cx::active_tab`]: set by the shell before each frame's screens draw.
+    active_tab: String,
 }
 
 impl CxState {
@@ -212,6 +214,7 @@ impl CxState {
             prefs: &mut self.prefs,
             actions: &mut self.actions,
             now,
+            active_tab: &self.active_tab,
         }
     }
 }
@@ -287,6 +290,7 @@ impl Shell {
                 gates: Gates::default(),
                 prefs,
                 actions: Vec::new(),
+                active_tab: String::new(),
             },
             events: p.events,
             host: p.host,
@@ -355,6 +359,16 @@ impl Shell {
         &self.selected
     }
     /// Route of the open detail page, if any.
+    /// What [`Cx::active_tab`] holds this frame: the selected tab, or
+    /// nothing while a detail page is stacked over it.
+    pub fn active_tab(&self) -> String {
+        if self.screens.stack.is_empty() {
+            self.selected.clone()
+        } else {
+            String::new()
+        }
+    }
+
     pub fn page(&self) -> Option<&str> {
         self.screens.stack.last().map(|(r, _)| r.as_str())
     }
@@ -762,6 +776,7 @@ impl Shell {
                 .position(|(slot, s)| *slot == Slot::Gate && shows(s.as_ref(), g) && s.blocking(g))
         };
         if let Some(i) = gate_idx {
+            self.st.active_tab.clear();
             let (screens, st) = (&mut self.screens, &mut self.st);
             egui::CentralPanel::default().show(ui, |ui| {
                 let mut cx = st.cx(now);
@@ -771,6 +786,7 @@ impl Shell {
             self.header(ui, now);
             self.banner(ui, now);
             self.tab_strip(ui);
+            self.st.active_tab = self.active_tab();
             self.content(ui, now);
             self.dock(&ctx, now);
             self.settings_modal(&ctx, now);

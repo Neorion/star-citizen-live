@@ -228,6 +228,11 @@ pub struct Cx<'a> {
     pub actions: &'a mut Vec<Action>,
     /// Frame time; use it for [`Poller`] and "updated hh:mm:ss" labels.
     pub now: Instant,
+    /// Id of the tab drawn in the main area this frame (`"chat"`,
+    /// `"home"`, ...). Empty while a detail page is stacked over the tab, or
+    /// when no tab is shown (sign-in gate). Chrome such as the chat dock
+    /// uses it to stand down while its own tab is on screen.
+    pub active_tab: &'a str,
 }
 
 /// One screen, panel or header widget.

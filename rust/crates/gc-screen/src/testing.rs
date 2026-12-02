@@ -157,6 +157,8 @@ pub struct TestEnv {
     pub gates: Gates,
     pub prefs: Prefs,
     pub actions: Vec<Action>,
+    /// Becomes [`Cx::active_tab`]; empty by default.
+    pub active_tab: String,
 }
 
 impl TestEnv {
@@ -167,6 +169,7 @@ impl TestEnv {
             gates: Gates::default(),
             prefs: Prefs::default(),
             actions: Vec::new(),
+            active_tab: String::new(),
         }
     }
     pub fn cx(&mut self) -> Cx<'_> {
@@ -177,6 +180,7 @@ impl TestEnv {
             prefs: &mut self.prefs,
             actions: &mut self.actions,
             now: Instant::now(),
+            active_tab: &self.active_tab,
         }
     }
 }
