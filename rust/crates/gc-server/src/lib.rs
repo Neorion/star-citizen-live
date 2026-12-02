@@ -8,6 +8,9 @@
 //! - `GET /services/star-citizen/events/stream` is new: server-sent events,
 //!   one unnamed event per bus message (JSON with its `type` tag) plus
 //!   `: keep-alive` comments.
+//! - Static pages (rows 1-3): the SPA shell, the overlay HTML and the
+//!   allow-listed map files, read from [`ServerConfig::assets_dir`]
+//!   (`statics.rs`).
 //! - Everything else is reverse-proxied to the Node sidecar; the per-launch
 //!   token goes in the [`SIDECAR_TOKEN_HEADER`] request header (any copy sent
 //!   by the client is stripped). With no sidecar, or when it is down, the
@@ -26,6 +29,7 @@ mod query;
 mod routes;
 pub mod snapshots;
 mod sse;
+mod statics;
 
 use axum::body::{to_bytes, Body};
 use axum::extract::{Request, State};
@@ -64,6 +68,9 @@ pub struct ServerConfig {
     pub allow_non_loopback: bool,
     pub sidecar: Option<SidecarConfig>,
     pub snapshots_dir: Option<PathBuf>,
+    /// The app's `assets` folder (holds `index.html`, `overlay.html`, `map/`
+    /// and `scripts/`). `None`: static pages answer as if missing.
+    pub assets_dir: Option<PathBuf>,
     /// Extra browser origins allowed to make state-changing requests,
     /// e.g. `capacitor://localhost`. The server's own origins are always allowed.
     pub allowed_origins: Vec<String>,
@@ -81,6 +88,7 @@ impl Default for ServerConfig {
             allow_non_loopback: false,
             sidecar: None,
             snapshots_dir: None,
+            assets_dir: None,
             allowed_origins: Vec::new(),
             max_body_bytes: 4 * 1024 * 1024,
             keep_alive: Duration::from_secs(15),
@@ -96,6 +104,8 @@ pub(crate) struct AppState {
     pub sidecar: Arc<RwLock<Option<proxy::Sidecar>>>,
     pub client: proxy::SidecarClient,
     pub snapshots_dir: Option<PathBuf>,
+    pub assets_dir: Option<PathBuf>,
+    pub spa: statics::SpaCache,
     pub max_body: usize,
     pub keep_alive: Duration,
     pub shutdown: tokio::sync::watch::Receiver<bool>,
@@ -158,6 +168,8 @@ impl Server {
                         sidecar,
                         client: proxy::new_client(),
                         snapshots_dir: config.snapshots_dir.clone(),
+                        assets_dir: config.assets_dir.clone(),
+                        spa: statics::SpaCache::default(),
                         max_body: config.max_body_bytes,
                         keep_alive: config.keep_alive,
                         shutdown: stop_rx.clone(),
@@ -283,6 +295,17 @@ async fn handle(State(st): State<Arc<AppState>>, req: Request) -> Response<Body>
     }
     if !st.guard.origin_ok(&parts.method, &parts.headers) {
         return routes::error(StatusCode::FORBIDDEN, "Forbidden origin");
+    }
+    if let Some(r) = statics::dispatch(
+        st.assets_dir.as_deref(),
+        &st.spa,
+        &parts.method,
+        parts.uri.path(),
+        &parts.headers,
+    )
+    .await
+    {
+        return r;
     }
     let has_body_method = !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS);
     let bytes = if has_body_method {
