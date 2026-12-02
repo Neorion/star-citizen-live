@@ -13,6 +13,13 @@
 //! 3. **Archive backfill.** Discover the archive, oldest first, one batch of
 //!    up to `batch_lines` lines per step, checking for live work between
 //!    steps.
+//!
+//! A live catch-up that ends early (an ingest error such as a database busy
+//! past its timeout, a read error, `stat` failing) is retried on a timer
+//! with backoff ([`crate::Tuning::live_retry_first`]), a bounded number of
+//! times, so history does not stay behind until the game writes again
+//! (DECISIONS.md open item 13). Once caught up no timer is armed: an idle
+//! worker blocks on its channel.
 
 use crate::corpus::CorpusEntry;
 use crate::time::iso_now;
@@ -24,8 +31,10 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const LEDGER_FILE: &str = "live-log.json";
 const MTIME_TOLERANCE_MS: f64 = 0.5;
@@ -161,6 +170,8 @@ struct Reading {
     /// Cursor key the rows are stored under (the live key for a rotated log).
     key: String,
     from: u64,
+    /// A read or ingest failed: the file ended early.
+    failed: bool,
 }
 
 struct Backfill {
@@ -171,6 +182,20 @@ struct Backfill {
     done: u32,
     lines: u64,
     changed: bool,
+}
+
+/// The next retry of an early-ended live catch-up.
+#[derive(Debug, Clone, Copy)]
+struct Retry {
+    at: Instant,
+    /// 1 for the first retry.
+    attempt: u32,
+}
+
+/// Delay before retry `attempt` (1-based): `first` doubling, at most `cap`.
+fn retry_delay(first: Duration, cap: Duration, attempt: u32) -> Duration {
+    let factor = 1u32 << attempt.saturating_sub(1).min(16);
+    first.saturating_mul(factor).min(cap)
 }
 
 pub struct Worker {
@@ -184,6 +209,7 @@ pub struct Worker {
     waiters: Vec<Sender<Value>>,
     next_waiters: Vec<Sender<Value>>,
     rerun: bool,
+    retry: Option<Retry>,
 }
 
 enum Flow {
@@ -204,6 +230,7 @@ impl Worker {
             waiters: Vec::new(),
             next_waiters: Vec::new(),
             rerun: false,
+            retry: None,
         }
     }
 
@@ -224,7 +251,7 @@ impl Worker {
                 Ok(WorkerMsg::Shutdown) | Err(_) => return,
             }
         }
-        self.sync_live();
+        self.live_catch_up();
         if self.sh.cfg.backfill || self.rerun {
             self.rerun = false;
             self.waiters = std::mem::take(&mut self.next_waiters);
@@ -246,22 +273,33 @@ impl Worker {
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
                 }
             }
+            if self.retry.is_some_and(|r| r.at <= Instant::now()) {
+                self.live_pending = true;
+            }
             if self.live_pending {
                 self.live_pending = false;
-                self.sync_live();
+                self.live_catch_up();
                 continue;
             }
             if self.backfill.is_some() {
                 self.backfill_step();
                 continue;
             }
-            match self.rx.recv() {
+            // Idle: block, or sleep until a pending retry is due.
+            let next = match self.retry {
+                None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                Some(r) => self
+                    .rx
+                    .recv_timeout(r.at.saturating_duration_since(Instant::now())),
+            };
+            match next {
                 Ok(m) => {
                     if let Flow::Stop = self.on_msg(m) {
                         return;
                     }
                 }
-                Err(_) => return,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
             }
         }
     }
@@ -289,7 +327,33 @@ impl Worker {
         Flow::Continue
     }
 
-    /// Ingest one batch from `r`. Returns true when the file is finished.
+    /// [`Worker::sync_live`], then arm, re-arm or clear the retry timer.
+    fn live_catch_up(&mut self) {
+        let ok = self.sync_live();
+        if ok || self.sh.stopping() {
+            self.retry = None;
+            return;
+        }
+        let t = &self.sh.tuning;
+        let attempt = self.retry.map_or(1, |r| r.attempt + 1);
+        if attempt > t.live_retry_attempts {
+            self.retry = None;
+            self.note_error(format!(
+                "live log catch-up still failing after {} retries; waiting for new lines",
+                t.live_retry_attempts
+            ));
+            return;
+        }
+        let delay = retry_delay(t.live_retry_first, t.live_retry_cap, attempt);
+        self.retry = Some(Retry {
+            at: Instant::now() + delay,
+            attempt,
+        });
+    }
+
+    /// Ingest one batch from `r`. Returns true when the file is finished,
+    /// and the lines read. A failed read or ingest also ends the file; it
+    /// sets `r.failed`.
     fn ingest_batch(&mut self, r: &mut Reading) -> (bool, u64) {
         let max = self.sh.tuning.batch_lines.max(1);
         let mut lines: Vec<ParsedLine> = Vec::with_capacity(max.min(4096));
@@ -308,6 +372,7 @@ impl Worker {
                 }
                 Some(Err(_)) => {
                     failed = true;
+                    r.failed = true;
                     break;
                 }
             }
@@ -342,6 +407,7 @@ impl Worker {
                 (eof || failed, lines.len() as u64)
             }
             Err(e) => {
+                r.failed = true;
                 self.note_error(format!("{}: {e}", r.key));
                 (true, 0)
             }
@@ -354,12 +420,33 @@ impl Worker {
     }
 
     /// Catch the store up with the live log, handling rotation first.
-    fn sync_live(&mut self) {
+    /// False when it ended early (and may be retried).
+    fn sync_live(&mut self) -> bool {
         let Some((path, key)) = self.live.clone() else {
-            return;
+            return true;
         };
+        if let Some(p) = &self.sh.tuning.live_probe {
+            p.runs.fetch_add(1, Ordering::SeqCst);
+            let mut n = p.fail_next.load(Ordering::SeqCst);
+            let injected = loop {
+                if n == 0 {
+                    break false;
+                }
+                match p
+                    .fail_next
+                    .compare_exchange(n, n - 1, Ordering::SeqCst, Ordering::SeqCst)
+                {
+                    Ok(_) => break true,
+                    Err(now) => n = now,
+                }
+            };
+            if injected {
+                self.note_error("live catch-up ended early (injected by a test)".into());
+                return false;
+            }
+        }
         let Ok(st) = gc_tail::stat(&path) else {
-            return; // missing (not yet created, or mid-rotation)
+            return false; // missing (not yet created, or mid-rotation)
         };
         let header = read_header(&path);
         let cur = self.store.cursor(&key).ok().flatten();
@@ -387,6 +474,7 @@ impl Worker {
                 Some(c) => Some(c.offset),
             }
         };
+        let mut ok = true;
         if let Some(start) = start {
             match ArchiveReader::open(&path, LogRole::Live, start) {
                 Ok(reader) => {
@@ -396,6 +484,7 @@ impl Worker {
                         role: LogRole::Live,
                         key: key.clone(),
                         from: start,
+                        failed: false,
                     };
                     loop {
                         let (done, _) = self.ingest_batch(&mut r);
@@ -403,8 +492,12 @@ impl Worker {
                             break;
                         }
                     }
+                    ok = !r.failed;
                 }
-                Err(e) => self.note_error(format!("{}: {e}", path.display())),
+                Err(e) => {
+                    self.note_error(format!("{}: {e}", path.display()));
+                    ok = false;
+                }
             }
         }
         let now = LiveIdent {
@@ -416,6 +509,7 @@ impl Worker {
             self.ledger.live = Some(now);
             self.ledger.save();
         }
+        ok
     }
 
     /// The live log was replaced. If its old content now sits in
@@ -445,6 +539,7 @@ impl Worker {
                     role: LogRole::Backup,
                     key: prev.key.clone(),
                     from: cur.offset,
+                    failed: false,
                 };
                 loop {
                     let (done, _) = self.ingest_batch(&mut r);
@@ -544,6 +639,7 @@ impl Worker {
                         role,
                         key,
                         from,
+                        failed: false,
                     });
                 }
                 Ok(None) | Err(_) => {
@@ -706,5 +802,22 @@ pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::SharedObserver) {
     }
     if let Ok(mut g) = obs.lock() {
         g.on_replay_end();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retry_delay;
+    use std::time::Duration;
+
+    #[test]
+    fn retry_delay_doubles_up_to_the_cap() {
+        let ms = Duration::from_millis;
+        let d: Vec<Duration> = (1..=6).map(|a| retry_delay(ms(250), ms(3000), a)).collect();
+        assert_eq!(
+            d,
+            [ms(250), ms(500), ms(1000), ms(2000), ms(3000), ms(3000)]
+        );
+        assert_eq!(retry_delay(ms(250), ms(3000), u32::MAX), ms(3000));
     }
 }

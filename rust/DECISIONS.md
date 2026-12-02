@@ -145,7 +145,9 @@ Newest first. "Open" items wait for Neo.
    app, nor from Electron's UI, which also sends one signature.
 13. **macOS CI flake.** `gc-core` test `shutdown_is_clean_and_quick` timed
    out once on macOS ("finish after restart"); not reproduced on Linux in 85
-   runs. Wave 2c: cause not found, still open. What was checked:
+   runs. Wave 2c: cause not found; Wave 2d: the suspected cause is fixed
+   (below), so the item stays open only until macOS CI passes again. What
+   was checked:
    - Read (not proven on macOS): every restart path in `worker.rs`
      `sync_live` and `gc-store` `ingest` converges. A stop mid-file leaves
      a cursor with `size == offset` and `mtime -1`, so the next run resumes;
@@ -155,14 +157,21 @@ Newest first. "Open" items wait for Neo.
      transactional per batch, cursor included.
    - Swept on Linux (verified, not committed): stop after 0 to 58.5 ms in
      1.5 ms steps, batch sizes 1, 5 and 50 (120 restarts): all converged.
-   - One real gap, found by reading (gc-core `src/` is outside this task, so
-     not changed): the store catches up with the live log only at start and
-     on new lines. If that one catch-up ends early (an ingest error such as a
-     database busy past the 5 s timeout, a read error, or `stat` failing),
-     nothing retries until the game writes again, so history stays behind.
-     That would look exactly like this timeout, but nothing shows it
-     happened. Suggested fix for the gc-core owner: retry an early-ended
-     live catch-up on a timer.
+   - One real gap, found by reading: the store caught up with the live
+     log only at start and on new lines. If that one catch-up ended early
+     (an ingest error such as a database busy past the 5 s timeout, a read
+     error, or `stat` failing), nothing retried until the game wrote again,
+     so history stayed behind. That would look exactly like this timeout.
+     **Wave 2d: fixed in gc-core** (`worker.rs`): an early-ended live
+     catch-up is retried on a timer, 250 ms doubling to 30 s, at most 8
+     times, then the worker records "still failing … waiting for new lines"
+     in `historySync.error`; new lines start a new round. Once caught up no
+     timer is armed (the idle worker blocks on its channel). Verified by
+     `gc-core` test `early_ended_live_catch_up_is_retried` (failures
+     injected through a test hook, `Tuning::live_probe`; the test fails with
+     the retry disabled). Still inferred: that this was the macOS cause; the
+     test has not been rerun on macOS CI yet. Not covered: a failure while
+     settling a rotated log (`finish_rotated`) is not retried.
    - macOS-only differences in play: FSEvents for the tail watcher
      (`notify`), `/var` -> `/private/var` temp paths (keys are canonical, so
      inferred harmless), APFS `fs::copy` clones.
@@ -222,6 +231,8 @@ Newest first. "Open" items wait for Neo.
   on the real core, observers and server. Inferred, not tested: the web
   dashboard's own Deaths and Ledger tabs against these routes (no browser
   run).
+- **Live catch-up retry** in gc-core (open item 13): bounded, backed-off
+  retry of a live catch-up that ended early; zero work once caught up.
 - **Local only:** these routes answer 401 to a non-loopback peer, because
   gc-server cannot check a sidecar session (the JS accepted one). Small
   additions outside gc-server for this: `gc_insights::http` (JSON shapes),

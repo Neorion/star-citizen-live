@@ -3,13 +3,14 @@
 //! golden fixtures; install-root discovery is off so no real game install
 //! is touched.
 
-use gc_core::{Core, CoreConfig, Tuning};
+use gc_core::{Core, CoreConfig, LiveProbe, Tuning};
 use gc_model::{BusMessage, Counts, FileCursor, LocalApi, ParsedLine};
 use gc_store::{IngestBatch, Store};
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::SeqCst;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -189,6 +190,88 @@ fn live_append_reaches_subscribers_monitor_and_store() {
     let feed = api.feed(None).unwrap();
     assert_eq!(feed["type"], "LiveFeed");
     assert!(!feed["items"].as_array().unwrap().is_empty());
+    core.shutdown();
+}
+
+/// DECISIONS.md open item 13: a live catch-up that ends early is retried
+/// on a timer (no new lines needed), stops once caught up, gives up after
+/// its bounded attempts, and new lines start a new round.
+#[test]
+fn early_ended_live_catch_up_is_retried() {
+    let l = layout();
+    fs::copy(fixture("sample-missions"), &l.live).unwrap();
+    let probe = Arc::new(LiveProbe::default());
+    probe.fail_next.store(3, SeqCst);
+    let t = Tuning {
+        live_retry_first: Duration::from_millis(20),
+        live_retry_cap: Duration::from_millis(80),
+        live_retry_attempts: 4,
+        live_probe: Some(Arc::clone(&probe)),
+        ..tuning(4000)
+    };
+    let core = Core::start_with(config(&l, false), t).unwrap();
+    let api = core.api();
+
+    // The first three catch-ups fail; nothing is appended, yet the store
+    // catches up through the retries.
+    let seeded = reference_counts(&["sample-missions"]);
+    wait_for("store catch-up by retry", || counts(&api) == seeded);
+    assert_eq!(probe.fail_next.load(SeqCst), 0);
+    assert!(probe.runs.load(SeqCst) >= 4, "three failures and a success");
+
+    // Caught up: no timer keeps running.
+    let settled = |what: &str| {
+        let mut last = probe.runs.load(SeqCst);
+        wait_for(what, || {
+            std::thread::sleep(Duration::from_millis(400));
+            let now = probe.runs.load(SeqCst);
+            let quiet = now == last;
+            last = now;
+            quiet
+        });
+        last
+    };
+    let idle = settled("idle worker");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(probe.runs.load(SeqCst), idle, "no retries once caught up");
+
+    // A failure that outlasts the attempts: the worker gives up (bounded)
+    // and says so; history stays behind.
+    probe.fail_next.store(1000, SeqCst);
+    let extra = fs::read_to_string(fixture("sample-combat")).unwrap();
+    OpenOptions::new()
+        .append(true)
+        .open(&l.live)
+        .unwrap()
+        .write_all(extra.as_bytes())
+        .unwrap();
+    wait_for("retries to start", || probe.runs.load(SeqCst) > idle);
+    let gave_up = settled("the worker to give up");
+    assert!(
+        gave_up - idle >= 5,
+        "one try plus four retries: {}",
+        gave_up - idle
+    );
+    assert_eq!(counts(&api), seeded, "still behind");
+    let err = monitor(&api)["historySync"]["error"].clone();
+    assert!(
+        err.as_str().unwrap_or("").contains("waiting for new lines"),
+        "{err}"
+    );
+
+    // New lines start a new round, which now succeeds.
+    probe.fail_next.store(0, SeqCst);
+    let more = fs::read_to_string(fixture("sample-quantum-crime")).unwrap();
+    OpenOptions::new()
+        .append(true)
+        .open(&l.live)
+        .unwrap()
+        .write_all(more.as_bytes())
+        .unwrap();
+    let all = reference_counts_of(&[fs::read_to_string(fixture("sample-missions")).unwrap()
+        + &extra
+        + &more]);
+    wait_for("catch-up after new lines", || counts(&api) == all);
     core.shutdown();
 }
 

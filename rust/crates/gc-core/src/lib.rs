@@ -91,6 +91,27 @@ pub struct Tuning {
     /// How long `corpus` and `analytics` answers may be reused (JS 8 s / 4 s).
     pub corpus_cache: Duration,
     pub analytics_cache: Duration,
+    /// A live catch-up that ended early (ingest or read error, `stat`
+    /// failing) is retried after this delay, doubling up to
+    /// [`Tuning::live_retry_cap`], at most [`Tuning::live_retry_attempts`]
+    /// times; new live lines start a new round. Nothing runs once caught up.
+    pub live_retry_first: Duration,
+    pub live_retry_cap: Duration,
+    pub live_retry_attempts: u32,
+    /// Test hook: counts live catch-ups and can make the next ones end
+    /// early on purpose. `None` in the app.
+    #[doc(hidden)]
+    pub live_probe: Option<Arc<LiveProbe>>,
+}
+
+/// Test hook for the store worker's live catch-up ([`Tuning::live_probe`]).
+#[doc(hidden)]
+#[derive(Debug, Default)]
+pub struct LiveProbe {
+    /// Live catch-ups started.
+    pub runs: std::sync::atomic::AtomicU32,
+    /// This many of the next catch-ups end early before reading.
+    pub fail_next: std::sync::atomic::AtomicU32,
 }
 
 impl Default for Tuning {
@@ -103,6 +124,10 @@ impl Default for Tuning {
             scan_install_roots: true,
             corpus_cache: Duration::from_secs(8),
             analytics_cache: Duration::from_secs(4),
+            live_retry_first: Duration::from_millis(250),
+            live_retry_cap: Duration::from_secs(30),
+            live_retry_attempts: 8,
+            live_probe: None,
         }
     }
 }
