@@ -59,6 +59,23 @@ function Get-ArpEntry([string]$Root) {
         Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq $Name })
 }
 
+# Installed products of this UpgradeCode, from Windows Installer itself.
+# A per-user MSI keeps its Apps entry in Windows Installer's own records,
+# not under HKCU\...\Uninstall, so the registry is the wrong place to look.
+$UpgradeCode = '{FB3D6B1D-B674-4789-9AD0-81273C73639D}'
+function Get-UserProduct {
+    $wi = New-Object -ComObject WindowsInstaller.Installer
+    $out = @()
+    foreach ($code in @($wi.RelatedProducts($UpgradeCode))) {
+        if (-not $code) { continue }
+        $out += [pscustomobject]@{
+            ProductCode    = $code
+            DisplayVersion = $wi.ProductInfo($code, 'VersionString')
+        }
+    }
+    return $out
+}
+
 function Get-MachineArpEntry {
     return @(Get-ArpEntry 'HKLM:\Software') + @(Get-ArpEntry 'HKLM:\Software\WOW6432Node')
 }
@@ -93,7 +110,7 @@ function Get-RelativeFile([string]$Root) {
 
 Write-Host "== before install"
 Check (-not (Test-Path -LiteralPath $InstallDir)) "nothing at $InstallDir yet"
-Check (@(Get-ArpEntry 'HKCU:\Software').Count -eq 0) 'no Apps entry yet'
+Check (@(Get-UserProduct).Count -eq 0) 'no Apps entry yet'
 foreach ($v in 'GC_SIDECAR_NODE', 'GC_SIDECAR_APP_DIR', 'GC_MAP_ASSETS_DIR', 'GC_ASSETS_DIR') {
     Check (-not [Environment]::GetEnvironmentVariable($v)) "$v is not set (lookup must find the bundle by itself)"
 }
@@ -113,13 +130,13 @@ Check (($wordCount -band 8) -ne 0) "the MSI needs no elevation (summary word cou
 Write-Host "== install the older version"
 Invoke-Msi '/i' $OldMsi (Join-Path $LogDir 'install-old.log')
 Check (Test-Path -LiteralPath (Join-Path $InstallDir 'app\old-only.txt')) 'older version installed'
-$arp = @(Get-ArpEntry 'HKCU:\Software')
+$arp = @(Get-UserProduct)
 Check ($arp.Count -eq 1 -and $arp[0].DisplayVersion -eq '0.0.1') 'one per-user Apps entry, version 0.0.1'
 
 Write-Host "== install $Version over it"
 Invoke-Msi '/i' $Msi (Join-Path $LogDir 'install.log')
 Check (-not (Test-Path -LiteralPath (Join-Path $InstallDir 'app\old-only.txt'))) 'older version removed by the upgrade'
-$arp = @(Get-ArpEntry 'HKCU:\Software')
+$arp = @(Get-UserProduct)
 Check ($arp.Count -eq 1) "exactly one Apps entry after the upgrade (found $($arp.Count))"
 Check ($arp[0].DisplayVersion -eq $Version) "Apps entry shows version $Version"
 Check (@(Get-MachineArpEntry).Count -eq 0) 'nothing registered for all users (HKLM)'
@@ -173,7 +190,7 @@ Write-Host "== uninstall"
 Invoke-Msi '/x' $Msi (Join-Path $LogDir 'uninstall.log')
 Check (-not (Test-Path -LiteralPath $InstallDir)) "$InstallDir removed"
 Check (-not (Test-Path -LiteralPath $Shortcut)) 'Start menu shortcut removed'
-Check (@(Get-ArpEntry 'HKCU:\Software').Count -eq 0) 'Apps entry removed'
+Check (@(Get-UserProduct).Count -eq 0) 'Apps entry removed'
 Check (-not (Test-Path $InstallerKey)) "$InstallerKey removed"
 Check (Test-Path -LiteralPath $marker) "data folder kept ($DataDir)"
 Remove-Item -LiteralPath $marker
