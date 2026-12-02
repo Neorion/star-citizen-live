@@ -1,1 +1,4 @@
 /target
+
+# Sample logs are test inputs (placeholders only), unlike real logs.
+!/golden/fixtures/*.log
