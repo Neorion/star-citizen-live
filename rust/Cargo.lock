@@ -1604,8 +1604,16 @@ dependencies = [
 name = "gc-screens-fleets"
 version = "0.1.0"
 dependencies = [
+ "egui",
+ "egui_kittest",
  "gc-core",
+ "gc-model",
  "gc-screen",
+ "gc-screens-local",
+ "gc-ui-kit",
+ "regex",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
