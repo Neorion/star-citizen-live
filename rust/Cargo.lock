@@ -1309,6 +1309,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gc-core"
+version = "0.1.0"
+dependencies = [
+ "gc-model",
+ "gc-parse",
+ "gc-store",
+ "gc-tail",
+ "serde_json",
+]
+
+[[package]]
 name = "gc-model"
 version = "0.1.0"
 dependencies = [

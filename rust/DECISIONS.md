@@ -34,6 +34,18 @@ Newest first. "Open" items wait for Neo.
 - **2026-12-02 Ids.** Record ids stay bit-exact with the JS `idFor` (sha256,
   first 32 hex chars). Verified for every record type in the golden files.
 
+- **2026-12-02 Wave 2 split and v1 routing.** The Rust server answers the
+  game-log routes (server.md 2.1-2.2, plus snapshots) from the new gc-core
+  engine through the `LocalApi` trait in gc-model. Every other route
+  (settings, catalogs, fleets, RSI, Fabric, Passport) is passed through to
+  the Node sidecar in v1, because those are not what makes the app lag; they
+  can move into Rust later one by one. Wave 2a builds gc-core, gc-server,
+  gc-bridge with the sidecar JS change, and gc-overlay with gc-capture;
+  Wave 2b builds the app screens on top.
+- **2026-12-02 Passport flavour follows the base branch.** On `feature/rsi`
+  the sidecar provides the `fabric://` sign-in; moving the base to
+  `feature/passport` brings Passport v2 with it, since the sidecar is the JS.
+
 ## Wave 1 notes (2026-12-02)
 
 - gc-parse ports the 55 base rules; only `mission:notification` needs

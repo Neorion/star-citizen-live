@@ -8,12 +8,14 @@
 //! Rule: change a type here only together with a golden file and a
 //! DECISIONS.md entry, because every other crate builds on it.
 
+pub mod api;
 pub mod bus;
 pub mod cursor;
 pub mod event;
 pub mod history;
 pub mod id;
 
+pub use api::{ApiError, ApiResult, LocalApi};
 pub use bus::BusMessage;
 pub use cursor::{FileCursor, LogRole, RawLine};
 pub use event::{kinds, ParsedLine};

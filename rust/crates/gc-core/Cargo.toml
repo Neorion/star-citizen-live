@@ -1,0 +1,15 @@
+[package]
+name = "gc-core"
+description = "The engine: finds and follows the game log, parses it, stores history, keeps the live monitor and implements the local API."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gc-model.workspace = true
+gc-parse = { path = "../gc-parse" }
+gc-tail = { path = "../gc-tail" }
+gc-store = { path = "../gc-store" }
+serde_json.workspace = true
