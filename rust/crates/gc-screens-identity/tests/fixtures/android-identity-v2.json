@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "kdf": {
+    "algorithm": "pbkdf2",
+    "salt": "7bce58345175ec80e69edce7618a314d",
+    "iterations": 210000,
+    "hash": "SHA-256"
+  },
+  "cipher": "aes-256-gcm",
+  "iv": "f87138f19cc5ae9224a691d4",
+  "tag": "bc957f3765e40f602e30922909ccd229",
+  "ciphertext": "b910917263f10b07290b7575aa349d28f048d3b94373fb0fe00bbd601870f187f1eb0d3d55c4775d69430e9a81c8b6fcdc8a5dfd45e55a6bd1341e6b274a9d6ef734fb769378cefa0c6abaf1280b6623057e48f09a23f79eef387e096ee2fb10d9020947f39c186e201069b1dbf6e6661f3ce86dc444fa13db0177b06f5d4e5c4920399edb7904cf56ee17c494be3d98a43245100e2a447e168a845dfba6457c64239c7111993b20e575beab47f56714e87bc5bed77eaebdbc504146e9c09ab3a9453ecbf777e488045ed07b64f8c712043062d51eb7486445c6a033ae492b2f4a87340dc5",
+  "pubkey": "02df008d546bf3138f3a4e6bf73f262bb167eba6508734f5a78c02ed5a04788574",
+  "xpub": "xpub661MyMwAqRbcFkPHucMnrGNzDwb6teAX1RbKQmqtEF8kK3Z7LZ59qafCjB9eCRLiTVG3uxBxgKvRgbubRhqSKXnGGb1aoaqLrpMBDrVxga8",
+  "id": "02df008d546bf3138f3a4e6bf73f262bb167eba6508734f5a78c02ed5a04788574",
+  "createdAt": "2026-01-01T00:00:00.000Z"
+}

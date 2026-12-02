@@ -15,6 +15,19 @@
  *   POST /services/star-citizen/ingest/lines
  *        body { lines: [string], restart?: boolean }
  *        -> { type: 'IngestLines', data: { accepted, errors } }
+ *   POST /services/star-citizen/identity/derive
+ *        body { create: true } | { mnemonic } | { xprv } | { seed }
+ *             | { vault: { passphrase, extraDevices } }
+ *        -> { type: 'IdentityKeys', data: { mnemonic, xprv, xpub, pubkey, network } }
+ *           or { type: 'MasterSeedVault', data: vault }
+ *        Key generation and Fabric derivation for the Rust app's onboarding,
+ *        by the app's own helpers (functions/identity.js, masterSeedVault.js).
+ *        Nothing is stored, unlocked or logged here: the Rust app encrypts
+ *        the key in its own data folder and unlocks with identity/session.
+ *   POST /services/star-citizen/fabric-login/open   body { url: 'fabric://login?…' }
+ *        -> { type: 'FabricLoginPrompt', data: { kind, sessionId, hubBase, origin, message, nonce, error? } }
+ *   POST /services/star-citizen/fabric-login/resolve body { sessionId, approve }
+ *        -> { ok, approved, identity?, signer? }   (Electron: fabric-login:* IPC)
  *
  * See rust/docs/sidecar.md.
  */
@@ -97,6 +110,80 @@ function ingestLines (relay, d) {
 }
 
 /**
+ * Key material for onboarding (create, restore, master-seed vault). Uses the
+ * same helpers as Electron's identity:create / identity:restore IPC.
+ */
+function deriveIdentity (d) {
+  const identityLib = require('./identity');
+  const body = d && typeof d === 'object' ? d : {};
+  const pick = (ident) => ({
+    mnemonic: ident.mnemonic || null,
+    xprv: ident.xprv,
+    xpub: ident.xpub,
+    pubkey: ident.pubkey,
+    network: ident.network
+  });
+  try {
+    if (body.vault && typeof body.vault === 'object') {
+      const vaultLib = require('./masterSeedVault');
+      const passphrase = String(body.vault.passphrase || '');
+      if (passphrase.length < 8) return { code: 400, body: { error: 'Derivation password must be at least 8 characters.' } };
+      const vault = vaultLib.deriveMasterSeedVault({
+        mnemonic: vaultLib.generateVaultMnemonic(),
+        passphrase,
+        extraDevices: body.vault.extraDevices
+      });
+      return { code: 200, body: { type: 'MasterSeedVault', data: vault } };
+    }
+    if (body.create === true) {
+      return { code: 200, body: { type: 'IdentityKeys', data: pick(identityLib.createIdentity()) } };
+    }
+    const input = body.xprv ? { xprv: String(body.xprv).trim() }
+      : body.seed ? { seed: String(body.seed).trim() }
+        : body.mnemonic ? { mnemonic: String(body.mnemonic).trim().replace(/\s+/g, ' ') }
+          : null;
+    if (!input) return { code: 400, body: { error: 'body must be { create: true }, { mnemonic }, { xprv }, { seed } or { vault }' } };
+    return { code: 200, body: { type: 'IdentityKeys', data: pick(identityLib.restoreIdentity(input)) } };
+  } catch (e) {
+    // Never echo the input back: it may hold a seed.
+    return { code: 400, body: { error: 'Could not derive an identity from that input.' } };
+  }
+}
+
+async function openFabricLogin (relay, d) {
+  const { parseFabricLoginUrl } = require('./fabricProtocolLogin');
+  const { fetchPendingLoginSession } = require('./fabricLoginClient');
+  const parsed = parseFabricLoginUrl(d && d.url);
+  if (!parsed.ok) return { code: 400, body: { error: parsed.error || 'not a fabric://login link' } };
+  const { sessionId, hubBase } = parsed;
+  const pending = await fetchPendingLoginSession(hubBase, sessionId);
+  const prompt = pending.ok
+    ? { kind: 'login', sessionId, hubBase, origin: pending.origin || hubBase, message: pending.message, nonce: pending.nonce || '' }
+    : { kind: 'login', sessionId, hubBase, origin: hubBase, message: '', nonce: '', error: pending.error };
+  if (!relay._sidecarLoginPrompts) relay._sidecarLoginPrompts = new Map();
+  relay._sidecarLoginPrompts.set(sessionId, prompt);
+  return { code: 200, body: { type: 'FabricLoginPrompt', data: prompt } };
+}
+
+async function resolveFabricLogin (relay, d) {
+  const sid = d && d.sessionId != null ? String(d.sessionId).trim() : '';
+  const prompts = relay._sidecarLoginPrompts || new Map();
+  const prompt = sid ? prompts.get(sid) : null;
+  if (!prompt) return { code: 404, body: { error: 'No pending request.' } };
+  if (d.approve !== true) {
+    prompts.delete(sid);
+    return { code: 200, body: { ok: true, approved: false } };
+  }
+  if (!relay._identity) return { code: 409, body: { error: 'Identity is locked — unlock it, then try the link again.' } };
+  if (!prompt.message) return { code: 400, body: { error: prompt.error || 'No challenge message to sign.' } };
+  const { completeClientSignedLogin } = require('./fabricLoginClient');
+  const result = await completeClientSignedLogin(relay._identity, prompt.hubBase, sid, prompt.message);
+  if (!result.ok) return { code: 502, body: { error: result.error || 'Sign-in failed.' } };
+  prompts.delete(sid);
+  return { code: 200, body: { ok: true, approved: true, identity: result.identity, signer: result.signer } };
+}
+
+/**
  * @returns {Promise<boolean>} true when the route was handled
  */
 async function tryHandleSidecarRoute (relay, req, pathname, body, send) {
@@ -121,6 +208,19 @@ async function tryHandleSidecarRoute (relay, req, pathname, body, send) {
     send(out.code, out.body);
     return true;
   }
+  const posts = {
+    [`${base}/identity/derive`]: (d) => deriveIdentity(d),
+    [`${base}/fabric-login/open`]: (d) => openFabricLogin(relay, d),
+    [`${base}/fabric-login/resolve`]: (d) => resolveFabricLogin(relay, d)
+  };
+  if (posts[pathname]) {
+    if (req.method !== 'POST') { send(405, { error: 'POST' }); return true; }
+    let d;
+    try { d = await body(); } catch (_) { send(400, { error: 'invalid JSON' }); return true; }
+    const out = await posts[pathname](d || {});
+    send(out.code, out.body);
+    return true;
+  }
   return false;
 }
 
@@ -131,5 +231,6 @@ module.exports = {
   sidecarGate,
   sidecarHealth,
   ingestLines,
+  deriveIdentity,
   tryHandleSidecarRoute
 };

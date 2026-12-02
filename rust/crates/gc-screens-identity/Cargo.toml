@@ -14,7 +14,17 @@ gc-ui-kit = { path = "../gc-ui-kit" }
 egui = "0.36"
 serde.workspace = true
 serde_json.workspace = true
+hex.workspace = true
+# At-rest key file: scrypt + AES-256-GCM (the Electron app's format), and
+# PBKDF2-SHA256 to read Android backups. RustCrypto crates.
+scrypt = { version = "0.11", default-features = false }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2.workspace = true
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+zeroize = { version = "1.8", features = ["serde"] }
+getrandom = "0.4"
 
 [dev-dependencies]
 gc-screen = { path = "../gc-screen", features = ["testing"] }
 egui_kittest = "0.36"
+tempfile = "3"
