@@ -1185,6 +1185,9 @@ impl Shell {
                 .small()
                 .color(theme::DIM),
         );
+        if let Some(hint) = files_hint(self.gates()) {
+            ui.label(RichText::new(hint).small().color(theme::WARNING));
+        }
         let mut off = self.st.prefs.bool("offlineMode");
         if ui.checkbox(&mut off, "Offline Mode").changed() {
             self.st.prefs.set("offlineMode", Value::Bool(off));
@@ -1540,5 +1543,59 @@ mod tests {
         assert!(!is_safe_https("file:///etc/passwd"));
         assert!(!is_safe_https("https://a.example/ b"));
         assert!(!is_safe_https("javascript:alert(1)"));
+    }
+}
+
+/// Why the Files tab is hidden while Advanced mode is on, or `None` when it
+/// shows (or Advanced mode is off, where the tab is hidden on purpose).
+/// Mirrors `documentsVisible()`: advanced, not offline, sidecar up and
+/// `runtime.documents.enable === true`.
+pub(crate) fn files_hint(g: &Gates) -> Option<&'static str> {
+    if !g.advanced {
+        return None;
+    }
+    if g.offline {
+        return Some("Files is hidden while Offline Mode is on.");
+    }
+    if !g.sidecar_up {
+        return Some("Files needs the local service (sidecar) running.");
+    }
+    if !g.feature("documents") {
+        return Some(
+            "Files needs Document Exchange on: start the app with SC_DOCUMENTS=1, \
+             or set documents.enable in settings/local.js, then restart.",
+        );
+    }
+    None
+}
+
+#[cfg(test)]
+mod files_hint_tests {
+    use super::*;
+
+    fn gates(advanced: bool, offline: bool, up: bool, docs: bool) -> Gates {
+        let mut g = Gates {
+            advanced,
+            offline,
+            sidecar_up: up,
+            ..Default::default()
+        };
+        g.features.insert("documents".into(), docs);
+        g
+    }
+
+    #[test]
+    fn says_why_files_is_hidden() {
+        assert_eq!(files_hint(&gates(false, false, false, false)), None);
+        assert_eq!(files_hint(&gates(true, false, true, true)), None);
+        assert!(files_hint(&gates(true, true, true, true))
+            .unwrap()
+            .contains("Offline"));
+        assert!(files_hint(&gates(true, false, false, true))
+            .unwrap()
+            .contains("sidecar"));
+        assert!(files_hint(&gates(true, false, true, false))
+            .unwrap()
+            .contains("SC_DOCUMENTS=1"));
     }
 }
