@@ -927,16 +927,64 @@ fn map_assets_are_allow_listed() {
         "/assets/map/ATTRIBUTION.md",
         "/assets/map/tiles/other.png",
         "/assets/map/tiles/bodies/missing.png",
-        "/assets/map/tiles/bodies/../../secret.txt",
-        "/assets/map/tiles/%2e%2e/%2e%2e/secret.txt",
         "/assets/map/",
     ] {
         let r = request(a, "GET", p, &[], "");
         assert_eq!(r.status, 404, "{p}");
         assert_eq!(r.body, b"Not found", "{p}");
     }
+    for p in [
+        "/assets/map/tiles/bodies/../../secret.txt",
+        "/assets/map/tiles/%2e%2e/%2e%2e/secret.txt",
+    ] {
+        assert_eq!(request(a, "GET", p, &[], "").status, 400, "{p}");
+    }
     // Other /assets paths are not served from disk.
     let r = request(a, "GET", "/assets/secret.txt", &[], "");
     assert_ne!(r.body, b"no");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn sidecar_only_routes_are_not_forwarded() {
+    let sc = start_sidecar();
+    let (h, _) = start(with_sidecar(sc));
+    let a = h.addr();
+    for p in [
+        "/services/star-citizen/identity/sign",
+        "/services/star-citizen/identity/derive",
+        "/services/star-citizen/identity/session",
+        "/identity/session",
+        "/services/star-citizen/ingest/lines",
+        "/services/star-citizen/sidecar/shutdown",
+        "/services/star-citizen/fabric-login/open",
+        "/services/star-citizen/fabric-login/resolve",
+    ] {
+        let r = request(a, "POST", p, &[JSON_CT], "{}");
+        assert_eq!(r.status, 404, "{p}");
+        assert!(!r.has_header("x-sidecar: yes"), "{p} reached the sidecar");
+    }
+    // Paths the sidecar's URL parser would rewrite into those are refused.
+    for p in [
+        "/services/star-citizen/x/../identity/sign",
+        "/services/star-citizen/x/%2E%2e/identity/sign",
+        "/services/star-citizen/./identity/sign",
+        "//evil/services/star-citizen/identity/sign",
+        "/services/star-citizen\\identity\\sign",
+    ] {
+        let r = request(a, "POST", p, &[JSON_CT], "{}");
+        assert_eq!(r.status, 400, "{p}");
+        assert!(!r.has_header("x-sidecar: yes"), "{p} reached the sidecar");
+    }
+    // Health (read-only) and ordinary routes still pass through.
+    let r = request(a, "GET", "/services/star-citizen/sidecar/health", &[], "");
+    assert!(r.has_header("x-sidecar: yes"));
+    let r = request(
+        a,
+        "POST",
+        "/services/star-citizen/missions",
+        &[JSON_CT],
+        "{}",
+    );
+    assert!(r.has_header("x-sidecar: yes"));
 }

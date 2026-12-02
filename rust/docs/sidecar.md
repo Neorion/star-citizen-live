@@ -62,6 +62,14 @@ All under `http://127.0.0.1:<PORT>`. Every request needs
 | `POST /services/star-citizen/identity/derive` | Makes keys with the app's own Fabric helpers and unlocks nothing. `{create:true}` new identity; `{mnemonic}`, `{seed}` or `{xprv}` restore; reply `{type:'IdentityKeys', data:{mnemonic, xprv, xpub, pubkey, network}}`. `{vault:{passphrase, extraDevices}}` builds a master-seed vault, reply `{type:'MasterSeedVault', data}`. Bad input: `400` with a generic message (input is never echoed). The Rust app encrypts the answer itself (gc-screens-identity `keyfile`). |
 | `POST /services/star-citizen/fabric-login/open` | `{url}` with a `fabric://login?…` link: checks it, fetches the pending hub session, keeps it, reply `{type:'FabricLoginPrompt', data:{kind, sessionId, hubBase, origin, message, nonce}}`. |
 | `POST /services/star-citizen/fabric-login/resolve` | `{sessionId, approve}`: signs and completes the Passport sign-in with the unlocked identity (`409` when locked, `404` unknown session), or drops it. Reply `{ok, approved}`. |
+| `POST /services/star-citizen/identity/sign` | `{kind:'mission.accept', claimId}`: BIP340 Schnorr by the unlocked identity over the acceptance message the sidecar builds from its own register (`MissionManager.acceptanceMessage`, the bytes Electron's `identity:sign-message` signs). Reply `{type:'IdentitySignature', data:{kind, message, pubkey, signature}}`; the caller sends `{decision:'approve', signatures:{[pubkey]:signature}}` to `…/claims/:id/validate`. No caller-supplied messages (`400`); `409` locked or claim not pending, `404` unknown claim, `403` not an authority of the contract. |
+
+gc-server never forwards `sidecar/shutdown`, `ingest/lines`,
+`identity/session` (also at the root), `identity/derive`, `identity/sign` or
+`fabric-login/*` from its HTTP port (`404`): only the Rust app's own
+`Remote` reaches them, straight to the sidecar with the token. It also
+refuses paths a WHATWG URL parser would rewrite (dot segments, `%2e`,
+backslashes, a leading `//`), so an exact-path check cannot be dodged.
 
 Every other route of `port-specs/bridge.md` section 2 works as in Android
 mode, with the token header.

@@ -127,13 +127,31 @@ Newest first. "Open" items wait for Neo.
 11. **Lagging subscribers.** `BusMessage` has no `Lagged` variant; gc-core
    resends the latest `LogStatus` and `HistoryUpdated` instead. Add a proper
    variant only if a screen needs it.
-12. **Signing in the UI.** Approving a contract that has authorities needs a
-   signature; add `Action::SignMessage` or a sidecar sign route.
+12. **Signing in the UI.** (Done in Wave 2c, needs Neo's nod on the shape.)
+   No `Action::SignMessage`: the contract screen calls a new sidecar route
+   itself, `POST P/identity/sign {kind:'mission.accept', claimId}`, then
+   sends the signature to `P/claims/:id/validate`. The sidecar builds the
+   message from its own register (`MissionManager.acceptanceMessage`, the
+   bytes Electron's `identity:sign-message` signs), so it is not a general
+   signing oracle; it refuses while locked, for a claim that is not pending,
+   and for an identity that is not one of the contract's authorities.
+   gc-server no longer forwards the sidecar-only routes (sign, derive,
+   session, ingest, shutdown, fabric-login) from its web port, and refuses
+   paths the sidecar's URL parser would rewrite. Verified: Node test (the
+   register accepts the signature end to end), gc-screens-social and
+   gc-server tests. Open (inferred from the JS, not tested): for k > 1
+   authorities, `validateClaim` wants all k signatures in one request and
+   nothing collects them across signers, so k > 1 cannot complete from this
+   app, nor from Electron's UI, which also sends one signature.
 13. **macOS CI flake.** `gc-core` test `shutdown_is_clean_and_quick` timed
    out once on macOS ("finish after restart"); not reproduced on Linux in 85
    runs. Could be a slow runner or a real restart race; investigate.
-14. **Library "Delete all"** opens its own SnapshotStore; route it through the
-   shell so the running snapshotter's index is not overwritten.
+14. **Library "Delete all"** (Done in Wave 2c.) The screen pushes
+   `Action::DeleteSnapshots`; the shell deletes through the running
+   snapshotter's store, and the grid re-reads until it is empty. Verified
+   by the gc-screens-local Library test (the shell's part is played by the
+   test).
+
 7. **@fabric packages.** The pinned git commits must stay fetchable for the
    sidecar build; confirm with Eric.
 

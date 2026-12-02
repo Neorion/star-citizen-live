@@ -198,6 +198,48 @@ describe('SC_MODE=sidecar process', () => {
     assert.equal(none.status, 404);
   });
 
+  it('signs a contract acceptance with the unlocked identity, and nothing else', async () => {
+    const sign = (body, opts = {}) => call(port, 'POST', '/identity/sign', Object.assign({ body }, opts));
+    assert.equal((await sign({ kind: 'mission.accept', claimId: 'x' }, { token: null })).status, 401);
+    assert.equal((await call(port, 'GET', '/identity/sign')).status, 405);
+    assert.equal((await sign({ kind: 'raw', message: 'anything' })).status, 400);
+    assert.equal((await sign({ message: 'anything' })).status, 400);
+
+    const ident = createIdentity();
+    const other = createIdentity();
+    const mission = await call(port, 'POST', '/missions', {
+      body: { title: 'Sidecar sign test', createdBy: ident.pubkey, authorities: { keys: [ident.pubkey], threshold: 1 } }
+    });
+    assert.equal(mission.status, 200, JSON.stringify(mission.j));
+    const mid = mission.j.data.id;
+    const claim = await call(port, 'POST', `/missions/${mid}/claim`, { body: { claimantId: ident.pubkey, note: 'done' } });
+    assert.equal(claim.status, 200, JSON.stringify(claim.j));
+    const cid = claim.j.data.id;
+
+    // Locked: refuse.
+    assert.equal((await sign({ kind: 'mission.accept', claimId: cid })).status, 409);
+    // Not an authority: refuse.
+    assert.equal((await call(port, 'POST', '/identity/session', { body: { xprv: other.xprv } })).status, 200);
+    assert.equal((await sign({ kind: 'mission.accept', claimId: cid })).status, 403);
+    // The authority signs; the register accepts the signature.
+    assert.equal((await call(port, 'POST', '/identity/session', { body: { xprv: ident.xprv } })).status, 200);
+    assert.equal((await sign({ kind: 'mission.accept', claimId: 'claim-missing' })).status, 404);
+    const sig = await sign({ kind: 'mission.accept', claimId: cid });
+    assert.equal(sig.status, 200, JSON.stringify(sig.j));
+    assert.equal(sig.j.type, 'IdentitySignature');
+    assert.equal(sig.j.data.pubkey, ident.pubkey);
+    assert.match(sig.j.data.signature, /^[0-9a-f]{128}$/);
+    assert.equal(JSON.parse(sig.j.data.message).claimId, cid);
+    const ok = await call(port, 'POST', `/claims/${cid}/validate`, {
+      body: { decision: 'approve', officerId: ident.pubkey, signatures: { [sig.j.data.pubkey]: sig.j.data.signature } }
+    });
+    assert.equal(ok.status, 200, JSON.stringify(ok.j));
+    assert.equal(ok.j.data.decision, 'approve');
+    // Once decided, no more signatures for it.
+    assert.equal((await sign({ kind: 'mission.accept', claimId: cid })).status, 409);
+    assert.equal((await call(port, 'POST', '/identity/session', { body: { lock: true } })).status, 200);
+  });
+
   it('shuts down cleanly via the loopback route without writing history', async () => {
     const r = await call(port, 'POST', '/sidecar/shutdown');
     assert.equal(r.status, 202);

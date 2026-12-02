@@ -296,6 +296,16 @@ async fn handle(State(st): State<Arc<AppState>>, req: Request) -> Response<Body>
     if !st.guard.origin_ok(&parts.method, &parts.headers) {
         return routes::error(StatusCode::FORBIDDEN, "Forbidden origin");
     }
+    let path = parts.uri.path();
+    if proxy::rewritten_by_sidecar(path) {
+        return routes::error(StatusCode::BAD_REQUEST, "Bad path");
+    }
+    if proxy::sidecar_only(path) {
+        return json_response(
+            StatusCode::NOT_FOUND,
+            &serde_json::json!({"error": "Not found", "path": path}),
+        );
+    }
     if let Some(r) = statics::dispatch(
         st.assets_dir.as_deref(),
         &st.spa,
@@ -327,7 +337,6 @@ async fn handle(State(st): State<Arc<AppState>>, req: Request) -> Response<Body>
     if let Some(r) = routes::dispatch(&st, &parts.method, &parts.uri, &bytes).await {
         return r;
     }
-    let path = parts.uri.path();
     let sidecar = st.sidecar.read().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(sc) = &sidecar else {
         return proxy::degraded(&parts.method, path).unwrap_or_else(proxy::fabric_down);
