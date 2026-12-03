@@ -372,8 +372,10 @@ pub fn run(t0: Instant, opts: PerfOptions) -> i32 {
         });
     }
     let main_ctx = ctx.clone();
+    let waker_main: Arc<dyn Fn() + Send + Sync> =
+        Arc::new(move || main_ctx.request_repaint_of(egui::ViewportId::ROOT));
     let waker = Waker {
-        main: Arc::new(move || main_ctx.request_repaint_of(egui::ViewportId::ROOT)),
+        main: Arc::clone(&waker_main),
         overlay: Arc::new(|| {}),
     };
 
@@ -412,6 +414,8 @@ pub fn run(t0: Instant, opts: PerfOptions) -> i32 {
                 }
             });
     }
+    // Voice is attached as in the window (out of voice its thread waits).
+    let voice = crate::voice::app_voice(started.voice_remote, Arc::clone(&waker_main));
     let mut shell = Shell::new(ShellParts {
         registry,
         local: started.local,
@@ -424,6 +428,7 @@ pub fn run(t0: Instant, opts: PerfOptions) -> i32 {
         sidecar: started.sidecar,
         overlay: Some(started.overlay),
     });
+    shell.attach_voice(voice);
 
     let startup = json!({
         "assemble_ms": assemble_ms,

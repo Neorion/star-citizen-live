@@ -1297,10 +1297,15 @@ impl Shell {
     }
 
     fn content(&mut self, ui: &mut Ui, now: Instant) {
+        let on_group_page = self
+            .screens
+            .stack
+            .last()
+            .is_some_and(|(r, _)| group_from_route(r).is_some());
         let voice = self
             .voice
             .as_ref()
-            .filter(|_| self.st.gates.allows(gc_screen::ScreenClass::Fabric));
+            .filter(|_| on_group_page && self.st.gates.allows(gc_screen::ScreenClass::Fabric));
         let voice_view = voice.map(|v| v.view());
         let mut voice_action = None;
         let (screens, st) = (&mut self.screens, &mut self.st);
@@ -1409,10 +1414,11 @@ impl Shell {
         let Some(v) = self.voice.as_ref() else {
             return;
         };
-        let view = v.view();
-        if !(view.joined || (view.busy && view.group_id.is_some())) {
+        let s = &v.state().session;
+        if !(s.joined || (s.phase != gc_voice::session::Phase::Idle && s.group_id.is_some())) {
             return;
         }
+        let view = v.view();
         let mut action = None;
         egui::Panel::right("gc-voice")
             .resizable(false)

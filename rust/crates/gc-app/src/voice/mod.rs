@@ -13,3 +13,16 @@ pub mod view;
 
 pub use runtime::{PttStatus, VoiceRuntime, VoiceState};
 pub use view::VoiceUi;
+
+/// The app's voice: the session over the sidecar's voice routes on
+/// `remote`, the real media, the system's push-to-talk watcher; `wake`
+/// wakes the main window. Used by the window and the measurement mode.
+pub fn app_voice(remote: gc_screen::Remote, wake: runtime::Repaint) -> VoiceUi {
+    VoiceUi::new(VoiceRuntime::start(
+        Box::new(gc_voice::client::RemoteVoiceApi::new(remote)),
+        media::real_factory(),
+        gc_voice::settings::VoiceSettings::default(),
+        runtime::os_ptt_starter(),
+        wake,
+    ))
+}
