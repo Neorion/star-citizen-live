@@ -1106,3 +1106,22 @@ Newest first. "Open" items wait for Neo.
     small request waited behind both uploads) and
     `uploads_go_one_at_a_time_on_their_own_lane`, on a fake transport whose
     uploads hang until released.
+  - Changed game log path (2026-12-03): kept "applies after a restart"
+    rather than switching the log follower live. Decision: switching live
+    means stopping gc-core's live thread alone, settling the old live
+    file's session row and cursor, resetting the monitor and making the
+    engine's log path changeable; that is the history-saving code findings
+    1, 5 and 6 just fixed, so it is not worth the risk for a rare setting.
+    Instead Settings > Game log now says, in place and for as long as it
+    holds, "Saved. The app reads the new game log after a restart." with a
+    "Restart now" button (a toast says it once too). The button closes the
+    window for real (not to the tray); once the services have stopped,
+    `main` starts the same program again with the same arguments
+    (`gc_app::restart_command`). Putting the path back to the one in use
+    removes the prompt. Verified by
+    `a_new_log_path_says_a_restart_is_needed_and_offers_one` (did not
+    compile before: no restart existed), `the_log_path_in_use_needs_no_restart`
+    and `restart_runs_this_program_with_its_own_arguments`. That the new
+    copy starts on a real desktop is inferred (not run here); if the
+    services take longer than the 2.6 s shutdown budget the new copy starts
+    anyway, as the old one is about to exit.

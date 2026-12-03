@@ -23,6 +23,7 @@ use gc_ui_kit::widgets::{self, Toasts};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
@@ -193,6 +194,10 @@ const VOICE_PANEL_WIDTH: f32 = 260.0;
 /// adds the auto-lock choice under it.
 const IDENTITY_SETTINGS: &str = "settings/identity";
 
+/// Said in Settings > Game log (and once as a toast) while a changed path
+/// waits for a restart.
+pub const LOG_PATH_RESTART: &str = "Saved. The app reads the new game log after a restart.";
+
 /// Toast shown once per version when an update is downloaded and verified.
 pub const UPDATE_READY_TOAST: &str = "Update ready, restart to install";
 
@@ -322,6 +327,11 @@ pub struct Shell {
     /// The window is closing for real (tray Quit, a quitting close, an
     /// update install): a close request is no longer turned into a hide.
     quitting: bool,
+    /// The game log path the running engine was started with; a different
+    /// saved path is used only after a restart.
+    log_path_in_use: Option<String>,
+    /// Set by "Restart now": the app starts itself again after it quits.
+    restart: Arc<AtomicBool>,
     /// When input last restarted the auto-lock countdown (`None`: not
     /// since the last unlock or lock).
     activity_sent: Option<Instant>,
@@ -350,6 +360,7 @@ impl Shell {
             .to_string();
         prefs.set("snapshotsDir", Value::String(snaps));
         let log_path_edit = p.settings.log_path.clone().unwrap_or_default();
+        let log_path_in_use = p.settings.log_path.clone();
         let update_feed_edit = p.settings.updates.feed_url.clone();
         let update_status = if p.settings.updates.enabled {
             gc_update::Status::Idle
@@ -410,6 +421,8 @@ impl Shell {
             tray: None,
             hidden: false,
             quitting: false,
+            log_path_in_use,
+            restart: Arc::new(AtomicBool::new(false)),
             activity_sent: None,
             voice: None,
             voice_refreshed: None,
@@ -442,6 +455,28 @@ impl Shell {
     /// The window is closing for real.
     pub fn quitting(&self) -> bool {
         self.quitting
+    }
+    /// Share the flag "Restart now" sets, so the program can start itself
+    /// again once its services have stopped.
+    pub fn attach_restart(&mut self, flag: Arc<AtomicBool>) {
+        self.restart = flag;
+    }
+    /// The player asked for a restart (Settings > Game log).
+    pub fn restart_requested(&self) -> bool {
+        self.restart.load(Ordering::Acquire)
+    }
+    /// A saved game log path differs from the one in use, so it waits for
+    /// a restart.
+    pub fn log_path_needs_restart(&self) -> bool {
+        self.settings.log_path != self.log_path_in_use
+    }
+
+    /// Quit and start again (a changed game log path needs it).
+    fn restart_app(&mut self, ctx: &egui::Context) {
+        self.restart.store(true, Ordering::Release);
+        self.quitting = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.request_repaint();
     }
     /// The in-game overlay setting (the tray's check item follows it).
     pub fn overlay_enabled(&self) -> bool {
@@ -960,7 +995,9 @@ impl Shell {
                 self.log_path_edit = paths[0].clone();
                 self.settings.log_path = Some(paths[0].clone());
                 self.save_settings();
-                self.toasts.info("Game log path applies at the next start");
+                if self.log_path_needs_restart() {
+                    self.toasts.info(LOG_PATH_RESTART);
+                }
             }
             ShellPick::CorpusDirs | ShellPick::CorpusFiles => {
                 let list = if which == ShellPick::CorpusDirs {
@@ -1800,13 +1837,27 @@ impl Shell {
                 if new != self.settings.log_path {
                     self.settings.log_path = new;
                     self.save_settings();
-                    self.toasts.info("Game log path applies at the next start");
+                    if self.log_path_needs_restart() {
+                        self.toasts.info(LOG_PATH_RESTART);
+                    }
                 }
             }
             if widgets::secondary_button(ui, "Choose file").clicked() {
                 self.shell_pick(ShellPick::LogPath, PickKind::File);
             }
         });
+        if self.log_path_needs_restart() {
+            // The engine follows one log for its lifetime; switching it
+            // live would touch history saving, so the change waits for a
+            // restart, and says so until then.
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(LOG_PATH_RESTART).color(theme::WARNING));
+                if widgets::primary_button(ui, "Restart now").clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.restart_app(&ctx);
+                }
+            });
+        }
         ui.add_space(8.0);
         widgets::section_label(ui, "Imported archives");
         let mut remove: Option<(bool, String)> = None;

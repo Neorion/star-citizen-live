@@ -806,3 +806,57 @@ fn hiding_the_overlay_in_edit_mode_saves_the_moved_position() {
     assert!(!saved.overlay.enabled);
     assert_eq!(saved.overlay.placement.pos, Some([300.0, 40.0]));
 }
+
+/// Review finding 17 (screens report item 5): a new game log path is used
+/// only after a restart, so Settings says so plainly, keeps saying it, and
+/// offers a restart; the restart closes the window for real and asks the
+/// app to start again.
+#[test]
+fn a_new_log_path_says_a_restart_is_needed_and_offers_one() {
+    let mut e = Env::new(Registry::default());
+    e.h.state_mut().open_settings("app/log");
+    e.h.run();
+    assert!(e.h.query_by_label("Restart now").is_none());
+    e.h.get_by_label("Choose file").click();
+    e.h.run();
+    let id = e
+        .host
+        .try_iter()
+        .find_map(|c| match c {
+            HostCmd::Pick { id, .. } => Some(id),
+            _ => None,
+        })
+        .expect("a file pick was asked for");
+    e.send(AppEvent::Picked {
+        id,
+        paths: vec!["/games/StarCitizen/LIVE/Game.log".into()],
+    });
+    e.h.run();
+    assert_eq!(
+        e.shell().settings().log_path.as_deref(),
+        Some("/games/StarCitizen/LIVE/Game.log")
+    );
+    assert!(e.h.query_all_by_label_contains("after a restart").count() >= 1);
+    // Still said on the next frames, not only in a passing toast.
+    e.h.run_steps(3);
+    assert!(e.h.query_all_by_label_contains("after a restart").count() >= 1);
+    assert!(!e.shell().restart_requested());
+    e.h.get_by_label("Restart now").click();
+    e.h.run();
+    assert!(e.shell().restart_requested());
+    assert!(e.shell().quitting(), "the window closes for real");
+}
+
+/// Putting the path back to the one in use takes the restart prompt away.
+#[test]
+fn the_log_path_in_use_needs_no_restart() {
+    let settings = AppSettings {
+        log_path: Some("/games/StarCitizen/LIVE/Game.log".into()),
+        ..Default::default()
+    };
+    let mut e = Env::build(Registry::default(), settings, None);
+    e.h.state_mut().open_settings("app/log");
+    e.h.run();
+    assert!(e.h.query_by_label("Restart now").is_none());
+    assert!(e.h.query_by_label_contains("after a restart").is_none());
+}
