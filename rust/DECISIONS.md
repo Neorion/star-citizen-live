@@ -717,3 +717,11 @@ Newest first. "Open" items wait for Neo.
     Not ported: `electronAccelerator` (Electron globalShortcut only).
     Verified by `gc-voice/tests/settings.rs` (the four Electron cases plus
     normalize, sanitize and JSON round trip).
+  - Talk gate (2026-12-03): `gc_voice::gate::TalkGate` ports the
+    renderer's send rule and `_vadTick` (50 ms samples, 220 ms hangover,
+    threshold = sensitivity, inclusive, clamped 0.02..1). Deafen also
+    releases the push-to-talk key (Electron `toggleDeafen`). Speaking is
+    reported on edges of "transmitting"; difference from Electron, which
+    in VAD mode publishes speaking even while muted: the Rust side never
+    shows a muted operator as speaking. Verified by
+    `gc-voice/tests/gate.rs`.
