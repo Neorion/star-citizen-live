@@ -73,10 +73,32 @@ fn legacy_id(parts: &[String]) -> String {
     id_for(&refs)
 }
 
+/// Every table a history lives in: emptied by a replacing import.
+const HISTORY_TABLES: [&str; 14] = [
+    "missions",
+    "deaths",
+    "sessions",
+    "quantum",
+    "incap",
+    "crimestat",
+    "players",
+    "heat",
+    "cursors",
+    "generators",
+    "meta",
+    "live_log",
+    "covered",
+    "channel_logs",
+];
+
+/// With `replace`, whatever the store holds is dropped first, in the same
+/// transaction; refused like a plain import when a legacy history was
+/// already imported (meta `importedAt`), so it runs once.
 pub(crate) fn import(
     conn: &mut Connection,
     history: &Value,
     cursors: Option<&Value>,
+    replace: bool,
 ) -> Result<ImportReport> {
     let h = history
         .as_object()
@@ -87,6 +109,20 @@ pub(crate) fn import(
         Some(_) => return Err(Error::BadLegacy("cursors are not an object".into())),
     };
     let tx = conn.transaction()?;
+    if replace {
+        let imported: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM meta WHERE key = 'importedAt')",
+            [],
+            |r| r.get(0),
+        )?;
+        if imported {
+            return Err(Error::NotEmpty);
+        }
+        for t in HISTORY_TABLES {
+            tx.execute(&format!("DELETE FROM {t}"), [])?;
+        }
+        tx.execute("UPDATE counters SET n = 0", [])?;
+    }
     let empty: bool = tx.query_row(
         "SELECT NOT EXISTS (SELECT 1 FROM missions) AND NOT EXISTS (SELECT 1 FROM deaths)
             AND NOT EXISTS (SELECT 1 FROM sessions) AND NOT EXISTS (SELECT 1 FROM quantum)

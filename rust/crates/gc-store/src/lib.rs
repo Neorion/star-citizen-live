@@ -483,7 +483,22 @@ impl Store {
         history: &Value,
         cursors: Option<&Value>,
     ) -> Result<ImportReport> {
-        import::import(&mut self.conn, history, cursors)
+        import::import(&mut self.conn, history, cursors, false)
+    }
+
+    /// Replace everything the store holds (rows, heat, counters, cursors,
+    /// bookkeeping) with a legacy history, in one transaction: for the
+    /// Electron app's history, imported into a store the logs already
+    /// filled (review finding 12). The logs its cursors do not cover are
+    /// read again afterwards. Nothing is read from or written to disk
+    /// here. Refused with [`Error::NotEmpty`] once a legacy history was
+    /// imported, so it runs once.
+    pub fn replace_with_legacy(
+        &mut self,
+        history: &Value,
+        cursors: Option<&Value>,
+    ) -> Result<ImportReport> {
+        import::import(&mut self.conn, history, cursors, true)
     }
 
     /// Read `history.json` (and `log-cursors.json` when it exists), import
