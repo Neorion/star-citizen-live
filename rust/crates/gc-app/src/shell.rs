@@ -425,7 +425,8 @@ impl Shell {
     }
     /// Group voice: Join and Leave on group pages, the active panel while
     /// in voice, and the Voice settings section.
-    pub fn attach_voice(&mut self, voice: VoiceUi) {
+    pub fn attach_voice(&mut self, mut voice: VoiceUi) {
+        voice.set_saved_volumes(self.settings.voice.peer_volumes.clone());
         self.voice = Some(voice);
     }
     pub fn voice(&self) -> Option<&VoiceUi> {
@@ -1327,10 +1328,11 @@ impl Shell {
                     if let (Some(view), Some(v), Some(key)) =
                         (&voice_view, voice, group_from_route(route))
                     {
+                        // By the group's id, even on a page opened by slug.
+                        let group = v.button_group_for(&key, page.record_id().as_deref());
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Group voice").color(theme::DIM));
-                            voice_action =
-                                gc_screens_voice::join_button(ui, view, &v.button_group_for(&key));
+                            voice_action = gc_screens_voice::join_button(ui, view, &group);
                         });
                         ui.add_space(4.0);
                     }
@@ -1380,6 +1382,14 @@ impl Shell {
             return;
         };
         v.frame(ctx, now, open);
+        // Per-member volumes are kept on this machine (not the sidecar).
+        if let Some(volumes) = v.take_saved_volumes_change() {
+            self.settings.voice.peer_volumes = volumes;
+            self.save_settings();
+        }
+        let Some(v) = self.voice.as_mut() else {
+            return;
+        };
         if !open {
             // Listed again on the next open (devices come and go).
             v.forget_devices();

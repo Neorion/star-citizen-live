@@ -14,6 +14,8 @@ testing = []
 [dependencies]
 gc-model.workspace = true
 gc-screen = { path = "../gc-screen" }
+# The push-to-talk bind type (one type for the stored bind and the watcher).
+gc-ptt = { path = "../gc-ptt" }
 serde.workspace = true
 serde_json.workspace = true
 

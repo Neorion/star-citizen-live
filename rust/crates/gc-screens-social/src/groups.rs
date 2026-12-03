@@ -515,6 +515,11 @@ impl Screen for GroupPage {
     fn draws_back(&self) -> bool {
         true
     }
+    /// The group's id once loaded (the page may be open by its slug).
+    fn record_id(&self) -> Option<String> {
+        let id = self.detail.group()?.get("id")?.as_str()?.trim();
+        (!id.is_empty()).then(|| id.to_string())
+    }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         if ghost_button(ui, "← Back").clicked() {
             cx.actions.push(Action::Back);

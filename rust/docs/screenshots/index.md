@@ -31,7 +31,7 @@ Data: a synthetic log archive from `gc-perf gen` (placeholder pilots `TestPilot`
 | 15c-voice-settings-ptt.png | Voice settings (port of `VoiceSettingsPanel`, plus device pickers and a level meter): push-to-talk on, bind Shift+Tab with Rebind and Reset, input level, microphone and speaker pickers (same headless render) |
 | 15d-voice-settings-capture.png | Settings while capturing a new bind: "Press a key…" with the accent ring, Cancel, Reset disabled; Escape cancels (same headless render) |
 | 15e-voice-settings-vad.png | Settings in voice-activity mode: sensitivity slider (0.04 to 0.4, step 0.02, as Electron) and the live meter with the threshold mark; green while above it (same headless render) |
-| 15f-voice-settings-not-joined.png | Settings before joining: a Ctrl+V bind, the note shown when global push-to-talk cannot start, and the meter idle until a call starts (same headless render) |
+| 15f-voice-settings-not-joined.png | Settings before joining: a Ctrl+V bind, the note shown when global push-to-talk cannot start, the "Test microphone" toggle (re-rendered 2026-12-03 when it was added), and the meter idle until the test or a call starts (same headless render) |
 | 15g-voice-join-button.png | The group's Join or Leave voice button: not in voice, in this group's room (green), joining (disabled), and a join error beside it (same headless render) |
 | 15-identity-menu.png | Header identity menu before setup |
 | 16-map.png | Map tab, universe view (needs the sidecar) |

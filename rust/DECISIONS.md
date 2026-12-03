@@ -912,7 +912,7 @@ Newest first. "Open" items wait for Neo.
     unmapped key) switches to the window's own keys (`InWindowPtt`) and
     the Voice settings show why. Stored bind stays
     `gc_voice::settings::PttBind`, converted through the Electron JSON
-    shape. Verified by `the_watcher_runs_only_while_joined_in_push_to_talk`,
+    shape (superseded the same day: one type, see "Voice gaps" below). Verified by `the_watcher_runs_only_while_joined_in_push_to_talk`,
     `without_global_keys_push_to_talk_falls_back_to_the_window`,
     `binds_convert_through_the_electron_shape`.
   - Media: `voice::media::real_factory` builds `RtcMesh::new(MeshConfig
@@ -921,7 +921,9 @@ Newest first. "Open" items wait for Neo.
     Device changes apply on the next join (the running call keeps its
     devices). Devices are listed on a short-lived thread each time the
     Voice settings open. The meter is live only while joined; out of
-    voice nothing opens the microphone (no test-mic engine).
+    voice nothing opens the microphone (no test-mic engine). (Device
+    changes and the test microphone: superseded the same day, see "Voice
+    gaps" below.)
   - Late signals: a peer that left and then signals gets a link that the
     session removes after its 5 s grace window; already the case, pinned
     by `gc-voice` `a_late_signal_from_a_peer_that_left_leaves_no_dead_link`.
@@ -933,8 +935,9 @@ Newest first. "Open" items wait for Neo.
     session while joined, else from the sidecar as before. Settings saves
     are immediate except the sensitivity slider (saved 400 ms after it
     rests). Per-peer volume is kept in the app for the session (not
-    persisted). Leave on quit: `Shell::logic` quits the runtime as soon as
-    the close is a real quit (tray Quit, quitting close, update install),
+    persisted; superseded the same day, see "Voice gaps" below). Leave
+    on quit: `Shell::logic` quits the runtime as soon as the close is a
+    real quit (tray Quit, quitting close, update install),
     before the services stop. Verified by `tests/voice_shell.rs` and the
     end-to-end `tests/voice_e2e.rs`
     (`two_sessions_talk_over_a_loopback_mesh_with_push_to_talk`).
@@ -980,3 +983,82 @@ Newest first. "Open" items wait for Neo.
     `google-chrome` after the workspace tests (about 5 s once built; the
     step fails if Chrome is missing). Chrome runs with `--no-sandbox`
     (runners and root containers cannot use its sandbox; the page is ours).
+- Voice gaps (2026-12-03, voice-gaps agent, gc-voice session, gc-app
+  voice, gc-audio, gc-ptt, gc-screens-voice):
+  - Audio that cannot start no longer leaves the room (matches Electron,
+    which stays joined, silent, and shows the error). `MediaFactory` is now
+    two makers, mesh and audio (`MediaFactory::new`), so the mesh links
+    even when the audio fails; the call then runs on a no-op audio and
+    `SessionSnapshot::media_error` says why (shown in the voice panel and
+    Settings > Voice). A microphone that fails while the speakers open is
+    a listen-only call with a warning (`gc_app::voice::media::start_audio`).
+    Cleared on leave. Verified by `gc-voice` session tests
+    `audio_that_cannot_start_stays_joined_and_says_why`,
+    `a_listen_only_start_keeps_the_call_and_shows_the_warning`, and gc-app
+    `a_microphone_that_cannot_open_starts_listen_only_with_a_warning`,
+    `the_panel_shows_why_the_audio_is_off_while_still_joined`.
+  - A microphone or speaker change in Settings > Voice during a call now
+    applies at once: the session stops the call's audio and opens it again
+    on the new devices (old devices closed first), keeping the WebRTC
+    links, deafen and per-peer volumes; other settings changes, and the
+    same devices again, restart nothing; out of voice nothing opens. A
+    restart that works clears an earlier audio error. The session now
+    keeps per-peer volumes for its lifetime and re-applies them to new
+    audio and to a peer that comes back. Verified by
+    `a_device_change_in_a_call_restarts_only_the_audio`,
+    `a_device_change_out_of_voice_opens_nothing`,
+    `a_device_change_that_fixes_a_failed_audio_clears_the_warning`.
+  - Microphone test out of voice: Settings > Voice shows a "Test
+    microphone" toggle while not in a call. On, the session opens the
+    microphone alone (`AudioUse::MicTest`, `gc_audio::AudioEngine::
+    start_input_only`, no speakers), ticks every 50 ms
+    (`MIC_TEST_TICK_MS`) only to read the level (frames dropped, nothing
+    sent) and the meter shows it against the VAD threshold. It closes when
+    toggled off, when the Voice section closes (`VoiceUi::frame`), when
+    joining voice or resuming a room, and on quit; a microphone change
+    while testing moves the test to it. Off, nothing runs (no tick, no
+    device). Verified by `the_microphone_test_opens_only_the_mic_and_shows_its_level`,
+    `joining_voice_closes_the_microphone_test`,
+    `a_microphone_test_that_cannot_open_says_why`, gc-audio
+    `the_microphone_test_opens_only_the_microphone`, gc-app
+    `the_microphone_test_opens_the_microphone_alone` and
+    `the_microphone_test_runs_only_while_on_and_the_section_is_open`,
+    widgets `settings_microphone_test_toggle_out_of_voice` and
+    `the_microphone_test_meter_asks_for_frames_only_while_on`.
+    Screenshot 15f re-rendered with the toggle (only 15f changed).
+  - Per-peer volume is saved between sessions in `app-settings.json`
+    (`voice.peerVolumes`, `gc_app::settings::VoiceLocalSettings`), keyed by
+    the member's x-only pubkey (64 lower-case hex, from the roster pubkey,
+    else from the `gv-` peer id), so `02`/`03` and x-only forms share one
+    entry; volume 1 removes the entry. Not sent to the sidecar (Electron
+    has no per-peer volume to share it with). `VoiceUi` applies a saved
+    volume when the member shows up in a call; the shell saves on change
+    through the settings writer (which coalesces a slider drag). Verified
+    by `per_peer_volume_is_saved_by_pubkey_and_comes_back_next_session`
+    (voice_shell), `peer_volumes_round_trip_and_old_files_load`,
+    `volume_keys_are_the_x_only_pubkey`, and gc-voice
+    `a_peer_volume_holds_when_the_peer_leaves_and_comes_back_and_across_calls`.
+  - A group page opened by its slug now shows Leave voice for the room
+    we are in (it showed Join when the room was joined from the id's page
+    or resumed). New `gc_screen::Screen::record_id` (default `None`; a
+    defaulted trait method, nothing else changes): the group page returns
+    the loaded group's id, and the shell gives that id to the join button
+    (`VoiceUi::button_group_for(key, page_id)`), so the button compares by
+    id and Join joins by id; before the page loads it falls back to the
+    old key match. Verified by gc-screens-social
+    `a_group_page_opened_by_slug_reports_the_group_id` and voice_shell
+    `a_group_page_opened_by_slug_shows_leave_for_the_room_we_are_in`,
+    `joining_from_a_slug_page_uses_the_group_id`.
+  - One push-to-talk bind type: `gc_ptt::PttBind` (gc-ptt has no heavy
+    dependencies, so gc-voice now depends on gc-ptt; the other way round
+    would pull gc-screen and egui into gc-ptt). `gc_voice::settings`
+    re-exports it with `KeyEvent`, `key_label`, `normalize_code` and
+    `MODIFIER_CODES`; the JSON round trip in gc-app (`to_ptt_bind`,
+    `from_ptt_bind`) and its test are gone. The merged type keeps
+    gc-voice's stricter port where the two differed: JS truthiness for
+    `code`/`key` (a number code is kept as text) and `keyLabel`'s exact
+    `Key[A-Z]`/`Digit[0-9]` rule (gc-ptt labelled `Key3` as `3`); fields
+    in Electron's order `{shift, alt, ctrl, meta, code}`. `sanitize` and
+    `from_value` are the same function. Verified by gc-voice
+    `the_stored_bind_is_the_push_to_talk_crates_bind` (did not compile
+    before) and the existing gc-voice settings and gc-ptt bind tests.

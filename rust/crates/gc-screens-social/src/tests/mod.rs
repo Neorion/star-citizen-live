@@ -239,6 +239,9 @@ impl Screen for Boxed {
     fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx<'_>) {
         self.0.show(ui, cx)
     }
+    fn record_id(&self) -> Option<String> {
+        self.0.record_id()
+    }
 }
 
 #[test]

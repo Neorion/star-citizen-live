@@ -114,6 +114,16 @@ impl Default for UpdateSettings {
     }
 }
 
+/// Group voice bits only this machine keeps (the rest of the voice
+/// settings live in the sidecar, as in Electron).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct VoiceLocalSettings {
+    /// Per-member playback volume, 0 to 2 (1 = as received), keyed by the
+    /// member's x-only pubkey (64 lower-case hex). Members at 1 are left out.
+    pub peer_volumes: BTreeMap<String, f32>,
+}
+
 /// `app-settings.json`: what only this machine needs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -139,6 +149,8 @@ pub struct AppSettings {
     /// Lock the identity after this many minutes without activity; 0 =
     /// never (Electron's `identityAutoLockMinutes`, default 30).
     pub identity_auto_lock_minutes: u32,
+    /// Group voice: per-member volumes.
+    pub voice: VoiceLocalSettings,
 }
 
 impl Default for AppSettings {
@@ -156,6 +168,7 @@ impl Default for AppSettings {
             updates: UpdateSettings::default(),
             quit_on_close: false,
             identity_auto_lock_minutes: crate::autolock::DEFAULT_MINUTES,
+            voice: VoiceLocalSettings::default(),
         }
     }
 }
@@ -387,5 +400,18 @@ mod tests {
         let s = AppSettings::load(dir.path());
         assert!(!s.notifications);
         assert!(s.sidecar);
+    }
+
+    #[test]
+    fn peer_volumes_round_trip_and_old_files_load() {
+        let mut s = AppSettings::default();
+        s.voice.peer_volumes.insert("ab".repeat(32), 1.5);
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["voice"]["peerVolumes"]["ab".repeat(32)], 1.5);
+        let back: AppSettings = serde_json::from_value(v).unwrap();
+        assert_eq!(back, s);
+        // A file from before has no voice section: no volumes.
+        let old: AppSettings = serde_json::from_str(r#"{"notifications": false}"#).unwrap();
+        assert!(old.voice.peer_volumes.is_empty());
     }
 }

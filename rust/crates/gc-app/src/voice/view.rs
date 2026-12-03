@@ -3,7 +3,7 @@
 //! devices, bind capture) into a [`VoiceView`], and [`VoiceUi::apply`] maps
 //! each [`VoiceAction`] back to a session command or a settings save.
 
-use super::runtime::{from_ptt_bind, to_ptt_bind, PttStatus, VoiceRuntime, VoiceState};
+use super::runtime::{PttStatus, VoiceRuntime, VoiceState};
 use gc_audio::DeviceList;
 use gc_overlay::VoiceLine;
 use gc_ptt::egui_keys::InWindowPtt;
@@ -95,14 +95,19 @@ pub fn voice_view(state: &VoiceState, local: &Local) -> VoiceView {
             .unwrap_or_default(),
         joined: s.joined,
         busy: matches!(s.phase, Phase::Joining | Phase::Leaving),
-        error: s.last_error.as_ref().map(ToString::to_string),
+        mic_test: s.mic_test,
+        error: s
+            .last_error
+            .as_ref()
+            .map(ToString::to_string)
+            .or_else(|| s.media_error.clone()),
         members,
         me: MeView {
             mode: match settings.mode {
                 TalkMode::Ptt => ViewMode::Ptt,
                 TalkMode::Vad => ViewMode::Vad,
             },
-            bind: to_ptt_bind(&settings.ptt_key),
+            bind: settings.ptt_key.clone(),
             ptt_held: s.ptt_held,
             transmitting: s.transmitting,
             input_level: s.input_level,
@@ -117,6 +122,15 @@ pub fn voice_view(state: &VoiceState, local: &Local) -> VoiceView {
             ptt_note: ptt_note(&state.ptt),
         },
     }
+}
+
+/// The key a member's saved volume is kept under: their x-only pubkey (64
+/// lower-case hex), so `02`/`03`-prefixed and x-only forms of one key share
+/// a volume. From the member's pubkey, else from their WebRTC peer id
+/// (`gv-` + x-only pubkey, Electron `webrtcPeerIdFor`).
+pub fn volume_key(pubkey: &str, webrtc_peer_id: &str) -> Option<String> {
+    let x_only = |k: &str| gc_voice::webrtc_peer_id_for(k).map(|id| id["gv-".len()..].to_string());
+    x_only(pubkey).or_else(|| x_only(webrtc_peer_id.strip_prefix("gv-")?))
 }
 
 /// The group key of a group page route (`/groups/<id or slug>[/...]`),
@@ -204,6 +218,12 @@ pub struct VoiceUi {
     meter: bool,
     /// The group key (id or slug) the last join was asked with.
     join_key: Option<String>,
+    /// The microphone test was asked for (closed when the section closes).
+    mic_test_asked: bool,
+    /// Per-member volume kept between sessions, by x-only pubkey (the
+    /// app settings' `voice.peerVolumes`).
+    saved_volumes: BTreeMap<String, f32>,
+    saved_volumes_changed: bool,
 }
 
 impl VoiceUi {
@@ -220,6 +240,43 @@ impl VoiceUi {
             devices_loading: None,
             meter: false,
             join_key: None,
+            mic_test_asked: false,
+            saved_volumes: BTreeMap::new(),
+            saved_volumes_changed: false,
+        }
+    }
+
+    /// The per-member volumes saved last time (by x-only pubkey).
+    pub fn set_saved_volumes(&mut self, volumes: BTreeMap<String, f32>) {
+        self.saved_volumes = volumes;
+    }
+
+    /// The saved volumes, once after each change (for the app settings).
+    pub fn take_saved_volumes_change(&mut self) -> Option<BTreeMap<String, f32>> {
+        std::mem::take(&mut self.saved_volumes_changed).then(|| self.saved_volumes.clone())
+    }
+
+    /// Give members in the call the volume saved for their pubkey.
+    fn apply_saved_volumes(&mut self) {
+        if !self.state.session.joined {
+            return;
+        }
+        for m in &self.state.session.members {
+            if m.is_local {
+                continue;
+            }
+            let Some(v) =
+                volume_key(&m.pubkey, &m.webrtc_peer_id).and_then(|k| self.saved_volumes.get(&k))
+            else {
+                continue;
+            };
+            if self.local.volumes.get(&m.webrtc_peer_id) != Some(v) {
+                self.local.volumes.insert(m.webrtc_peer_id.clone(), *v);
+                self.runtime.command(VoiceCommand::SetPeerVolume {
+                    peer_id: m.webrtc_peer_id.clone(),
+                    volume: *v,
+                });
+            }
         }
     }
 
@@ -241,9 +298,15 @@ impl VoiceUi {
     }
 
     /// The group id to give the join button on the page of `key` (an id
-    /// or a slug): the room's id when we joined through this key, so the
-    /// button shows Leave there.
-    pub fn button_group_for(&self, key: &str) -> String {
+    /// or a slug). `page_id` is the group's id as the page knows it once
+    /// loaded ([`gc_screen::Screen::record_id`]); the button then compares
+    /// by id however the page was opened, and Join joins by id. Before the
+    /// page loads: the room's id when we joined through this key, else the
+    /// key.
+    pub fn button_group_for(&self, key: &str, page_id: Option<&str>) -> String {
+        if let Some(id) = page_id.filter(|id| !id.is_empty()) {
+            return id.to_string();
+        }
         let s = &self.state.session;
         match (&s.group_id, &self.join_key) {
             (Some(id), Some(k)) if (s.joined || s.phase != Phase::Idle) && k == key => id.clone(),
@@ -270,6 +333,7 @@ impl VoiceUi {
     /// meter live only while the Voice settings are on screen.
     pub fn frame(&mut self, ctx: &egui::Context, now: Instant, voice_settings_open: bool) {
         self.state = self.runtime.state();
+        self.apply_saved_volumes();
         if let Some(t) = self.pending_since {
             let rest = now.saturating_duration_since(t);
             if rest >= SAVE_DEBOUNCE {
@@ -278,7 +342,12 @@ impl VoiceUi {
                 ctx.request_repaint_after(SAVE_DEBOUNCE - rest);
             }
         }
-        let meter = voice_settings_open && self.joined();
+        // The microphone test lives only while the Voice section is open.
+        if !voice_settings_open && (self.mic_test_asked || self.state.session.mic_test) {
+            self.mic_test_asked = false;
+            self.runtime.command(VoiceCommand::SetMicTest(false));
+        }
+        let meter = voice_settings_open && (self.joined() || self.state.session.mic_test);
         if meter != self.meter {
             self.meter = meter;
             self.runtime.set_meter(meter);
@@ -299,7 +368,7 @@ impl VoiceUi {
             && self.state.session.mode == TalkMode::Ptt
             && !self.local.capturing_bind;
         if in_window {
-            let bind = to_ptt_bind(&self.state.session.settings.ptt_key);
+            let bind = self.state.session.settings.ptt_key.clone();
             let (events, mods) = ctx.input(|i| (i.events.clone(), i.modifiers));
             self.in_window.update(&bind, &events, mods);
         } else {
@@ -395,6 +464,20 @@ impl VoiceUi {
             VoiceAction::SetPeerVolume { peer_id, volume } => {
                 let volume = volume.clamp(0.0, gc_screens_voice::model::VOLUME_MAX);
                 self.local.volumes.insert(peer_id.clone(), volume);
+                let pubkey = s
+                    .members
+                    .iter()
+                    .find(|m| m.webrtc_peer_id == peer_id)
+                    .map(|m| m.pubkey.as_str())
+                    .unwrap_or("");
+                if let Some(key) = volume_key(pubkey, &peer_id) {
+                    if (volume - 1.0).abs() < 1e-3 {
+                        self.saved_volumes.remove(&key);
+                    } else {
+                        self.saved_volumes.insert(key, volume);
+                    }
+                    self.saved_volumes_changed = true;
+                }
                 self.runtime
                     .command(VoiceCommand::SetPeerVolume { peer_id, volume });
             }
@@ -416,7 +499,7 @@ impl VoiceUi {
             VoiceAction::SetBind(b) => {
                 self.local.capturing_bind = false;
                 let mut n = self.settings_now();
-                n.ptt_key = from_ptt_bind(&b);
+                n.ptt_key = b;
                 self.save(n, false);
             }
             VoiceAction::SetInputDevice(d) => {
@@ -432,6 +515,10 @@ impl VoiceUi {
             VoiceAction::HoldToTalk(down) => {
                 self.hold_button = down;
                 self.send_ui_ptt();
+            }
+            VoiceAction::SetMicTest(on) => {
+                self.mic_test_asked = on;
+                self.runtime.command(VoiceCommand::SetMicTest(on));
             }
             VoiceAction::OpenGroup => {
                 if let Some(g) = &s.group_id {
@@ -492,7 +579,25 @@ mod tests {
             deafened: false,
             settings: VoiceSettings::default(),
             last_error: None,
+            media_error: None,
+            mic_test: false,
         }
+    }
+
+    #[test]
+    fn volume_keys_are_the_x_only_pubkey() {
+        let x = "ab".repeat(32);
+        let y = "cd".repeat(32);
+        // The pubkey wins, in either form.
+        assert_eq!(volume_key(&format!("02{x}"), "gv-other"), Some(x.clone()));
+        assert_eq!(
+            volume_key(&x.to_uppercase(), &format!("gv-{y}")),
+            Some(x.clone())
+        );
+        // No pubkey: from the peer id.
+        assert_eq!(volume_key("", &format!("gv-{y}")), Some(y.clone()));
+        assert_eq!(volume_key("", "gv-short"), None);
+        assert_eq!(volume_key("", &y), None);
     }
 
     #[test]
@@ -521,6 +626,19 @@ mod tests {
         let mut idle = joined();
         idle.joined = false;
         assert_eq!(overlay_line(&idle), None);
+    }
+
+    #[test]
+    fn the_panel_shows_why_the_audio_is_off_while_still_joined() {
+        let mut session = joined();
+        session.media_error = Some("The microphone could not open.".into());
+        let state = VoiceState {
+            session,
+            ptt: PttStatus::Off,
+        };
+        let v = voice_view(&state, &Local::default());
+        assert!(v.joined);
+        assert_eq!(v.error.as_deref(), Some("The microphone could not open."));
     }
 
     #[test]

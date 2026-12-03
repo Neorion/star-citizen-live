@@ -92,6 +92,12 @@ pub fn settings_panel(ui: &mut Ui, view: &VoiceView) -> Option<VoiceAction> {
         }
     }
     ui.add_space(6.0);
+    if !view.joined {
+        let mut on = view.mic_test;
+        if ui.checkbox(&mut on, "Test microphone").changed() {
+            action = Some(VoiceAction::SetMicTest(on));
+        }
+    }
     level_meter(ui, view);
     ui.add_space(6.0);
 
@@ -161,15 +167,16 @@ fn bind_field(ui: &mut Ui, capturing: bool, bind: &PttBind) {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
 }
 
-/// Input level bar with the VAD threshold marked. Live only while joined
-/// (the microphone runs only then).
+/// Input level bar with the VAD threshold marked. Live only while the
+/// microphone runs: in a call, or during the microphone test.
 fn level_meter(ui: &mut Ui, view: &VoiceView) {
     let me = &view.me;
+    let live = view.joined || view.mic_test;
     ui.label(
-        egui::RichText::new(if view.joined {
+        egui::RichText::new(if live {
             "Input level"
         } else {
-            "Input level (join voice to test your microphone)"
+            "Input level (test your microphone, or join voice)"
         })
         .small()
         .color(theme::MUTED),
@@ -177,12 +184,13 @@ fn level_meter(ui: &mut Ui, view: &VoiceView) {
     let (rect, resp) = ui.allocate_exact_size(vec2(300.0, 8.0), Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, 2.0, theme::SUNKEN);
-    let level = if view.joined { me.input_level } else { 0.0 };
+    let level = if live { me.input_level } else { 0.0 };
     let frac = meter_fraction(level);
     let open = if me.mode == TalkMode::Vad {
         level >= me.vad_sensitivity
     } else {
-        me.transmitting
+        // Push-to-talk: green while sending, or while the test is live.
+        me.transmitting || view.mic_test
     };
     if frac > 0.0 {
         let mut fill = rect;

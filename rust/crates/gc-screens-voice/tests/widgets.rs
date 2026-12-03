@@ -284,3 +284,35 @@ fn settings_vad_slider_and_devices() {
     h.run();
     assert_eq!(take(&mut h), vec![VoiceAction::SetOutputDevice(None)]);
 }
+
+#[test]
+fn settings_microphone_test_toggle_out_of_voice() {
+    // Out of voice: the toggle turns the test on, and off again.
+    let mut h = harness(VoiceView::default(), settings_panel);
+    h.get_by_label("Test microphone").click();
+    h.run();
+    assert_eq!(take(&mut h), vec![VoiceAction::SetMicTest(true)]);
+    h.state_mut().0.mic_test = true;
+    h.state_mut().0.me.input_level = 0.25;
+    h.run();
+    h.get_by_label("Test microphone").click();
+    h.run();
+    assert_eq!(take(&mut h), vec![VoiceAction::SetMicTest(false)]);
+    // In a call the call's meter is live: no toggle.
+    let h = harness(joined(), settings_panel);
+    assert!(h.query_by_label("Test microphone").is_none());
+}
+
+#[test]
+fn the_microphone_test_meter_asks_for_frames_only_while_on() {
+    let v = VoiceView {
+        mic_test: true,
+        ..Default::default()
+    };
+    assert_eq!(v.repaint_after(true), Some(METER_REPAINT));
+    assert_eq!(v.repaint_after(false), None);
+    let mut h = harness(v, settings_panel);
+    assert!(h.try_run().is_ok());
+    assert!(repaint_delay(&h) <= METER_REPAINT);
+    assert_eq!(VoiceView::default().repaint_after(true), None);
+}

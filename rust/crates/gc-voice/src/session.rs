@@ -35,6 +35,9 @@ pub const SIGNAL_PEER_GRACE_MS: u64 = 5_000;
 pub const TICK_MS: u64 = crate::api::FRAME_MS as u64;
 /// Suggested tick period while a join or leave is in flight.
 pub const BUSY_TICK_MS: u64 = 50;
+/// Tick period while the microphone test runs out of voice (the level
+/// meter's pace; the audio itself runs on the device's own thread).
+pub const MIC_TEST_TICK_MS: u64 = 50;
 
 /// Who we are in the room, for the media factory.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,8 +54,82 @@ pub struct Media {
     pub audio: Box<dyn AudioIo>,
 }
 
-/// Makes the media when a call starts; an error leaves the room.
-pub type MediaFactory = Box<dyn FnMut(&LocalVoice) -> Result<Media, String> + Send>;
+/// What the audio is opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioUse {
+    /// A call: microphone and speakers.
+    Call,
+    /// The microphone test out of voice: the microphone only.
+    MicTest,
+}
+
+/// Audio that started, with a note when only part of it did (for example
+/// the microphone could not open, so the call is listen-only).
+pub struct AudioStart {
+    pub audio: Box<dyn AudioIo>,
+    pub warning: Option<String>,
+}
+
+impl AudioStart {
+    pub fn new(audio: Box<dyn AudioIo>) -> Self {
+        AudioStart {
+            audio,
+            warning: None,
+        }
+    }
+
+    pub fn with_warning(mut self, warning: impl Into<String>) -> Self {
+        self.warning = Some(warning.into());
+        self
+    }
+}
+
+/// Makes the mesh when a call starts.
+pub type MeshMaker = Box<dyn FnMut(&LocalVoice) -> Box<dyn Mesh> + Send>;
+/// Opens audio on the settings' devices. An error in a call keeps the room
+/// joined without audio (Electron stays joined when the microphone fails).
+pub type AudioMaker = Box<dyn FnMut(&VoiceSettings, AudioUse) -> Result<AudioStart, String> + Send>;
+
+/// Makes the call's media. The mesh and the audio are made apart, so a
+/// device change restarts only the audio (the WebRTC links stay up), and
+/// audio that cannot open leaves the call listen-only or silent instead of
+/// leaving the room.
+pub struct MediaFactory {
+    mesh: MeshMaker,
+    audio: AudioMaker,
+}
+
+impl MediaFactory {
+    pub fn new(
+        mesh: impl FnMut(&LocalVoice) -> Box<dyn Mesh> + Send + 'static,
+        audio: impl FnMut(&VoiceSettings, AudioUse) -> Result<AudioStart, String> + Send + 'static,
+    ) -> Self {
+        MediaFactory {
+            mesh: Box::new(mesh),
+            audio: Box::new(audio),
+        }
+    }
+}
+
+/// Audio that does nothing: a call whose devices could not open.
+struct NoAudio;
+
+impl AudioIo for NoAudio {
+    fn take_encoded(&mut self) -> Vec<crate::api::OpusPacket> {
+        Vec::new()
+    }
+    fn input_level(&self) -> f32 {
+        0.0
+    }
+    fn play(&mut self, _packet: crate::api::RemotePacket) {}
+    fn set_peer_volume(&mut self, _webrtc_peer_id: &str, _volume: f32) {}
+    fn set_deafened(&mut self, _on: bool) {}
+    fn remove_peer(&mut self, _webrtc_peer_id: &str) {}
+    fn speaking_peers(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn stop(&mut self) {}
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoiceCommand {
@@ -78,6 +155,10 @@ pub enum VoiceCommand {
     /// Read the sidecar's voice state once (settings; resumes a room the
     /// sidecar is still in). Does nothing while joined (the poll covers it).
     Refresh,
+    /// The microphone test out of voice: open only the microphone and show
+    /// its level (to set the VAD sensitivity), or close it. Ignored in a
+    /// call (the call's meter is live); joining closes it.
+    SetMicTest(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +202,12 @@ pub struct SessionSnapshot {
     pub deafened: bool,
     pub settings: VoiceSettings,
     pub last_error: Option<VoiceError>,
+    /// Why the call's audio is partly or wholly off (the microphone or the
+    /// speakers could not open), while still in the room, or why the
+    /// microphone test could not start.
+    pub media_error: Option<String>,
+    /// The microphone test runs (out of voice); `input_level` is its level.
+    pub mic_test: bool,
 }
 
 struct Link {
@@ -164,6 +251,13 @@ pub struct VoiceSession {
     save_call: Option<Box<dyn VoiceCall>>,
     joined: Option<Joined>,
     last_error: Option<VoiceError>,
+    media_error: Option<String>,
+    /// Per-peer volume set this session, kept across audio restarts and
+    /// calls (re-applied to new audio and to peers that come back).
+    peer_volumes: BTreeMap<String, f32>,
+    /// The microphone test's audio (microphone only), out of voice.
+    mic_test: Option<Box<dyn AudioIo>>,
+    mic_level: f32,
 }
 
 impl VoiceSession {
@@ -183,6 +277,10 @@ impl VoiceSession {
             save_call: None,
             joined: None,
             last_error: None,
+            media_error: None,
+            peer_volumes: BTreeMap::new(),
+            mic_test: None,
+            mic_level: 0.0,
         }
     }
 
@@ -201,6 +299,7 @@ impl VoiceSession {
             Phase::Joined => Some(TICK_MS),
             Phase::Joining | Phase::Leaving => Some(BUSY_TICK_MS),
             Phase::Idle if self.is_active() => Some(BUSY_TICK_MS),
+            Phase::Idle if self.mic_test.is_some() => Some(MIC_TEST_TICK_MS),
             Phase::Idle => None,
         }
     }
@@ -217,6 +316,8 @@ impl VoiceSession {
                     pubkey,
                     handle,
                 };
+                // The call opens its own microphone.
+                self.stop_mic_test();
                 match self.phase {
                     Phase::Joined => {
                         if self.joined.as_ref().map(|j| j.group_id.as_str()) == Some(&group_id) {
@@ -256,14 +357,22 @@ impl VoiceSession {
                 if let Some(j) = self.joined.as_mut() {
                     j.media.audio.set_peer_volume(&peer_id, volume);
                 }
+                self.peer_volumes.insert(peer_id, volume);
             }
             VoiceCommand::SaveSettings(s) => {
                 let s = VoiceSettings::from_value(&s.to_value());
                 self.settings_gen += 1;
                 self.gate.apply_settings(&s);
                 self.save_call = Some(self.api.start(&VoiceRequest::SaveSettings(s.clone())));
+                let devices = devices_differ(&self.settings, &s);
                 self.settings = s;
+                if devices {
+                    self.restart_audio();
+                    self.restart_mic_test();
+                }
             }
+            VoiceCommand::SetMicTest(true) => self.start_mic_test(),
+            VoiceCommand::SetMicTest(false) => self.stop_mic_test(),
             VoiceCommand::Refresh => {
                 if self.phase == Phase::Idle && self.refresh_call.is_none() {
                     let call = self.api.start(&VoiceRequest::Fetch);
@@ -276,6 +385,7 @@ impl VoiceSession {
     /// Leave on app quit: stops the media and sends the leave. The caller
     /// may wait briefly on the returned call so the sidecar hears it.
     pub fn quit(&mut self) -> Option<Box<dyn VoiceCall>> {
+        self.stop_mic_test();
         let in_room = matches!(self.phase, Phase::Joined | Phase::Joining);
         self.teardown();
         self.join_call = None;
@@ -295,6 +405,11 @@ impl VoiceSession {
         self.poll_refresh(now_ms);
         if self.joined.is_some() {
             self.tick_joined(now_ms);
+        }
+        if let Some(m) = self.mic_test.as_mut() {
+            self.mic_level = m.input_level();
+            // Nothing is sent: drop the encoded frames.
+            let _ = m.take_encoded();
         }
     }
 
@@ -317,7 +432,12 @@ impl VoiceSession {
             deafened: self.gate.deafened(),
             settings: self.settings.clone(),
             last_error: self.last_error.clone(),
+            media_error: self.media_error.clone(),
+            mic_test: self.mic_test.is_some(),
         };
+        if self.mic_test.is_some() {
+            snap.input_level = self.mic_level;
+        }
         if let Some(j) = &self.joined {
             let links: BTreeMap<String, PeerLink> = j
                 .media
@@ -369,12 +489,68 @@ impl VoiceSession {
         self.phase = Phase::Leaving;
     }
 
+    /// Open the call's audio on the current devices. When it cannot open,
+    /// the call goes on without audio and says why (Electron keeps the
+    /// room joined when the microphone fails); a partial start (listen- or
+    /// send-only) keeps its warning.
+    fn open_call_audio(&mut self) -> Box<dyn AudioIo> {
+        match (self.factory.audio)(&self.settings, AudioUse::Call) {
+            Ok(a) => {
+                self.media_error = a.warning;
+                a.audio
+            }
+            Err(e) => {
+                self.media_error = Some(format!(
+                    "Audio could not start ({e}). You are still in the room; \
+                     pick another device in Settings > Voice."
+                ));
+                Box::new(NoAudio)
+            }
+        }
+    }
+
+    /// Open the microphone alone for the test (out of voice only).
+    fn start_mic_test(&mut self) {
+        if self.phase != Phase::Idle || self.joined.is_some() || self.mic_test.is_some() {
+            return;
+        }
+        self.mic_level = 0.0;
+        match (self.factory.audio)(&self.settings, AudioUse::MicTest) {
+            Ok(a) => {
+                self.media_error = a.warning;
+                self.mic_test = Some(a.audio);
+            }
+            Err(e) => {
+                self.media_error = Some(format!("The microphone test could not start ({e})."));
+            }
+        }
+    }
+
+    fn stop_mic_test(&mut self) {
+        if let Some(mut m) = self.mic_test.take() {
+            m.stop();
+        }
+        self.mic_level = 0.0;
+        if self.joined.is_none() {
+            self.media_error = None;
+        }
+    }
+
+    /// The microphone changed while testing: test the new one.
+    fn restart_mic_test(&mut self) {
+        if self.mic_test.is_some() {
+            self.stop_mic_test();
+            self.start_mic_test();
+        }
+    }
+
     /// Stop and drop the media; forget the room.
     fn teardown(&mut self) {
         if let Some(mut j) = self.joined.take() {
             j.media.mesh.close();
             j.media.audio.stop();
         }
+        self.media_error = None;
         // A fresh gate (no stale edges), keeping mute and deafen.
         let (muted, deafened) = (self.gate.muted(), self.gate.deafened());
         self.gate = TalkGate::new(&self.settings);
@@ -462,12 +638,47 @@ impl VoiceSession {
 
     fn adopt_settings(&mut self, s: &VoiceSettings) {
         if *s != self.settings {
+            let devices = devices_differ(&self.settings, s);
             self.gate.apply_settings(s);
             self.settings = s.clone();
+            if devices {
+                self.restart_audio();
+                self.restart_mic_test();
+            }
+        }
+    }
+
+    /// A device changed in a call: close the audio and open it again on
+    /// the new devices, keeping the WebRTC links, deafen and peer volumes.
+    fn restart_audio(&mut self) {
+        let Some(mut old) = self
+            .joined
+            .as_mut()
+            .map(|j| std::mem::replace(&mut j.media.audio, Box::new(NoAudio) as Box<dyn AudioIo>))
+        else {
+            return;
+        };
+        // Close the old devices before opening the new ones (the same
+        // device may be picked again under another name).
+        old.stop();
+        drop(old);
+        let audio = self.open_call_audio();
+        self.install_audio(audio);
+    }
+
+    /// Make `audio` the call's audio with the call's deafen and volumes.
+    fn install_audio(&mut self, mut audio: Box<dyn AudioIo>) {
+        audio.set_deafened(self.gate.deafened());
+        for (peer, v) in &self.peer_volumes {
+            audio.set_peer_volume(peer, *v);
+        }
+        if let Some(j) = self.joined.as_mut() {
+            j.media.audio = audio;
         }
     }
 
     fn enter_joined(&mut self, snap: VoiceSnapshot, now_ms: u64) {
+        self.stop_mic_test();
         let (Some(local), Some(group_id)) = (snap.local_peer(), snap.group_id.clone()) else {
             self.last_error = Some(VoiceError::Other {
                 status: 0,
@@ -489,15 +700,15 @@ impl VoiceSession {
             peer: local.clone(),
             settings: self.settings.clone(),
         };
-        let mut media = match (self.factory)(&lv) {
-            Ok(m) => m,
-            Err(e) => {
-                self.last_error = Some(VoiceError::Media(e));
-                self.start_leave();
-                return;
-            }
+        let audio = self.open_call_audio();
+        let mut media = Media {
+            mesh: (self.factory.mesh)(&lv),
+            audio,
         };
         media.audio.set_deafened(self.gate.deafened());
+        for (peer, v) in &self.peer_volumes {
+            media.audio.set_peer_volume(peer, *v);
+        }
         self.joined = Some(Joined {
             group_id,
             group_name: snap.group_name.clone(),
@@ -557,6 +768,11 @@ impl VoiceSession {
                     from_roster: true,
                 },
             );
+            // A peer that left and came back gets its volume again (the
+            // audio forgets a removed peer's volume).
+            if let Some(v) = self.peer_volumes.get(&peer.webrtc_peer_id) {
+                j.media.audio.set_peer_volume(&peer.webrtc_peer_id, *v);
+            }
             j.media.mesh.add_peer(peer, offer);
         }
     }
@@ -685,6 +901,11 @@ impl VoiceSession {
             self.last_error = Some(e);
         }
     }
+}
+
+/// True when the microphone or the speakers differ.
+fn devices_differ(a: &VoiceSettings, b: &VoiceSettings) -> bool {
+    a.input_device_id != b.input_device_id || a.output_device_id != b.output_device_id
 }
 
 fn snapshot_of(body: serde_json::Value) -> Result<VoiceSnapshot, VoiceError> {
