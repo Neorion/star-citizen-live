@@ -13,6 +13,7 @@ pub mod api;
 pub mod client;
 pub mod gate;
 pub mod roster;
+pub mod session;
 pub mod settings;
 
 pub use api::*;

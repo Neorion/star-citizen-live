@@ -745,3 +745,29 @@ Newest first. "Open" items wait for Neo.
     full, 503 to sidecar down. gc-voice now depends on gc-screen (for
     `Remote`) and gc-model. Verified by `gc-voice/tests/client.rs`
     (routes and bodies, a run over `FakeTransport`, error mapping).
+  - Session (2026-12-03): `gc_voice::session::VoiceSession` ports the
+    `ActiveVoicePanel` loop. Commands (join, leave, push-to-talk, mute,
+    deafen, peer volume, save settings, refresh) and `tick(now_ms)`; while
+    joined only: roster poll 1000 ms, signal drain 300 ms, mesh links from
+    the roster diff, drained signals into the mesh (own echoes skipped),
+    the mesh's signals out, microphone frames to the mesh only while the
+    gate transmits (else dropped), received frames to audio unless
+    deafened. Mesh and audio come from a factory on join and are closed
+    and dropped on leave; out of voice `tick` does nothing and
+    `next_tick_ms()` is `None` (20 ms while joined, since audio moves on
+    ticks: run it on its own thread or a timer, not the UI frame rate).
+    Decisions (inferred, not in Electron): speaking is re-published every
+    600 ms while transmitting because the sidecar forgets a publish after
+    800 ms (Electron publishes once per press, so a held key shows as
+    speaking for under a second); a peer whose signal arrives before the
+    roster lists it is kept 5 s (Electron drops it on the next roster
+    sync); if the media cannot start the session leaves the room with the
+    error (Electron stays joined without audio); `Refresh` resumes a room
+    the sidecar is still in, as the Electron panel does on its first
+    poll; settings read back from a poll do not undo a newer save. Errors:
+    401 identity locked, 403 members only, 409 room full, 503 sidecar
+    down (kept in the call; cleared when a poll succeeds), and the
+    sidecar no longer listing us ends the call. `quit()` stops media and
+    sends the leave for app exit. Verified by `gc-voice/tests/session.rs`
+    (25 flows with a fake sidecar, mesh and audio); not run against the
+    real sidecar, mesh or audio (inferred).

@@ -1,0 +1,664 @@
+//! Whole voice flows through `VoiceSession` with a fake sidecar, mesh and
+//! audio (no network, no microphone).
+
+use gc_model::ApiError;
+use gc_voice::client::{RequestKind, VoiceError, VoiceRequest};
+use gc_voice::session::{
+    LocalVoice, Media, Phase, VoiceCommand, VoiceSession, ROSTER_POLL_MS, SIGNAL_DRAIN_MS,
+    SIGNAL_PEER_GRACE_MS,
+};
+use gc_voice::settings::{TalkMode, VoiceSettings};
+use gc_voice::testing::{FakeAudio, FakeMesh, FakeVoiceApi};
+use gc_voice::{OpusPacket, PeerLink, RemotePacket, SessionDescription, Signal, ROOM_CAP};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+const GROUP: &str = "g-wing";
+
+fn id(c: &str) -> String {
+    format!("gv-{}", c.repeat(32))
+}
+
+/// A `GroupVoice` answer. `members`: (hex pair, handle, joinedAt, speaking).
+fn voice(joined: bool, members: &[(&str, Option<&str>, u64, bool)], settings: Value) -> Value {
+    let members: Vec<Value> = members
+        .iter()
+        .map(|(c, h, at, sp)| {
+            json!({"pubkey": format!("02{}", c.repeat(32)), "webrtcPeerId": id(c),
+                   "handle": h, "joinedAt": at, "speaking": sp})
+        })
+        .collect();
+    json!({"type": "GroupVoice", "data": {
+        "joined": joined,
+        "groupId": if joined { json!(GROUP) } else { Value::Null },
+        "groupName": if joined { json!("Voice Wing") } else { Value::Null },
+        "webrtcPeerId": if joined { json!(id("bb")) } else { Value::Null },
+        "joinedAt": if joined { 2_000 } else { 0 },
+        "memberCount": members.len(), "cap": 8,
+        "members": members, "settings": settings
+    }})
+}
+
+fn me_only() -> Value {
+    voice(true, &[("bb", Some("TestPilot"), 2_000, false)], json!({}))
+}
+
+fn room_of_three() -> Value {
+    voice(
+        true,
+        &[
+            ("aa", Some("TestPilotTwo"), 1_000, true),
+            ("bb", Some("TestPilot"), 2_000, false),
+            ("cc", Some("Outlaw-Joe"), 3_000, false),
+        ],
+        json!({}),
+    )
+}
+
+struct Rig {
+    s: VoiceSession,
+    api: FakeVoiceApi,
+    mesh: FakeMesh,
+    audio: FakeAudio,
+    made: Arc<Mutex<Vec<LocalVoice>>>,
+}
+
+fn rig() -> Rig {
+    let api = FakeVoiceApi::new();
+    let mesh = FakeMesh::new();
+    let audio = FakeAudio::new();
+    let made = Arc::new(Mutex::new(Vec::new()));
+    let (m, a, mk) = (mesh.clone(), audio.clone(), Arc::clone(&made));
+    let s = VoiceSession::new(
+        Box::new(api.clone()),
+        Box::new(move |local: &LocalVoice| {
+            mk.lock().unwrap().push(local.clone());
+            Ok(Media {
+                mesh: Box::new(m.clone()),
+                audio: Box::new(a.clone()),
+            })
+        }),
+        VoiceSettings::default(),
+    );
+    Rig {
+        s,
+        api,
+        mesh,
+        audio,
+        made,
+    }
+}
+
+fn join_cmd() -> VoiceCommand {
+    VoiceCommand::Join {
+        group_id: GROUP.into(),
+        pubkey: None,
+        handle: None,
+    }
+}
+
+/// Join at t=0 with the room answering `join`, then the roster `room`.
+fn joined_rig(join: Value, room: Value) -> Rig {
+    let mut r = rig();
+    r.api.push(RequestKind::Join, Ok(join));
+    r.api.set_default(RequestKind::Fetch, Ok(room));
+    r.s.command(join_cmd());
+    r.s.tick(0);
+    assert_eq!(r.s.snapshot().phase, Phase::Joined);
+    r
+}
+
+/// Tick every 20 ms from `from` to `to` inclusive.
+fn run(s: &mut VoiceSession, from: u64, to: u64) {
+    let mut t = from;
+    while t <= to {
+        s.tick(t);
+        t += 20;
+    }
+}
+
+fn pkt(n: u8) -> OpusPacket {
+    OpusPacket { data: vec![n] }
+}
+
+fn speaking_posts(api: &FakeVoiceApi) -> Vec<bool> {
+    api.of(RequestKind::Speaking)
+        .into_iter()
+        .map(|r| match r {
+            VoiceRequest::Speaking { speaking, .. } => speaking,
+            _ => unreachable!(),
+        })
+        .collect()
+}
+
+#[test]
+fn intervals_match_the_electron_panel() {
+    assert_eq!(ROSTER_POLL_MS, 1_000);
+    assert_eq!(SIGNAL_DRAIN_MS, 300);
+}
+
+#[test]
+fn nothing_runs_when_not_in_voice() {
+    let mut r = rig();
+    run(&mut r.s, 0, 10_000);
+    assert!(r.api.requests().is_empty());
+    assert!(r.made.lock().unwrap().is_empty());
+    assert_eq!(r.s.next_tick_ms(), None);
+    assert!(!r.s.is_active());
+    let snap = r.s.snapshot();
+    assert_eq!(snap.phase, Phase::Idle);
+    assert!(!snap.joined);
+    assert!(snap.members.is_empty());
+    assert_eq!(snap.ptt_label, "Shift+Tab");
+}
+
+#[test]
+fn join_creates_media_for_the_local_member_and_two_peers_arrive() {
+    let mut r = joined_rig(me_only(), room_of_three());
+    // Join request as groupVoiceClient.joinVoice sends it.
+    assert_eq!(
+        r.api.of(RequestKind::Join)[0].path(),
+        "/services/star-citizen/groups/g-wing/voice/join"
+    );
+    {
+        let made = r.made.lock().unwrap();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].group_id, GROUP);
+        assert_eq!(made[0].peer.webrtc_peer_id, id("bb"));
+        assert_eq!(made[0].peer.joined_at, 2_000);
+    }
+    assert!(r.mesh.with(|m| m.added.is_empty()));
+    // First roster poll one interval after the join.
+    run(&mut r.s, 20, 980);
+    assert_eq!(r.api.count(RequestKind::Fetch), 0);
+    run(&mut r.s, 1_000, 1_020);
+    assert_eq!(r.api.count(RequestKind::Fetch), 1);
+    let added: Vec<(String, bool)> = r.mesh.with(|m| {
+        m.added
+            .iter()
+            .map(|(p, o)| (p.webrtc_peer_id.clone(), *o))
+            .collect()
+    });
+    // The earlier joiner (aa) offers to us; we offer to the later one (cc).
+    assert_eq!(added, vec![(id("aa"), false), (id("cc"), true)]);
+    // Polling again does not add them twice.
+    run(&mut r.s, 1_040, 3_100);
+    assert_eq!(r.mesh.with(|m| m.added.len()), 2);
+}
+
+#[test]
+fn polls_roster_every_second_and_drains_signals_every_300_ms_while_joined() {
+    let mut r = joined_rig(me_only(), me_only());
+    run(&mut r.s, 20, 3_000);
+    assert_eq!(r.api.count(RequestKind::Fetch), 3);
+    // Drain at 0 (first tick after the join), then 300, 600, ... 3000.
+    let drains = r.api.count(RequestKind::DrainSignals);
+    assert!((10..=11).contains(&drains), "drains {drains}");
+    assert_eq!(r.s.next_tick_ms(), Some(20));
+}
+
+#[test]
+fn signals_flow_both_ways() {
+    let mut r = joined_rig(me_only(), room_of_three());
+    let offer = Signal::Sdp {
+        sdp: SessionDescription {
+            kind: "offer".into(),
+            sdp: "v=0\r\n".into(),
+        },
+    };
+    r.api.push(
+        RequestKind::DrainSignals,
+        Ok(json!({"type": "GroupVoiceSignals", "data": [
+            {"fromPeerId": id("aa"), "toPeerId": id("bb"), "signal": serde_json::to_value(&offer).unwrap()},
+            {"fromPeerId": id("bb"), "signal": serde_json::to_value(&offer).unwrap()}
+        ]})),
+    );
+    // The drain at 300 gets them; its answer lands on the next tick.
+    run(&mut r.s, 20, 320);
+    let handled = r.mesh.with(|m| m.handled.clone());
+    // Our own echo is skipped.
+    assert_eq!(handled, vec![(id("aa"), offer.clone())]);
+    // The mesh answers; the session posts it to the sidecar.
+    let answer = Signal::Sdp {
+        sdp: SessionDescription {
+            kind: "answer".into(),
+            sdp: "v=0\r\n".into(),
+        },
+    };
+    r.mesh.with(|m| m.outgoing.push((id("aa"), answer.clone())));
+    r.s.tick(340);
+    let sent = r.api.of(RequestKind::Signal);
+    assert_eq!(
+        sent,
+        vec![VoiceRequest::Signal {
+            group_id: GROUP.into(),
+            to_peer_id: id("aa"),
+            signal: answer
+        }]
+    );
+}
+
+#[test]
+fn push_to_talk_sends_audio_only_while_held() {
+    let mut r = joined_rig(me_only(), me_only());
+    r.audio.with(|a| a.encoded = vec![pkt(1), pkt(2)]);
+    r.s.tick(20);
+    // Not held: frames are taken (meter keeps working) and dropped.
+    assert!(r.audio.with(|a| a.encoded.is_empty()));
+    assert!(r.mesh.with(|m| m.sent_audio.is_empty()));
+
+    r.s.command(VoiceCommand::SetPtt(true));
+    r.audio.with(|a| a.encoded = vec![pkt(3), pkt(4)]);
+    r.s.tick(40);
+    assert_eq!(r.mesh.with(|m| m.sent_audio.clone()), vec![pkt(3), pkt(4)]);
+    assert!(r.s.snapshot().transmitting);
+    assert!(r.s.snapshot().ptt_held);
+
+    r.s.command(VoiceCommand::SetPtt(false));
+    r.audio.with(|a| a.encoded = vec![pkt(5)]);
+    r.s.tick(60);
+    assert_eq!(r.mesh.with(|m| m.sent_audio.len()), 2);
+    assert_eq!(speaking_posts(&r.api), vec![true, false]);
+    assert_eq!(
+        r.api.of(RequestKind::Speaking)[0].path(),
+        "/services/star-citizen/groups/g-wing/voice/speaking"
+    );
+}
+
+#[test]
+fn holding_the_key_refreshes_speaking_before_the_sidecar_forgets_it() {
+    let mut r = joined_rig(me_only(), me_only());
+    r.s.command(VoiceCommand::SetPtt(true));
+    run(&mut r.s, 20, 2_000);
+    // The sidecar keeps speaking 800 ms per publish; refresh every 600 ms.
+    let posts = speaking_posts(&r.api);
+    assert!(posts.len() >= 4, "{posts:?}");
+    assert!(posts.iter().all(|p| *p));
+}
+
+#[test]
+fn vad_opens_on_voice_and_holds_220_ms() {
+    let vad = json!({"mode": "vad", "vadSensitivity": 0.2});
+    let mut r = joined_rig(
+        voice(true, &[("bb", None, 2_000, false)], vad.clone()),
+        voice(true, &[("bb", None, 2_000, false)], vad),
+    );
+    assert_eq!(r.s.snapshot().mode, TalkMode::Vad);
+    r.audio.with(|a| a.level = 0.5);
+    r.audio.with(|a| a.encoded = vec![pkt(1)]);
+    r.s.tick(1_000);
+    assert_eq!(r.mesh.with(|m| m.sent_audio.len()), 1);
+    r.audio.with(|a| a.level = 0.0);
+    // Within the hangover frames still go.
+    for t in [1_050, 1_100, 1_150, 1_200] {
+        r.audio.with(|a| a.encoded = vec![pkt(2)]);
+        r.s.tick(t);
+    }
+    assert_eq!(r.mesh.with(|m| m.sent_audio.len()), 5);
+    r.audio.with(|a| a.encoded = vec![pkt(3)]);
+    r.s.tick(1_250);
+    assert_eq!(r.mesh.with(|m| m.sent_audio.len()), 5);
+    assert_eq!(speaking_posts(&r.api), vec![true, false]);
+    // The push-to-talk key does nothing in VAD mode.
+    r.s.command(VoiceCommand::SetPtt(true));
+    r.audio.with(|a| a.encoded = vec![pkt(4)]);
+    r.s.tick(1_300);
+    assert_eq!(r.mesh.with(|m| m.sent_audio.len()), 5);
+}
+
+#[test]
+fn deafen_silences_both_ways() {
+    let mut r = joined_rig(me_only(), me_only());
+    r.s.command(VoiceCommand::SetPtt(true));
+    r.s.command(VoiceCommand::SetDeafened(true));
+    assert!(r.audio.with(|a| a.deafened));
+    r.audio.with(|a| a.encoded = vec![pkt(1)]);
+    r.mesh.with(|m| {
+        m.received.push(RemotePacket {
+            from_peer_id: id("aa"),
+            seq: 1,
+            packet: pkt(9),
+        })
+    });
+    r.s.tick(20);
+    assert!(r.mesh.with(|m| m.sent_audio.is_empty()));
+    assert!(r.audio.with(|a| a.played.is_empty()));
+    assert!(r.mesh.with(|m| m.received.is_empty()));
+    let snap = r.s.snapshot();
+    assert!(snap.deafened && !snap.transmitting && !snap.ptt_held);
+
+    r.s.command(VoiceCommand::SetDeafened(false));
+    assert!(!r.audio.with(|a| a.deafened));
+    r.mesh.with(|m| {
+        m.received.push(RemotePacket {
+            from_peer_id: id("aa"),
+            seq: 2,
+            packet: pkt(8),
+        })
+    });
+    r.s.tick(40);
+    assert_eq!(r.audio.with(|a| a.played.len()), 1);
+}
+
+#[test]
+fn mute_drops_frames_but_hears() {
+    let mut r = joined_rig(me_only(), me_only());
+    r.s.command(VoiceCommand::SetMuted(true));
+    r.s.command(VoiceCommand::SetPtt(true));
+    r.audio.with(|a| a.encoded = vec![pkt(1)]);
+    r.mesh.with(|m| {
+        m.received.push(RemotePacket {
+            from_peer_id: id("aa"),
+            seq: 1,
+            packet: pkt(9),
+        })
+    });
+    r.s.tick(20);
+    assert!(r.mesh.with(|m| m.sent_audio.is_empty()));
+    assert_eq!(r.audio.with(|a| a.played.len()), 1);
+    assert!(speaking_posts(&r.api).is_empty());
+}
+
+#[test]
+fn a_peer_that_leaves_is_removed_from_mesh_and_audio() {
+    let mut r = joined_rig(me_only(), room_of_three());
+    run(&mut r.s, 20, 1_020);
+    assert_eq!(r.mesh.with(|m| m.added.len()), 2);
+    r.api.set_default(
+        RequestKind::Fetch,
+        Ok(voice(
+            true,
+            &[
+                ("aa", Some("TestPilotTwo"), 1_000, false),
+                ("bb", Some("TestPilot"), 2_000, false),
+            ],
+            json!({}),
+        )),
+    );
+    run(&mut r.s, 1_040, 2_020);
+    assert_eq!(r.mesh.with(|m| m.removed.clone()), vec![id("cc")]);
+    assert_eq!(r.audio.with(|a| a.removed.clone()), vec![id("cc")]);
+    assert_eq!(r.s.snapshot().members.len(), 2);
+}
+
+#[test]
+fn a_peer_that_signals_before_the_roster_shows_it_gets_a_grace_period() {
+    let mut r = joined_rig(me_only(), me_only());
+    r.api.push(
+        RequestKind::DrainSignals,
+        Ok(json!({"data": [{"fromPeerId": id("dd"), "signal": {"type": "ice", "candidate": {"candidate": "c"}}}]})),
+    );
+    run(&mut r.s, 20, 320);
+    assert_eq!(r.mesh.with(|m| m.handled.len()), 1);
+    // Roster without dd within the grace period: kept.
+    run(&mut r.s, 340, SIGNAL_PEER_GRACE_MS - 100);
+    assert!(r.mesh.with(|m| m.removed.is_empty()));
+    // Still absent after it: dropped.
+    run(
+        &mut r.s,
+        SIGNAL_PEER_GRACE_MS - 80,
+        SIGNAL_PEER_GRACE_MS + 1_100,
+    );
+    assert_eq!(r.mesh.with(|m| m.removed.clone()), vec![id("dd")]);
+}
+
+#[test]
+fn leave_stops_everything_and_polling_ends() {
+    let mut r = joined_rig(me_only(), room_of_three());
+    run(&mut r.s, 20, 1_100);
+    r.s.command(VoiceCommand::Leave);
+    assert!(r.mesh.with(|m| m.closed));
+    assert!(r.audio.with(|a| a.stopped));
+    assert_eq!(
+        r.api.of(RequestKind::Leave),
+        vec![VoiceRequest::Leave { group_id: None }]
+    );
+    r.s.tick(1_120);
+    assert_eq!(r.s.snapshot().phase, Phase::Idle);
+    r.api.clear_log();
+    run(&mut r.s, 1_140, 10_000);
+    assert!(r.api.requests().is_empty());
+    assert_eq!(r.s.next_tick_ms(), None);
+    assert!(!r.s.snapshot().joined);
+}
+
+#[test]
+fn join_errors_say_what_to_do_and_start_nothing() {
+    let cases = [
+        (
+            ApiError::new(401, "Unlock your identity"),
+            VoiceError::IdentityLocked,
+        ),
+        (
+            ApiError::new(403, "forbidden: members only"),
+            VoiceError::NotMember,
+        ),
+        (
+            ApiError::new(409, "voice room is full"),
+            VoiceError::RoomFull,
+        ),
+    ];
+    for (err, want) in cases {
+        let mut r = rig();
+        r.api.push(RequestKind::Join, Err(err));
+        r.s.command(join_cmd());
+        assert_eq!(r.s.snapshot().phase, Phase::Joining);
+        r.s.tick(0);
+        let snap = r.s.snapshot();
+        assert_eq!(snap.phase, Phase::Idle);
+        assert_eq!(snap.last_error, Some(want));
+        assert!(r.made.lock().unwrap().is_empty());
+        assert_eq!(r.s.next_tick_ms(), None);
+    }
+}
+
+#[test]
+fn sidecar_down_on_join_and_while_joined() {
+    let mut s = VoiceSession::new(
+        Box::new(gc_voice::client::RemoteVoiceApi::new(
+            gc_screen::Remote::offline(),
+        )),
+        Box::new(|_: &LocalVoice| Err("unused".into())),
+        VoiceSettings::default(),
+    );
+    s.command(join_cmd());
+    s.tick(0);
+    assert!(matches!(
+        s.snapshot().last_error,
+        Some(VoiceError::SidecarDown(_))
+    ));
+
+    // While joined, a failed roster poll keeps the call up and says so.
+    let mut r = joined_rig(me_only(), me_only());
+    r.api.set_default(
+        RequestKind::Fetch,
+        Err(ApiError::new(503, "sidecar not running")),
+    );
+    run(&mut r.s, 20, 1_100);
+    let snap = r.s.snapshot();
+    assert_eq!(snap.phase, Phase::Joined);
+    assert!(matches!(snap.last_error, Some(VoiceError::SidecarDown(_))));
+    // Back: the error clears.
+    r.api.set_default(RequestKind::Fetch, Ok(me_only()));
+    run(&mut r.s, 1_120, 2_100);
+    assert_eq!(r.s.snapshot().last_error, None);
+}
+
+#[test]
+fn the_sidecar_dropping_us_ends_the_call() {
+    let mut r = joined_rig(me_only(), voice(false, &[], json!({})));
+    run(&mut r.s, 20, 1_100);
+    let snap = r.s.snapshot();
+    assert_eq!(snap.phase, Phase::Idle);
+    assert_eq!(snap.last_error, Some(VoiceError::Dropped));
+    assert!(r.mesh.with(|m| m.closed));
+    assert!(r.audio.with(|a| a.stopped));
+}
+
+#[test]
+fn media_that_cannot_start_leaves_the_room() {
+    let api = FakeVoiceApi::new();
+    api.push(RequestKind::Join, Ok(me_only()));
+    let mut s = VoiceSession::new(
+        Box::new(api.clone()),
+        Box::new(|_: &LocalVoice| Err("no microphone".into())),
+        VoiceSettings::default(),
+    );
+    s.command(join_cmd());
+    s.tick(0);
+    assert_eq!(
+        s.snapshot().last_error,
+        Some(VoiceError::Media("no microphone".into()))
+    );
+    assert_eq!(api.count(RequestKind::Leave), 1);
+    s.tick(20);
+    assert_eq!(s.snapshot().phase, Phase::Idle);
+}
+
+#[test]
+fn leave_while_joining_leaves_once_the_join_lands() {
+    let mut r = rig();
+    r.api.hold(true);
+    r.api.push(RequestKind::Join, Ok(me_only()));
+    r.s.command(join_cmd());
+    r.s.command(VoiceCommand::Leave);
+    r.s.tick(0);
+    assert_eq!(r.api.count(RequestKind::Leave), 0);
+    r.api.release();
+    r.api.hold(false);
+    r.s.tick(20);
+    assert_eq!(r.api.count(RequestKind::Leave), 1);
+    assert!(r.made.lock().unwrap().is_empty());
+    r.s.tick(40);
+    assert_eq!(r.s.snapshot().phase, Phase::Idle);
+}
+
+#[test]
+fn quit_leaves_the_room() {
+    let mut r = joined_rig(me_only(), me_only());
+    let call = r.s.quit();
+    assert!(call.is_some());
+    assert_eq!(r.api.count(RequestKind::Leave), 1);
+    assert!(r.mesh.with(|m| m.closed));
+    assert!(r.audio.with(|a| a.stopped));
+    // Not in voice: nothing to do.
+    let mut idle = rig();
+    assert!(idle.s.quit().is_none());
+    assert!(idle.api.requests().is_empty());
+}
+
+#[test]
+fn snapshot_shows_the_room_for_the_ui() {
+    let mut r = joined_rig(me_only(), room_of_three());
+    run(&mut r.s, 20, 1_020);
+    r.audio.with(|a| a.speaking = vec![id("cc")]);
+    r.mesh
+        .with(|m| m.links.insert(id("aa"), PeerLink::Connected));
+    r.s.command(VoiceCommand::SetPtt(true));
+    r.s.tick(1_040);
+    let snap = r.s.snapshot();
+    assert!(snap.joined);
+    assert_eq!(snap.group_id.as_deref(), Some(GROUP));
+    assert_eq!(snap.group_name.as_deref(), Some("Voice Wing"));
+    assert_eq!(snap.cap, ROOM_CAP);
+    assert_eq!(snap.local_peer_id, Some(id("bb")));
+    let rows: Vec<(String, bool, bool, Option<PeerLink>)> = snap
+        .members
+        .iter()
+        .map(|m| (m.label.clone(), m.is_local, m.speaking, m.link))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            // Speaking from the roster.
+            (
+                "TestPilotTwo".into(),
+                false,
+                true,
+                Some(PeerLink::Connected)
+            ),
+            // Local: speaking while transmitting.
+            ("TestPilot".into(), true, true, None),
+            // Speaking from decoded audio.
+            ("Outlaw-Joe".into(), false, true, Some(PeerLink::Connecting)),
+        ]
+    );
+    assert!(snap.transmitting);
+    assert_eq!(snap.mode, TalkMode::Ptt);
+}
+
+#[test]
+fn input_level_and_peer_volume_reach_audio() {
+    let mut r = joined_rig(me_only(), me_only());
+    r.audio.with(|a| a.level = 0.25);
+    r.s.tick(20);
+    assert_eq!(r.s.snapshot().input_level, 0.25);
+    r.s.command(VoiceCommand::SetPeerVolume {
+        peer_id: id("aa"),
+        volume: 0.5,
+    });
+    assert_eq!(
+        r.audio.with(|a| a.volumes.get(&id("aa")).copied()),
+        Some(0.5)
+    );
+}
+
+#[test]
+fn saving_settings_persists_and_applies_them() {
+    let mut r = joined_rig(me_only(), me_only());
+    let vad = VoiceSettings {
+        mode: TalkMode::Vad,
+        vad_sensitivity: 0.3,
+        ..VoiceSettings::default()
+    };
+    r.s.command(VoiceCommand::SaveSettings(vad.clone()));
+    assert_eq!(
+        r.api.of(RequestKind::SaveSettings),
+        vec![VoiceRequest::SaveSettings(vad.clone())]
+    );
+    assert_eq!(r.s.snapshot().mode, TalkMode::Vad);
+    assert_eq!(r.s.settings(), &vad);
+}
+
+#[test]
+fn settings_from_the_sidecar_are_followed() {
+    let mut r = joined_rig(
+        me_only(),
+        voice(
+            true,
+            &[("bb", None, 2_000, false)],
+            json!({"mode": "ptt", "pttKey": "ctrl+v"}),
+        ),
+    );
+    run(&mut r.s, 20, 1_020);
+    assert_eq!(r.s.snapshot().ptt_label, "Ctrl+V");
+}
+
+#[test]
+fn refresh_reads_settings_when_not_joined_and_resumes_a_live_room() {
+    let mut r = rig();
+    r.api.push(
+        RequestKind::Fetch,
+        Ok(voice(false, &[], json!({"mode": "vad"}))),
+    );
+    r.s.command(VoiceCommand::Refresh);
+    r.s.tick(0);
+    assert_eq!(r.s.snapshot().mode, TalkMode::Vad);
+    assert_eq!(r.s.snapshot().phase, Phase::Idle);
+    assert!(r.made.lock().unwrap().is_empty());
+
+    // The sidecar is still in a room (the window reopened): resume media,
+    // as the Electron panel does on its first poll.
+    r.api.push(RequestKind::Fetch, Ok(room_of_three()));
+    r.s.command(VoiceCommand::Refresh);
+    r.s.tick(20);
+    assert_eq!(r.s.snapshot().phase, Phase::Joined);
+    assert_eq!(r.made.lock().unwrap().len(), 1);
+    assert_eq!(r.mesh.with(|m| m.added.len()), 2);
+}
+
+#[test]
+fn the_session_can_run_on_its_own_thread() {
+    fn assert_send<T: Send>() {}
+    assert_send::<VoiceSession>();
+}
