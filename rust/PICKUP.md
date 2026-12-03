@@ -56,7 +56,7 @@ These rules are not optional:
 | Sync | Upstream `feature/passport` (Passport v2, Node 26.13.0) | Done 2026-12-03: sidecar identity routes, linked signers, group wallet, sealed files, installer and CI on Node 26 (verified locally on macOS: 581 Rust tests, 13 sidecar tests, self-check; Windows CI and the MSI install test on Node 26 passed too, CI run 47008581836 on `c11ab59`, verified) |
 | Fixes | Review findings 1 to 8 | Done 2026-12-03, merged at `3f1bc27`: every fix has a test that failed before it (verified); CI run 47037113073 passed every job on Windows, Linux and macOS, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 628 and 522 ms, 57 MB, idle CPU 0.03 %) (verified). See "Review fix round" below |
 | Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
-| Voice | Group voice and push-to-talk | Built 2026-12-03 and merged at `6d03264`: two app copies talk over a real WebRTC mesh with fake audio devices, push-to-talk gates the sound, idle cost unchanged (verified by tests and the speed test); CI run 47073522274 passed the Windows and Linux tests, the MSI install and self-check and both speed tests (Windows 4 GiB: launch to live feed 562 and 551 ms, 55 to 62 MB, idle CPU 0.02 %) (verified); GitHub never started its macOS job (no runner), so macOS was checked on the next run: MAC_PENDING. Real microphones, speakers, Electron/Chrome peers and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
+| Voice | Group voice and push-to-talk | Built 2026-12-03, final merge `0c29aeb`: two app copies talk over a real WebRTC mesh with fake audio devices and push-to-talk gates the sound; the mesh links with a real headless Chrome both ways, including Chrome's hidden (mDNS) addresses, here and on the Linux CI machine (verified). CI run 47089648029 passed the Windows and Linux tests and both speed tests (Windows 4 GiB: launch to live feed 675 and 633 ms, 55 to 59 MB, idle CPU 0.01 to 0.03 %) (verified); the MSI installed, passed its self-check with the bundled Node sidecar healthy, and uninstalled cleanly (verified). macOS was not tested: GitHub had no macOS machine free on three runs (jobs cancelled with "not acquired by Runner"); run `cargo test --workspace` on the MacBook first. Real microphones, speakers, an Electron peer and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
 | Next | Try voice on SNOWFLAKE with a second machine or an Electron user; the review's low findings 9 to 17; features from other branches (stability tracking first) | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
@@ -306,13 +306,15 @@ and ICE (Interactive Connectivity Establishment) candidates through the
 Fabric Hub). The Rust app replaces the Electron renderer's part: the
 WebRTC (Web Real-Time Communication) mesh, microphone and speakers, Opus
 audio, voice activity detection and push-to-talk. Signal shapes and the
-"who offers" rule match the renderer, so mixed rooms should work
-(inferred, not yet tried with a real Electron peer).
+"who offers" rule match the renderer. The mesh links with a real headless
+Chrome (the browser engine Electron uses) in both directions (verified), so
+mixed rooms with Electron users should work (inferred, not yet tried with a
+real Electron peer through the Hub).
 
 | Crate | What it does | State |
 |---|---|---|
 | `gc-voice` | Shared contract (`api.rs`), settings (saved with `PUT /settings/voice`, same as Electron), talk gate, roster, sidecar client, `VoiceSession` | Tests pass (verified); 25 session flows against a fake sidecar |
-| `gc-voice-rtc` | WebRTC mesh on str0m 0.26 (`rust-crypto`; builds aws-lc, prebuilt NASM on Windows), one UDP socket, thread only while a peer exists | Loopback 2- and 3-peer tests pass (verified); real Chrome/Electron peer and STUN through a real NAT not tried (inferred); Chrome's mDNS `.local` candidates are skipped |
+| `gc-voice-rtc` | WebRTC mesh on str0m 0.26 (`rust-crypto`; builds aws-lc, prebuilt NASM on Windows), one UDP socket, thread only while a peer exists | Loopback 2- and 3-peer tests pass (verified); `tests/chrome_interop.rs` links with real headless Chrome 145 both ways and with mDNS-only Chrome candidates (verified here and in the Ubuntu CI job, which sets `GC_CHROME_BIN`); a real Electron peer and STUN through a real NAT not tried (inferred) |
 | `gc-audio` | cpal devices, own resampler, Opus 0.4 (libopus built with cmake, static), jitter buffer, mixer, per-peer volume 0 to 2 | 40 tests on a fake backend pass (verified); real devices not tried (inferred) |
 | `gc-ptt` | Push-to-talk read in-process from OS key state every 20 ms, only while joined in push-to-talk mode; does not swallow the key. Windows `GetAsyncKeyState`, macOS `CGEventSourceKeyState` (asks for Input Monitoring once, on first use), Linux X11; falls back to in-window keys | Logic tests pass; X11 path passed under Xvfb (verified); Windows and macOS key reading not tried on a real keyboard (inferred) |
 | `gc-screens-voice` | Join/Leave button, active voice panel, voice settings panel | Widget tests and headless screenshots 15a to 15g (verified) |
