@@ -274,6 +274,7 @@ fn with_sidecar(addr: SocketAddr) -> ServerConfig {
         sidecar: Some(SidecarConfig {
             base_url: format!("http://{addr}"),
             token: Some("launch-token".into()),
+            live_port: None,
         }),
         ..Default::default()
     }
@@ -765,6 +766,7 @@ fn sidecar_can_be_set_after_start() {
     h.set_sidecar(Some(SidecarConfig {
         base_url: format!("http://{sc}"),
         token: Some("late-token".into()),
+        live_port: None,
     }))
     .unwrap();
     let r = request(a, "GET", "/teapot", &[], "");
@@ -775,10 +777,50 @@ fn sidecar_can_be_set_after_start() {
         .set_sidecar(Some(SidecarConfig {
             base_url: "https://nope".into(),
             token: None,
+            live_port: None,
         }))
         .is_err());
     h.set_sidecar(None).unwrap();
     assert_eq!(request(a, "GET", "/teapot", &[], "").status, 503);
+    h.shutdown();
+}
+
+#[test]
+fn the_proxy_follows_the_sidecars_live_port_and_never_a_stale_one() {
+    // Review finding 3: after a restart the sidecar is on a new port, and
+    // another program may hold the old one. The proxy must send the token
+    // only to the port the bridge says is live, and to none while there is
+    // none, whatever the configured base_url says.
+    use std::sync::atomic::{AtomicU16, Ordering};
+    let (h, _) = start(ServerConfig::default());
+    let a = h.addr();
+    let stale = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    stale.set_nonblocking(true).unwrap();
+    let live = Arc::new(AtomicU16::new(0));
+    let cell = live.clone();
+    h.set_sidecar(Some(SidecarConfig {
+        base_url: format!("http://{}", stale.local_addr().unwrap()),
+        token: Some("live-token".into()),
+        live_port: Some(gc_server::LivePort::new(move || {
+            match cell.load(Ordering::SeqCst) {
+                0 => None,
+                p => Some(p),
+            }
+        })),
+    }))
+    .unwrap();
+    // No live port: refused or degraded, and nothing reaches the stale port.
+    let r = request(a, "GET", &format!("{P}/peers"), &[], "");
+    assert_ne!(r.status, 200);
+    assert!(stale.accept().is_err(), "the stale port was contacted");
+    // A live port: forwarded there, with the token.
+    let sc = start_sidecar();
+    live.store(sc.port(), Ordering::SeqCst);
+    let r = request(a, "GET", &format!("{P}/peers"), &[], "");
+    assert_eq!(r.status, 200);
+    assert_eq!(r.json()["token"], "live-token");
+    assert_eq!(r.json()["host"], format!("127.0.0.1:{}", sc.port()));
+    assert!(stale.accept().is_err(), "the stale port was contacted");
     h.shutdown();
 }
 

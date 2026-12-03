@@ -1,7 +1,7 @@
 //! The supervisor: starts the sidecar, waits for health, restarts it with
 //! backoff when it crashes or stops answering, and stops it cleanly.
 
-use crate::client::{Health, SidecarClient};
+use crate::client::{Health, ReportedPort, SidecarClient};
 use crate::config::SidecarConfig;
 use crate::error::{BridgeError, Result};
 use crate::ingest::{self, IngestHandle, IngestMsg};
@@ -10,7 +10,7 @@ use crate::secret::{IdentityKey, SidecarToken};
 use gc_model::BusMessage;
 use std::path::PathBuf;
 use std::process::ExitStatus;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -24,7 +24,10 @@ const POLL: Duration = Duration::from_millis(100);
 /// State shared by the handle, the supervisor and the ingest thread.
 pub(crate) struct Shared {
     token: SidecarToken,
-    port: AtomicU16,
+    /// The port the current process reported on its stdout (see
+    /// `process::listening_port`). Swapped for a fresh, empty one at each
+    /// spawn, so requests never go to a port a dead process once held.
+    port: Arc<Mutex<ReportedPort>>,
     pid: AtomicU32,
     healthy: AtomicBool,
     remembered: Mutex<Option<IdentityKey>>,
@@ -34,7 +37,15 @@ pub(crate) struct Shared {
 
 impl Shared {
     pub(crate) fn client(&self) -> SidecarClient {
-        SidecarClient::new(self.port.load(Ordering::SeqCst), self.token.clone())
+        SidecarClient::reported(self.current_port(), self.token.clone())
+    }
+
+    fn current_port(&self) -> ReportedPort {
+        self.port.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    fn set_current_port(&self, port: ReportedPort) {
+        *self.port.lock().unwrap_or_else(|p| p.into_inner()) = port;
     }
 
     pub(crate) fn is_healthy(&self) -> bool {
@@ -110,13 +121,9 @@ impl Sidecar {
     ) -> Result<Sidecar> {
         let node = process::locate_node(&config)?;
         let app_dir = process::locate_app_dir(&config)?;
-        let port = match config.port {
-            Some(p) => p,
-            None => process::pick_free_port()?,
-        };
         let shared = Arc::new(Shared {
             token: SidecarToken::generate()?,
-            port: AtomicU16::new(port),
+            port: Arc::default(),
             pid: AtomicU32::new(0),
             healthy: AtomicBool::new(false),
             remembered: Mutex::new(None),
@@ -166,10 +173,20 @@ impl Sidecar {
         self.shared.client()
     }
 
-    /// `http://127.0.0.1:<port>` for gc-server's proxy. Read it per use: the
-    /// port can change if a restart had to pick a new one.
+    /// `http://127.0.0.1:<port>` for gc-server's proxy. Read it per use:
+    /// every restart gets a new port. Port 0 while no process is listening.
     pub fn base_url(&self) -> String {
         self.shared.client().base_url()
+    }
+
+    /// The port of the process running now, read at each call: `None`
+    /// before a process reported one and from the moment it is gone (exit,
+    /// hang, stop). Give it to gc-server (`SidecarConfig::live_port`) so the
+    /// proxy never sends the token to a port the sidecar no longer holds.
+    /// Holds no token or key.
+    pub fn live_port(&self) -> impl Fn() -> Option<u16> + Send + Sync + 'static {
+        let port = Arc::clone(&self.shared.port);
+        move || port.lock().unwrap_or_else(|p| p.into_inner()).get()
     }
 
     /// The per-launch token gc-server must send as `X-Sidecar-Token`.
@@ -286,15 +303,21 @@ impl Supervisor {
     fn launch(&mut self) -> std::result::Result<Running, Launch> {
         self.shared.healthy.store(false, Ordering::SeqCst);
         self.shared.emit(false, "starting");
-        let port = self.shared.port.load(Ordering::SeqCst);
+        self.shared.current_port().clear();
+        // `PORT=0` unless configured: the sidecar binds an ephemeral port
+        // and prints it. Nothing is sent (no health check, so no token)
+        // until that line arrives on the child's own stdout, so a program
+        // that answers on a guessed or reused port never gets the token or
+        // the key (review finding 3).
         let cmd = process::command(
             &self.config,
             &self.node,
             &self.app_dir,
-            port,
+            self.config.port,
             &self.shared.token,
         );
         let mut spawned = process::spawn(cmd).map_err(Launch::Failed)?;
+        self.shared.set_current_port(spawned.port.clone());
         self.shared.pid.store(spawned.child.id(), Ordering::SeqCst);
         let client = self.shared.client().with_timeout(Duration::from_secs(2));
         let deadline = Instant::now() + self.config.start_timeout;
@@ -311,13 +334,16 @@ impl Supervisor {
                 Err(RecvTimeoutError::Timeout) => {}
             }
             if let Ok(Some(status)) = spawned.child.try_wait() {
+                spawned.port.clear();
                 self.shared.pid.store(0, Ordering::SeqCst);
                 return Err(Launch::Failed(BridgeError::ExitedEarly {
                     code: status.code(),
                     output: spawned.output.text(),
                 }));
             }
-            if let Ok(h) = client.health() {
+            if spawned.port.get().is_none() {
+                // Not listening yet (or no longer): ask nothing.
+            } else if let Ok(h) = client.health() {
                 if h.ok {
                     self.shared.healthy.store(true, Ordering::SeqCst);
                     *self
@@ -356,6 +382,7 @@ impl Supervisor {
                     return;
                 }
                 Ended::Exited(status) => {
+                    running.spawned.port.clear();
                     self.shared.pid.store(0, Ordering::SeqCst);
                     let why = match status.code() {
                         Some(c) => format!("exited with code {c}"),
@@ -404,12 +431,6 @@ impl Supervisor {
                         return;
                     }
                     Err(Launch::Failed(e)) => {
-                        if self.config.port.is_none() {
-                            // The port may have been taken meanwhile.
-                            if let Ok(p) = process::pick_free_port() {
-                                self.shared.port.store(p, Ordering::SeqCst);
-                            }
-                        }
                         self.shared.emit(false, format!("restart failed: {e}"));
                     }
                 }
@@ -480,6 +501,7 @@ impl Supervisor {
         let deadline = Instant::now() + self.config.stop_timeout;
         while Instant::now() < deadline {
             if let Ok(Some(_)) = spawned.child.try_wait() {
+                spawned.port.clear();
                 self.shared.pid.store(0, Ordering::SeqCst);
                 spawned.stdin.take();
                 return;
@@ -490,6 +512,7 @@ impl Supervisor {
     }
 
     fn kill(&self, spawned: &mut Spawned) {
+        spawned.port.clear();
         let _ = spawned.child.kill();
         let _ = spawned.child.wait();
         spawned.stdin.take();

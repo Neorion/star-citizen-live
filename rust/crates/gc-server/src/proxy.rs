@@ -64,6 +64,19 @@ pub struct Sidecar {
     /// `host:port`.
     pub authority: String,
     pub token: Option<String>,
+    /// Overrides the port of `authority` per request; `None` from it means
+    /// the sidecar is not listening, so nothing is sent.
+    pub live_port: Option<crate::LivePort>,
+}
+
+impl Sidecar {
+    /// Where to send a request now, or `None` when no sidecar is listening.
+    fn target(&self) -> Option<String> {
+        match &self.live_port {
+            None => Some(self.authority.clone()),
+            Some(live) => live.get().map(|p| format!("127.0.0.1:{p}")),
+        }
+    }
 }
 
 fn hop_by_hop(name: &HeaderName) -> bool {
@@ -91,9 +104,8 @@ pub async fn forward(
     body: Bytes,
 ) -> Result<Response<Body>, ()> {
     let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
-    let target: Uri = format!("http://{}{}", sc.authority, pq)
-        .parse()
-        .map_err(|_| ())?;
+    let authority = sc.target().ok_or(())?;
+    let target: Uri = format!("http://{authority}{pq}").parse().map_err(|_| ())?;
     let mut req = axum::http::Request::builder()
         .method(method.clone())
         .uri(target);
@@ -113,7 +125,7 @@ pub async fn forward(
         }
         h.insert(
             header::HOST,
-            HeaderValue::from_str(&sc.authority).map_err(|_| ())?,
+            HeaderValue::from_str(&authority).map_err(|_| ())?,
         );
         if let Some(t) = &sc.token {
             h.insert(

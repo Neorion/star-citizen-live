@@ -60,6 +60,34 @@ pub struct SidecarConfig {
     pub base_url: String,
     /// Sent to the sidecar in [`SIDECAR_TOKEN_HEADER`].
     pub token: Option<String>,
+    /// When set, the port to forward to, asked at each request (the host
+    /// stays `127.0.0.1`): `None` means no sidecar is listening now, and the
+    /// request is not forwarded. gc-app passes gc-bridge's
+    /// `Sidecar::live_port`, so the token never goes to a port a dead or
+    /// replaced sidecar process once held (review finding 3).
+    pub live_port: Option<LivePort>,
+}
+
+/// The sidecar's current loopback port, asked per request (see
+/// [`SidecarConfig::live_port`]).
+#[derive(Clone)]
+pub struct LivePort(Arc<dyn Fn() -> Option<u16> + Send + Sync>);
+
+impl LivePort {
+    pub fn new(port: impl Fn() -> Option<u16> + Send + Sync + 'static) -> Self {
+        LivePort(Arc::new(port))
+    }
+
+    /// The port now, if a sidecar is listening.
+    pub fn get(&self) -> Option<u16> {
+        (self.0)().filter(|p| *p != 0)
+    }
+}
+
+impl std::fmt::Debug for LivePort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("LivePort").field(&self.get()).finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -226,6 +254,7 @@ fn parse_sidecar(s: Option<&SidecarConfig>) -> io::Result<Option<proxy::Sidecar>
     Ok(Some(proxy::Sidecar {
         authority: authority.to_string(),
         token: s.token.clone(),
+        live_port: s.live_port.clone(),
     }))
 }
 

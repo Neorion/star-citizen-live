@@ -5,6 +5,8 @@ use crate::http;
 use crate::secret::{IdentityKey, SidecarToken};
 use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
@@ -94,10 +96,39 @@ struct IngestBody<'a> {
     restart: bool,
 }
 
+/// The loopback port one sidecar process reported on its own stdout; 0
+/// (none) before it did and after its output ended. Shared by every client
+/// made for that process, so none of them follows a port it no longer holds.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ReportedPort(Arc<AtomicU16>);
+
+impl ReportedPort {
+    pub(crate) fn get(&self) -> Option<u16> {
+        match self.0.load(Ordering::SeqCst) {
+            0 => None,
+            p => Some(p),
+        }
+    }
+
+    pub(crate) fn set(&self, port: u16) {
+        self.0.store(port, Ordering::SeqCst);
+    }
+
+    pub(crate) fn clear(&self) {
+        self.0.store(0, Ordering::SeqCst);
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Port {
+    Fixed(u16),
+    Reported(ReportedPort),
+}
+
 /// Talks to one sidecar process over loopback. Cheap to clone.
 #[derive(Clone, Debug)]
 pub struct SidecarClient {
-    port: u16,
+    port: Port,
     token: SidecarToken,
     timeout: Duration,
     upload_per_mib: Duration,
@@ -106,6 +137,16 @@ pub struct SidecarClient {
 impl SidecarClient {
     /// A client for the sidecar on `127.0.0.1:port` with this token.
     pub fn new(port: u16, token: SidecarToken) -> Self {
+        Self::with_port(Port::Fixed(port), token)
+    }
+
+    /// A client for the port a spawned process reported, read at each
+    /// request; requests fail without connecting while there is none.
+    pub(crate) fn reported(port: ReportedPort, token: SidecarToken) -> Self {
+        Self::with_port(Port::Reported(port), token)
+    }
+
+    fn with_port(port: Port, token: SidecarToken) -> Self {
         SidecarClient {
             port,
             token,
@@ -143,12 +184,15 @@ impl SidecarClient {
 
     /// `http://127.0.0.1:<port>`: what gc-server proxies to.
     pub fn base_url(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
+        format!("http://127.0.0.1:{}", self.port())
     }
 
-    /// The loopback port.
+    /// The loopback port; 0 while the process has reported none.
     pub fn port(&self) -> u16 {
-        self.port
+        match &self.port {
+            Port::Fixed(p) => *p,
+            Port::Reported(r) => r.get().unwrap_or(0),
+        }
     }
 
     /// The token gc-server must send as `X-Sidecar-Token` on proxied requests.
@@ -156,8 +200,13 @@ impl SidecarClient {
         self.token.as_str()
     }
 
-    fn addr(&self) -> SocketAddr {
-        SocketAddr::from((Ipv4Addr::LOCALHOST, self.port))
+    /// Where to connect. Never port 0: with no port reported, the request
+    /// fails here, before the token is written anywhere.
+    fn addr(&self) -> Result<SocketAddr> {
+        match self.port() {
+            0 => Err(BridgeError::Http("sidecar is not listening".into())),
+            p => Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, p))),
+        }
     }
 
     /// Send a request to `path` (absolute, e.g. `/services/star-citizen/groups`)
@@ -177,7 +226,7 @@ impl SidecarClient {
         timeout: Duration,
     ) -> Result<(u16, Vec<u8>)> {
         let r = http::request(
-            self.addr(),
+            self.addr()?,
             method,
             path,
             self.token.as_str(),
@@ -259,6 +308,26 @@ impl SidecarClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sends_nothing_until_a_port_is_reported_and_after_it_is_gone() {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let reported = ReportedPort::default();
+        let c =
+            SidecarClient::reported(reported.clone(), SidecarToken::from_string("0".repeat(64)))
+                .with_timeout(Duration::from_millis(200));
+        assert_eq!(c.port(), 0);
+        assert!(matches!(c.health(), Err(BridgeError::Http(_))));
+        reported.set(port);
+        assert_eq!(c.port(), port);
+        assert_eq!(c.base_url(), format!("http://127.0.0.1:{port}"));
+        reported.clear();
+        assert!(matches!(c.health(), Err(BridgeError::Http(_))));
+        // No connection was ever made.
+        assert!(listener.accept().is_err());
+    }
 
     #[test]
     fn timeout_grows_with_upload_size() {

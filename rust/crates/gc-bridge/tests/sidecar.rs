@@ -7,7 +7,7 @@ use gc_bridge::{BridgeError, IdentityKey, Sidecar, SidecarClient, SidecarConfig,
 use gc_model::BusMessage;
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -235,6 +235,161 @@ fn restarts_after_a_crash_and_unlocks_again() {
     }
     sidecar.stop().unwrap();
     assert!(fake.events("unauthorized").is_empty());
+}
+
+/// Another local program holding a loopback port and posing as a healthy
+/// sidecar. Records every request it is sent (head and body, lowercased).
+struct Squatter {
+    port: u16,
+    seen: Arc<Mutex<Vec<String>>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Squatter {
+    fn on(listener: TcpListener) -> Squatter {
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (rec, halt) = (seen.clone(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            while !halt.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok((mut s, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                s.set_nonblocking(false).unwrap();
+                s.set_read_timeout(Some(Duration::from_millis(300)))
+                    .unwrap();
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).to_ascii_lowercase();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let len = text
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if got.len() >= end + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                rec.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&got).to_ascii_lowercase());
+                let body = r#"{"ok":true,"status":"STARTED","identityLocked":false,"fabricReady":false,"fabricConnected":0,"pubkey":"squatter"}"#;
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        Squatter {
+            port,
+            seen,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    /// Bind `port` as soon as it is free (within `timeout`).
+    fn take(port: u16, timeout: Duration) -> Squatter {
+        let end = Instant::now() + timeout;
+        loop {
+            match TcpListener::bind(("127.0.0.1", port)) {
+                Ok(l) => return Squatter::on(l),
+                Err(e) if Instant::now() >= end => panic!("could not take port {port}: {e}"),
+                Err(_) => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+
+    fn got_a_secret(&self) -> bool {
+        self.requests()
+            .iter()
+            .any(|r| r.contains("x-sidecar-token") || r.contains("xprv"))
+    }
+}
+
+impl Drop for Squatter {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[test]
+fn a_squatter_on_the_requested_port_never_gets_the_token() {
+    let Some(node) = node() else { return };
+    let fake = Fake::new();
+    // The port is taken before the sidecar starts; the squatter answers
+    // health as a sidecar would.
+    let squatter = Squatter::on(TcpListener::bind(("127.0.0.1", 0)).unwrap());
+    let mut config = fake.config(&node);
+    config.port = Some(squatter.port);
+    config.start_timeout = Duration::from_secs(5);
+    let (_seen, sink) = collector();
+    let started = Sidecar::start(config, sink);
+    assert!(
+        started.is_err(),
+        "the bridge accepted a sidecar the child never reported"
+    );
+    drop(started);
+    assert!(
+        !squatter.got_a_secret(),
+        "the squatter received the token: {:?}",
+        squatter.requests()
+    );
+}
+
+#[test]
+fn a_squatter_on_the_old_port_after_a_crash_gets_nothing() {
+    let Some(node) = node() else { return };
+    let fake = Fake::new();
+    let (_seen, sink) = collector();
+    let sidecar = Sidecar::start(fake.config(&node), sink).expect("start");
+    sidecar
+        .unlock(IdentityKey::new("xprv-squat".into()))
+        .unwrap();
+    let old_port = port_of(&sidecar);
+
+    let (status, _) = sidecar.client().raw("POST", "/__crash", None).unwrap();
+    assert_eq!(status, 200);
+    // Grab the port the moment the crashed sidecar lets go of it.
+    let squatter = Squatter::take(old_port, Duration::from_secs(5));
+    wait_until("relaunch or leak", Duration::from_secs(15), || {
+        squatter.got_a_secret()
+            || fake
+                .events("unlock")
+                .iter()
+                .any(|u| u["launch"] == 2 && u["xprv"] == "xprv-squat")
+    });
+    assert!(
+        !squatter.got_a_secret(),
+        "the squatter received the token or key: {:?}",
+        squatter.requests()
+    );
+    wait_until("healthy again", Duration::from_secs(5), || {
+        sidecar.is_running()
+    });
+    assert_ne!(port_of(&sidecar), old_port, "a restart must use a new port");
+    assert!(!sidecar.health().unwrap().identity_locked);
+    sidecar.stop().unwrap();
+    assert!(!squatter.got_a_secret());
 }
 
 #[test]

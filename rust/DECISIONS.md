@@ -467,3 +467,22 @@ Newest first. "Open" items wait for Neo.
   different path.
 - In the packaged app the Fabric sign-in gate on tabs is skipped; it applies
   only in the browser build.
+
+## Review fix round (2026-12-03)
+
+- Finding 3 (2026-12-03, gc-bridge, gc-server, gc-app): the bridge now
+  starts Node with `PORT=0` and sends nothing, health checks included, until
+  the child prints its own `listening on http://127.0.0.1:<port>/` line on
+  stdout; the port is cleared when that process ends, so each restart gets a
+  new port and no request ever goes to a port the child did not report.
+  gc-server asks `Sidecar::live_port` per request (`SidecarConfig::live_port`)
+  and forwards nothing while there is none. Verified by
+  `a_squatter_on_the_requested_port_never_gets_the_token`,
+  `a_squatter_on_the_old_port_after_a_crash_gets_nothing` (both failed
+  before: the squatter got the token and the xprv) and
+  `the_proxy_follows_the_sidecars_live_port_and_never_a_stale_one`. Inferred:
+  the real relay prints that line with `PORT=0` (read from
+  `LiveRelay._listenHttp`; the JS sidecar test already relies on it). A
+  window of up to 100 ms remains between a crash and the bridge noticing it
+  when stdout stays open (option b of the review, a challenge proof, would
+  close it).

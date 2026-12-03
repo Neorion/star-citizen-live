@@ -11,8 +11,10 @@
 //!   after a crash or hang, re-sending the identity given to
 //!   [`Sidecar::unlock`].
 //! - [`SidecarClient`] is the typed loopback client (health, identity
-//!   unlock/lock, ingest, shutdown); [`Sidecar::base_url`] and
-//!   [`Sidecar::token`] are what gc-server's proxy needs.
+//!   unlock/lock, ingest, shutdown); [`Sidecar::live_port`] and
+//!   [`Sidecar::token`] are what gc-server's proxy needs. The bridge sends
+//!   the token (and the key) only to the port the spawned process printed
+//!   on its own stdout, and to none once that process is gone.
 //! - [`IngestHandle`] batches raw `Game.log` lines to `POST …/ingest/lines`.
 //! - Status goes out as [`gc_model::BusMessage::SidecarStatus`] through the
 //!   callback given to [`Sidecar::start`].

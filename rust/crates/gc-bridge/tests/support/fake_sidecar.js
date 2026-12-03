@@ -93,6 +93,14 @@ if (process.env.SC_SIDECAR_WATCH_STDIN === '1') {
   process.stdin.resume();
 }
 
-server.listen(Number(process.env.PORT), '127.0.0.1', () => {
-  console.log(`fake sidecar listening on ${process.env.PORT}`);
+// Like the real relay: PORT unset or 0 gives an ephemeral port, and the
+// port actually bound is printed in the relay's own `listening on` line.
+// A relay that loses its port exits, but only after its slow start.
+server.on('error', (e) => {
+  console.error(`fake sidecar could not listen: ${e.code}`);
+  setTimeout(() => process.exit(5), 300);
+});
+server.listen(Number(process.env.PORT || 0), '127.0.0.1', () => {
+  const port = server.address().port;
+  console.log(`[STAR-CITIZEN] listening on http://127.0.0.1:${port}/services/star-citizen (bind 127.0.0.1)`);
 });

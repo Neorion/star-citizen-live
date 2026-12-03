@@ -1,12 +1,12 @@
 //! Finding Node and the app tree, and spawning the sidecar process.
 
+use crate::client::ReportedPort;
 use crate::config::{SidecarConfig, ENV_APP_DIR, ENV_NODE};
 use crate::error::{BridgeError, Result};
 use crate::secret::SidecarToken;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
-use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -115,14 +115,18 @@ fn is_app_dir(dir: &Path) -> bool {
     dir.join(ENTRY_SCRIPT).is_file()
 }
 
-/// A loopback port that was free a moment ago.
-pub fn pick_free_port() -> Result<u16> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .map_err(|e| BridgeError::Http(format!("no free port: {e}")))?;
-    listener
-        .local_addr()
-        .map(|a| a.port())
-        .map_err(|e| BridgeError::Http(format!("no free port: {e}")))
+/// What the sidecar prints once its HTTP server is bound
+/// (`LiveRelay._listenHttp`; sidecar mode always binds 127.0.0.1).
+const LISTENING_PREFIX: &str = "[STAR-CITIZEN] listening on http://127.0.0.1:";
+
+/// The port in the sidecar's own `listening on` line, if `line` is one.
+pub(crate) fn listening_port(line: &str) -> Option<u16> {
+    let rest = line.strip_prefix(LISTENING_PREFIX)?;
+    let end = rest.find(|c: char| !c.is_ascii_digit())?;
+    if !rest[end..].starts_with('/') {
+        return None;
+    }
+    rest[..end].parse::<u16>().ok().filter(|p| *p != 0)
 }
 
 /// The last lines the sidecar printed (stdout and stderr), for error detail.
@@ -157,14 +161,19 @@ pub struct Spawned {
     /// Held open so the sidecar can notice our exit (stdin EOF).
     pub stdin: Option<ChildStdin>,
     pub output: OutputTail,
+    /// The port this process reported on its own stdout (none until then,
+    /// none again once its stdout ends). Requests go only there.
+    pub port: ReportedPort,
 }
 
-/// Build the sidecar command line and environment.
+/// Build the sidecar command line and environment. `port` is
+/// `config.port`; without one the sidecar binds an ephemeral port (`PORT=0`)
+/// and reports it (see [`listening_port`]).
 pub fn command(
     config: &SidecarConfig,
     node: &Path,
     app_dir: &Path,
-    port: u16,
+    port: Option<u16>,
     token: &SidecarToken,
 ) -> Command {
     let mut cmd = Command::new(node);
@@ -182,7 +191,7 @@ pub fn command(
     cmd.env("SC_MODE", "sidecar")
         .env("SC_SIDECAR_TOKEN", token.as_str())
         .env("SC_SIDECAR_WATCH_STDIN", "1")
-        .env("PORT", port.to_string())
+        .env("PORT", port.unwrap_or(0).to_string())
         .env("SC_SETTINGS_DIR", &config.data_dir);
     if let Some(p) = config.fabric_port {
         cmd.env("FABRIC_PORT", p.to_string());
@@ -204,29 +213,48 @@ pub fn command(
 pub fn spawn(mut cmd: Command) -> Result<Spawned> {
     let mut child = cmd.spawn().map_err(BridgeError::Spawn)?;
     let output = OutputTail::default();
+    let port = ReportedPort::default();
     if let Some(out) = child.stdout.take() {
-        drain(out, output.clone());
+        drain(out, output.clone(), Some(port.clone()));
     }
     if let Some(err) = child.stderr.take() {
-        drain(err, output.clone());
+        drain(err, output.clone(), None);
     }
     let stdin = child.stdin.take();
     Ok(Spawned {
         child,
         stdin,
         output,
+        port,
     })
 }
 
-fn drain(pipe: impl Read + Send + 'static, tail: OutputTail) {
+/// Keep the last lines of `pipe`. For stdout (`port` given), the first
+/// `listening on` line sets the process's port: only the child writes to
+/// this pipe, so the port cannot come from another program. Later such
+/// lines are ignored, and the port is cleared when the pipe ends (the
+/// process exited), so nothing is sent to a port it no longer holds.
+fn drain(pipe: impl Read + Send + 'static, tail: OutputTail, port: Option<ReportedPort>) {
     let spawned = thread::Builder::new()
         .name("gc-bridge-output".into())
         .spawn(move || {
+            let mut reported = false;
             for line in BufReader::new(pipe).lines() {
                 match line {
-                    Ok(l) => tail.push(l),
+                    Ok(l) => {
+                        if let (Some(cell), false) = (&port, reported) {
+                            if let Some(p) = listening_port(&l) {
+                                cell.set(p);
+                                reported = true;
+                            }
+                        }
+                        tail.push(l);
+                    }
                     Err(_) => break,
                 }
+            }
+            if let Some(cell) = &port {
+                cell.clear();
             }
         });
     // If the thread cannot start, the pipe is dropped and the child sees
@@ -387,7 +415,21 @@ mod tests {
     }
 
     #[test]
-    fn free_port_is_nonzero() {
-        assert_ne!(pick_free_port().unwrap(), 0);
+    fn reads_the_port_only_from_the_sidecars_own_line() {
+        let line = "[STAR-CITIZEN] listening on http://127.0.0.1:49152/services/star-citizen (bind 127.0.0.1)";
+        assert_eq!(listening_port(line), Some(49152));
+        for not in [
+            "",
+            "listening on http://127.0.0.1:49152/services/star-citizen",
+            "[STAR-CITIZEN] listening on http://localhost:49152/services/star-citizen",
+            "[STAR-CITIZEN] listening on http://127.0.0.1:0/services/star-citizen",
+            "[STAR-CITIZEN] listening on http://127.0.0.1:99999/services/star-citizen",
+            "[STAR-CITIZEN] listening on http://127.0.0.1:49152",
+            "[STAR-CITIZEN] listening on http://127.0.0.1:49152.5/x",
+            "[STAR-CITIZEN] fabric peer listening on 7777 (id abc)",
+            "x [STAR-CITIZEN] listening on http://127.0.0.1:49152/services/star-citizen",
+        ] {
+            assert_eq!(listening_port(not), None, "{not}");
+        }
     }
 }

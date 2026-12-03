@@ -502,7 +502,8 @@ fn sidecar_loop(inner: &Arc<Inner>, cfg: SidecarConfig, stop: Receiver<()>) {
         return;
     }
     let mut url = sc.base_url();
-    set_server_sidecar(inner, &url, sc.token());
+    let live = gc_server::LivePort::new(sc.live_port());
+    set_server_sidecar(inner, &url, sc.token(), &live);
     *lock(&inner.ingest) = Some(sc.ingest());
     *lock(&inner.sidecar) = Some(Arc::clone(&sc));
     drop(sc);
@@ -534,16 +535,19 @@ fn sidecar_loop(inner: &Arc<Inner>, cfg: SidecarConfig, stop: Receiver<()>) {
         }
         if ok && now_url != url {
             url = now_url;
-            set_server_sidecar(inner, &url, &token);
+            set_server_sidecar(inner, &url, &token, &live);
         }
     }
 }
 
-fn set_server_sidecar(inner: &Inner, url: &str, token: &str) {
+/// `live` makes the proxy follow the sidecar's current port per request and
+/// send nothing while none is listening (review finding 3).
+fn set_server_sidecar(inner: &Inner, url: &str, token: &str, live: &gc_server::LivePort) {
     if let Some(s) = lock(&inner.server).as_ref() {
         let _ = s.set_sidecar(Some(gc_server::SidecarConfig {
             base_url: url.to_string(),
             token: Some(token.to_string()),
+            live_port: Some(live.clone()),
         }));
     }
 }

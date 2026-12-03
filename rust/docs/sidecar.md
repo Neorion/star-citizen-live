@@ -36,7 +36,7 @@ Electron does not use `scripts/node.js`, and every other mode is unchanged.
 |---|---|
 | `SC_MODE=sidecar` | Selects the mode. |
 | `SC_SIDECAR_TOKEN` | Required, 16+ characters. Removed from `process.env` after reading. gc-bridge sends 64 hex characters from the OS random source. |
-| `PORT` | HTTP port. Unset or `0`: ephemeral (read it from the `listening on` line). gc-bridge picks a free port and passes it. |
+| `PORT` | HTTP port. Unset or `0`: ephemeral (read it from the `listening on` line). gc-bridge passes `0` and reads the port from that line on the child's own stdout; a new port on each restart. |
 | `SC_SETTINGS_DIR` | Data directory; the relay nests `gooncitizen/` under it. Keep it apart from the Electron app's (different store format). |
 | `SC_REGISTER_DIR` | Optional register store path. |
 | `FABRIC_PORT`, `FABRIC_INTERFACE` | Fabric peer listen port (default 7777) and bind address (default all interfaces; `127.0.0.1` = outbound only). |
@@ -92,7 +92,13 @@ lines update the relay but nothing is uplinked.
   ancestor holding `scripts/node.js` itself or in its `app/` folder, which
   is the installed layout), makes
   the token, spawns at low priority (nice 10; `BELOW_NORMAL_PRIORITY_CLASS`
-  and `CREATE_NO_WINDOW` on Windows), blocks until healthy. A background
+  and `CREATE_NO_WINDOW` on Windows) with `PORT=0`, and blocks until
+  healthy. It sends nothing, not even a health check, until the child
+  prints `[STAR-CITIZEN] listening on http://127.0.0.1:<port>/…` on its own
+  stdout, and only to that port; the port is forgotten the moment that
+  process ends (stdout closes, exit, hang, stop). Only the child writes to
+  that pipe, so another program that grabs a port cannot receive the token
+  or the key (review finding 3). A background
   thread health-checks it, restarts it with backoff after a crash or a hang,
   and re-sends the identity given to `Sidecar::unlock`. Status goes out as
   `BusMessage::SidecarStatus`.
@@ -105,10 +111,11 @@ lines update the relay but nothing is uplinked.
 - `Sidecar::ingest()` returns an `IngestHandle` for the live tail: lines are
   batched and sent at most every 250 ms, queued while the sidecar is down
   (cap 20 000, oldest dropped).
-- gc-server proxies to `Sidecar::base_url()` with header
-  `X-Sidecar-Token: Sidecar::token()` (stable across restarts; read the URL
-  per use since a restart may move the port). It should drop any incoming
-  `X-Sidecar-Token` and `Origin` headers before forwarding.
+- gc-server proxies with header `X-Sidecar-Token: Sidecar::token()`
+  (stable across restarts) to the port `Sidecar::live_port()` gives at
+  each request (`gc_server::SidecarConfig::live_port`); while it gives none
+  the request is not forwarded. It drops any incoming `X-Sidecar-Token` and
+  `Origin` headers before forwarding.
 
 ## Installed layout and self-check
 
