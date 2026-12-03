@@ -1,0 +1,13 @@
+[package]
+name = "gc-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Group voice audio: microphone capture, Opus encode/decode, per-peer jitter buffers, mixing and playback (implements gc_voice::AudioIo)"
+
+[dependencies]
+gc-voice = { path = "../gc-voice" }
+cpal = "0.18.2"
+opus = "0.4.0"
