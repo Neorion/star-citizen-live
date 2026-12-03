@@ -5,7 +5,7 @@
 //! written only on the writer thread, coalesced, through a temp file and a
 //! rename so a crash never leaves half a file.
 
-use gc_overlay::OverlayPlacement;
+use gc_overlay::{OverlayPlacement, OverlayView};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -78,6 +78,9 @@ pub struct OverlaySettings {
     /// Whole-overlay opacity, 0.2 to 1.0.
     pub opacity: f32,
     pub placement: OverlayPlacement,
+    /// What it shows: the player's stats (default), the primary group, or
+    /// both. Missing in older files, which keep the stats view.
+    pub view: OverlayView,
 }
 
 impl Default for OverlaySettings {
@@ -86,6 +89,7 @@ impl Default for OverlaySettings {
             enabled: false,
             opacity: 1.0,
             placement: OverlayPlacement::default(),
+            view: OverlayView::Stats,
         }
     }
 }
@@ -326,6 +330,41 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(s.max_bytes(), 2 * 1024 * 1024);
+    }
+
+    #[test]
+    fn overlay_view_round_trips_and_defaults_to_stats() {
+        use gc_overlay::OverlayView;
+        assert_eq!(AppSettings::default().overlay.view, OverlayView::Stats);
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = AppSettings::default();
+        s.overlay.view = OverlayView::Group;
+        s.overlay.enabled = true;
+        let w = Writer::spawn(dir.path().to_path_buf());
+        w.save_settings(&s);
+        w.flush(Duration::from_secs(5));
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains(r#""view": "group""#), "{text}");
+        assert_eq!(AppSettings::load(dir.path()), s);
+        // A file from before the choice existed keeps today's view.
+        std::fs::write(
+            dir.path().join(SETTINGS_FILE),
+            br#"{"overlay":{"enabled":true,"opacity":0.5}}"#,
+        )
+        .unwrap();
+        let old = AppSettings::load(dir.path());
+        assert_eq!(old.overlay.view, OverlayView::Stats);
+        assert!(old.overlay.enabled);
+        // An unknown view never costs the player their other settings.
+        std::fs::write(
+            dir.path().join(SETTINGS_FILE),
+            br#"{"notifications":false,"overlay":{"enabled":true,"view":"map"}}"#,
+        )
+        .unwrap();
+        let odd = AppSettings::load(dir.path());
+        assert_eq!(odd.overlay.view, OverlayView::Stats);
+        assert!(odd.overlay.enabled);
+        assert!(!odd.notifications);
     }
 
     #[test]

@@ -625,3 +625,25 @@ Newest first. "Open" items wait for Neo.
     summary and mini map. Verified by the gc-overlay tests
     `group::tests::*`, `group_view_*`, `both_view_*` and
     `view_serde_round_trip_and_unknown_values` (all failed before).
+  - 2026-12-03, gc-app: Settings > Overlay gets "Shows: My stats / Primary
+    group / Both", saved as `overlay.view` in `app-settings.json` (serde
+    default `stats`, so existing players see no change; an unknown value
+    reads as `stats` and keeps the other settings). The group view polls
+    `GET /services/star-citizen/overlay/primary-group` every 2.5 s (the
+    Electron overlay's interval) with a gc-screen `Poller` ticked from the
+    overlay's own frames, so it schedules its own redraw (review finding 7)
+    and nothing is fetched while the overlay is hidden, the stats view is
+    chosen, or the group cannot be shown. The overlay has its own `Remote`
+    (one worker, gc-bridge `BridgeTransport`, the per-launch token) whose
+    answers wake only the overlay viewport; it never uses the local web
+    port. That route is on gc-server's `WEB_ALLOWED` list anyway (the
+    Electron overlay page needs it), so nothing changed there. The shell
+    passes a gate from the Groups tab's own gates (sidecar up, not Offline
+    Mode, identity unlocked); otherwise the overlay shows one plain line.
+    Stats changes no longer redraw the overlay while it shows only the
+    group. Verified by `overlay_view::tests::*` (polling stops when
+    hidden, plain error lines), `overlay_group_view_follows_settings_and_gates`,
+    `overlay_settings_choose_the_view` and
+    `overlay_view_round_trips_and_defaults_to_stats` (all failed before).
+    Not run against a real sidecar with a real group (inferred to work
+    from the route's code in `LiveRelay.getPrimaryGroupOverlay`).
