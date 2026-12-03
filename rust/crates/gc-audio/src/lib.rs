@@ -35,3 +35,4 @@ impl fmt::Display for AudioError {
 
 impl std::error::Error for AudioError {}
 pub mod jitter;
+pub mod mixer;
