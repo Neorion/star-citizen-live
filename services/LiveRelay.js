@@ -2955,6 +2955,7 @@ class StarCitizenService extends EventEmitter {
    * @returns {string}
    */
   _httpListenHost () {
+    if (this._isSidecarMode()) return '127.0.0.1';
     const shared = (this._offlineMode === true && this.settings.mode !== 'server')
       ? false
       : this._httpSharedMode;
@@ -5011,7 +5012,14 @@ class StarCitizenService extends EventEmitter {
   }
 
   _isAndroidMode () {
-    return this.settings.mode === 'android';
+    // Sidecar (desktop Rust app) shares the Android local-node behaviour:
+    // no Game.log, JSON store, loopback identity session route.
+    return this.settings.mode === 'android' || this._isSidecarMode();
+  }
+
+  /** `SC_MODE=sidecar`: headless relay behind the Rust app (functions/sidecarHttp.js). */
+  _isSidecarMode () {
+    return this.settings.mode === 'sidecar';
   }
 
   _skipGameLog () {
@@ -5358,12 +5366,14 @@ class StarCitizenService extends EventEmitter {
    * the process (unit tests) and is not loaded from a shared repo path.
    */
   _historyFile () {
+    if (this.settings.historyFile === false) return null; // sidecar: in-memory only
     if (this.settings.historyFile) return this.settings.historyFile;
     if (this.settings.settingsDir) return cumulativeHistory.historyPath(this.settings.settingsDir);
     return null;
   }
 
   _cursorsFile () {
+    if (this.settings.cursorsFile === false) return null;
     if (this.settings.cursorsFile) return this.settings.cursorsFile;
     if (this.settings.settingsDir) return cumulativeHistory.cursorsPath(this.settings.settingsDir);
     return null;
@@ -7705,6 +7715,8 @@ class StarCitizenService extends EventEmitter {
 
   async _handle (req, res) {
     const base = '/services/star-citizen';
+    const sidecarHttp = this._isSidecarMode() ? require('../functions/sidecarHttp') : null;
+    if (sidecarHttp && !sidecarHttp.sidecarGate(this, req, res)) return;
     const url = new URL(req.url, `http://localhost:${this.settings.port}`);
     const pathname = url.pathname;
     if (this.settings.mode !== 'server' && isRebindingHost(req, { names: this._knownHostNames() })) {
@@ -7758,6 +7770,7 @@ class StarCitizenService extends EventEmitter {
     };
 
     try {
+      if (sidecarHttp && await sidecarHttp.tryHandleSidecarRoute(this, req, pathname, body, send)) return;
       // Hub-compatible peering discovery (OPTIONS ARC + /services/peering).
       // Must run before the SPA GET `/` branch so OPTIONS is not 404'd.
       const liveRelayPeeringHttp = require('../functions/liveRelayPeeringHttp');
@@ -13967,11 +13980,12 @@ class StarCitizenService extends EventEmitter {
       }
       this._historyApplyLive = true;
       this.openLog();
-    } else if (this._historyFile()) {
+    } else if (this._historyFile() || this._isSidecarMode()) {
       // Hosted hub or Android node: durable aggregation from peer
       // SCEventBatch / GameStateSnapshot ingest (no Game.log on this device).
+      // Sidecar: lines arrive via POST …/ingest/lines; history may be in-memory only.
       this._historyApplyLive = true;
-      console.log(`[STAR-CITIZEN] cumulative aggregator: ${this._historyFile()}`);
+      console.log(`[STAR-CITIZEN] cumulative aggregator: ${this._historyFile() || '(in memory)'}`);
     }
     if (this._identity) {
       try {
