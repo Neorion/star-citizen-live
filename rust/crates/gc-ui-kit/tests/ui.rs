@@ -233,3 +233,99 @@ fn apply_and_overlay_variant_install_visuals() {
         egui::Color32::TRANSPARENT
     );
 }
+
+// ----- Keyboard and screen readers (review finding 17, item 6) -----
+
+/// Controls (anything that takes a click or keyboard focus) a screen
+/// reader would announce with no name, or only with a symbol such as "+".
+fn unnamed_controls(h: &Harness<'static, GalleryState>) -> Vec<String> {
+    use egui::accesskit::{Action, Role};
+    use egui_kittest::kittest::{by, NodeT};
+    h.query_all(by().predicate(|n| {
+        let d = n.data();
+        let control = d.supports_action(Action::Click) || d.supports_action(Action::Focus);
+        let skip = matches!(
+            n.role(),
+            Role::ScrollBar | Role::Window | Role::Pane | Role::Splitter
+        );
+        let named = |s: &str| s.chars().any(char::is_alphanumeric);
+        let has_name = n.label().is_some_and(|l| named(&l))
+            || n.placeholder().is_some_and(named)
+            || (n.role() == Role::Label && n.value().is_some_and(|v| named(&v)));
+        control && !skip && !has_name && !n.is_hidden()
+    }))
+    .map(|n| format!("{:?} at {:?}", n.accesskit_node().role(), n.rect()))
+    .collect()
+}
+
+/// Whether the frame painted the kit's focus ring around `r`.
+fn focus_ring_around(h: &Harness<'static, GalleryState>, r: egui::Rect) -> bool {
+    h.output().shapes.iter().any(|c| match &c.shape {
+        egui::Shape::Rect(s) => {
+            s.stroke.color == theme::ACCENT_INK
+                && s.stroke.width >= 1.5
+                && s.rect.expand(4.0).contains_rect(r)
+                && r.expand(4.0).contains_rect(s.rect)
+        }
+        _ => false,
+    })
+}
+
+#[test]
+fn every_gallery_control_has_a_name() {
+    let mut h = harness(30);
+    assert_eq!(unnamed_controls(&h), Vec::<String>::new(), "overview");
+    goto(&mut h, "Table");
+    assert_eq!(unnamed_controls(&h), Vec::<String>::new(), "table");
+}
+
+#[test]
+fn tabs_take_keyboard_focus_and_show_it() {
+    let mut h = harness(10);
+    h.get_by_label("Table").focus();
+    h.run();
+    let tab = h.get_by_label("Table");
+    assert!(tab.is_focused());
+    let r = tab.rect();
+    assert!(focus_ring_around(&h, r), "no focus ring on the focused tab");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(h.state().page, Page::Table);
+}
+
+#[test]
+fn table_rows_have_a_name_and_show_keyboard_focus() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let mut h = harness(30);
+    goto(&mut h, "Table");
+    let target = h.state().contacts[3].handle.clone();
+    let prefix = format!("{target}, ");
+    let row = |h: &Harness<'static, GalleryState>| {
+        let p = prefix.clone();
+        let mut rows: Vec<_> = h
+            .query_all(
+                by().role(Role::Button)
+                    .predicate(move |n| n.label().is_some_and(|l| l.starts_with(&p))),
+            )
+            .map(|n| (n.rect(), n.is_focused()))
+            .collect();
+        assert_eq!(rows.len(), 1, "one row named after its cells");
+        rows.remove(0)
+    };
+    // Focus it the way a screen reader or Tab would, then press Enter.
+    h.query_all(by().role(Role::Button).predicate({
+        let p = prefix.clone();
+        move |n| n.label().is_some_and(|l| l.starts_with(&p))
+    }))
+    .next()
+    .unwrap()
+    .focus();
+    h.run();
+    let (r, focused) = row(&h);
+    assert!(focused);
+    assert!(focus_ring_around(&h, r), "no focus ring on the focused row");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(h.state().table.selected, Some(3));
+}

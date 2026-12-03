@@ -46,6 +46,9 @@ pub fn tab_bar<T: PartialEq + Copy>(ui: &mut Ui, selected: &mut T, tabs: &[(T, &
                     Stroke::new(2.0, theme::INK_STRONG),
                 );
             }
+            if resp.has_focus() {
+                crate::widgets::focus_ring(p, rect);
+            }
             resp.widget_info(|| {
                 egui::WidgetInfo::selected(egui::WidgetType::Button, true, is_selected, *label)
             });
