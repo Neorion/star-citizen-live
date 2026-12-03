@@ -39,11 +39,11 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 # Official Node.js runtime: the exact version in package.json "engines".
-NODE_VERSION = "24.15.0"
+NODE_VERSION = "26.13.0"
 NODE_ZIP = "node-v{v}-win-x64.zip"
-# sha256 of node-v24.15.0-win-x64.zip, read from
-# https://nodejs.org/dist/v24.15.0/SHASUMS256.txt on 2026-12-02.
-NODE_ZIP_SHA256 = "cc5149eabd53779ce1e7bdc5401643622d0c7e6800ade18928a767e940bb0e62"
+# sha256 of node-v26.13.0-win-x64.zip, read from
+# https://nodejs.org/dist/v26.13.0/SHASUMS256.txt on 2026-12-03.
+NODE_ZIP_SHA256 = "dcc60d59a0746999f99064a01c020445d54d84228c691cdbf25b49ac3b59150a"
 NODE_DIST = "https://nodejs.org/dist/v{v}/"
 
 # The app's own files the sidecar and the local web server need, taken from
