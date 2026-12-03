@@ -699,3 +699,247 @@ Newest first. "Open" items wait for Neo.
     gc-bridge keeps one zeroizing copy to re-unlock after a sidecar
     restart, and `Sidecar::lock` drops it before its HTTP call (read in
     code, inferred).
+
+## Voice round (2026-12-03): group voice and push-to-talk
+
+- Voice core (gc-voice settings, gate, roster, client, session):
+  - Settings (2026-12-03): `gc_voice::settings` ports
+    `functions/groupVoiceSettings.js` (defaults push-to-talk, Shift+Tab,
+    VAD (voice activity detection) sensitivity 0.12 clamped 0.02..1;
+    string and object binds; labels; key matching and release). JSON keys
+    are the sidecar's. Persistence: Electron saves the whole object as
+    the sidecar settings key `voice` with `PUT /settings/voice {value}`
+    (Settings.js `putVoice`); the sidecar sanitizes it, stores it in the
+    Fabric Store and applies it live, and returns it as `settings` in
+    `GET /services/star-citizen/voice` and as `settings.voice` in
+    `GET /settings`. The Rust side uses the same route
+    (`VoiceSettings::persist_request`), so no local storage is needed.
+    Not ported: `electronAccelerator` (Electron globalShortcut only).
+    Verified by `gc-voice/tests/settings.rs` (the four Electron cases plus
+    normalize, sanitize and JSON round trip).
+  - Talk gate (2026-12-03): `gc_voice::gate::TalkGate` ports the
+    renderer's send rule and `_vadTick` (50 ms samples, 220 ms hangover,
+    threshold = sensitivity, inclusive, clamped 0.02..1). Deafen also
+    releases the push-to-talk key (Electron `toggleDeafen`). Speaking is
+    reported on edges of "transmitting"; difference from Electron, which
+    in VAD mode publishes speaking even while muted: the Rust side never
+    shows a muted operator as speaking. Verified by
+    `gc-voice/tests/gate.rs`.
+  - Roster (2026-12-03): `gc_voice::roster` reads the `GroupVoice`
+    snapshot (`groupVoice.js` `snapshot` + `settings`), leniently (bad
+    member rows dropped, missing fields defaulted), and the drained
+    signals (rows with no sender or an unknown signal type skipped).
+    `diff_roster` is Electron `syncMembers`: add unlinked remote members
+    with `should_offer`, remove linked peers that left. A member row
+    without `webrtcPeerId` gets one from its pubkey (Electron would skip
+    it). Verified by `gc-voice/tests/roster.rs`.
+  - Client (2026-12-03): `gc_voice::client` has one `VoiceRequest` per
+    `groupVoiceClient.js` call (fetch, join, leave, signal, drain
+    signals, speaking) plus `PUT /settings/voice`, with the same paths
+    (group id URL-encoded like `encodeURIComponent`) and bodies.
+    `RemoteVoiceApi` sends them over `gc_screen::Remote` and returns a
+    pollable call, so nothing blocks; `testing::FakeVoiceApi` scripts
+    answers (and can hold them). The sidecar's `POST /voice/ptt` is not
+    used by Electron's renderer, so it is left out. `VoiceError` maps 401
+    to "unlock your identity", 403 to members only, 409 "full" to room
+    full, 503 to sidecar down. gc-voice now depends on gc-screen (for
+    `Remote`) and gc-model. Verified by `gc-voice/tests/client.rs`
+    (routes and bodies, a run over `FakeTransport`, error mapping).
+  - Session (2026-12-03): `gc_voice::session::VoiceSession` ports the
+    `ActiveVoicePanel` loop. Commands (join, leave, push-to-talk, mute,
+    deafen, peer volume, save settings, refresh) and `tick(now_ms)`; while
+    joined only: roster poll 1000 ms, signal drain 300 ms, mesh links from
+    the roster diff, drained signals into the mesh (own echoes skipped),
+    the mesh's signals out, microphone frames to the mesh only while the
+    gate transmits (else dropped), received frames to audio unless
+    deafened. Mesh and audio come from a factory on join and are closed
+    and dropped on leave; out of voice `tick` does nothing and
+    `next_tick_ms()` is `None` (20 ms while joined, since audio moves on
+    ticks: run it on its own thread or a timer, not the UI frame rate).
+    Decisions (inferred, not in Electron): speaking is re-published every
+    600 ms while transmitting because the sidecar forgets a publish after
+    800 ms (Electron publishes once per press, so a held key shows as
+    speaking for under a second); a peer whose signal arrives before the
+    roster lists it is kept 5 s (Electron drops it on the next roster
+    sync); if the media cannot start the session leaves the room with the
+    error (Electron stays joined without audio); `Refresh` resumes a room
+    the sidecar is still in, as the Electron panel does on its first
+    poll; settings read back from a poll do not undo a newer save. Errors:
+    401 identity locked, 403 members only, 409 room full, 503 sidecar
+    down (kept in the call; cleared when a poll succeeds), and the
+    sidecar no longer listing us ends the call. `quit()` stops media and
+    sends the leave for app exit. Verified by `gc-voice/tests/session.rs`
+    (25 flows with a fake sidecar, mesh and audio); not run against the
+    real sidecar, mesh or audio (inferred).
+- WebRTC mesh (voice-rtc agent), new crate `gc-voice-rtc`:
+  - 2026-12-03, library: str0m 0.26 (Sans-IO WebRTC, MIT/Apache, active)
+    with its `rust-crypto` backend, not webrtc-rs. Why: no async runtime
+    (one plain thread we start and stop ourselves, which is what the idle
+    target needs), small API, no system OpenSSL. Catch: that backend still
+    builds aws-lc (C, linked statically) for certificate generation (dimpl's
+    `rcgen` feature), so a C compiler is needed (present on all CI runners
+    and with MSVC); on Windows x64 we switch on aws-lc's prebuilt NASM
+    objects (`aws-lc-rs`, feature `prebuilt-nasm`, Windows only) so no NASM
+    install is needed (inferred: not built on Windows here). New crates:
+    str0m and its tree (dimpl, sctp-proto, RustCrypto 0.11 crates beside the
+    0.10 ones already in the tree, rcgen, aws-lc-rs/aws-lc-sys). A minimal
+    release exe using the mesh is 5.7 MB stripped on Linux (measured once).
+  - 2026-12-03, shape: `RtcMesh::new(MeshConfig { ice_servers, bind_ip })`
+    implements `gc_voice::Mesh`. Default config: `STUN_URL`, bind all
+    interfaces, advertise the default-route address as the host candidate
+    (found by a UDP `connect` to a documentation-range address, nothing
+    sent); `MeshConfig::loopback()` for tests. All peers share one UDP
+    socket; one thread ("gc-voice-rtc") runs only while a peer exists and
+    sleeps on the socket with str0m's next timer, at most 50 ms. Mesh calls
+    take a short lock; offers, answers and candidate signals are made inline.
+    Extras outside the contract: `is_running()`, `take_received_timed()`
+    (with RTP time), `MAX_RECEIVED` (receive queue cap, oldest dropped).
+  - 2026-12-03, behaviour as `VoiceMesh`: offer side from `should_offer`
+    (sendrecv audio, opus/48000/2, minptime=10;useinbandfec=1, PT 111);
+    unknown-peer signals create an answering link (contract; Electron's own
+    code would offer there); our description goes out before our candidates;
+    remote candidates before the remote description are queued (str0m would
+    also accept them early); `.local` mDNS and TCP candidates are skipped.
+    STUN: a minimal Binding client on the mesh thread (DNS off the caller),
+    4 tries 500 ms apart, srflx trickled to every peer; `turn:` ignored.
+    RTP time +960 per `send_audio`, one counter for all peers.
+  - Verified (tests, offline, loopback, every signal through JSON):
+    `gc-voice-rtc/tests/mesh.rs` (two and three meshes connect, audio both
+    ways in order from the first packet, consecutive sequence numbers, RTP
+    +960, unknown-peer answer, early candidates used, remove/close, thread
+    stops when idle, closed mesh ignores work, unparsable offer fails),
+    `tests/sdp.rs` (our offer has opus, actpass, fingerprint, ufrag, mid,
+    sendrecv, rtcp-mux; a hand-written Chrome audio offer is answered with
+    opus PT 111, DTLS fingerprint and active/passive setup; Chrome's
+    candidate JSON incl. mDNS/TCP/end-of-candidates accepted),
+    `tests/stun.rs` (fake loopback STUN server gives a trickled srflx).
+    CPU measured once (release, Linux): 3 meshes / 6 links connected and
+    silent 0.2 % of one core, talking 1 %, 0 after close.
+  - Inferred, not run: interop with a real Chrome/Electron peer (no browser
+    in this box: Playwright's browser download is blocked here). The Chrome
+    offer fixture is hand-written in Chrome's current format.
+- **Audio (`gc-audio`, implements `gc_voice::AudioIo`), 2026-12-03.**
+  - Crates: `cpal` 0.18.2 for devices (needs ALSA headers on Linux, so
+    the Ubuntu `test` and `perf` jobs install `libasound2-dev`;
+    `golden-fresh` builds no Rust and is unchanged) and `opus` 0.4.0, whose
+    `opusic-sys` builds libopus 1.6.1 from source with cmake (minimum 3.16,
+    fine with CMake 4) and links it statically, on Windows MSVC, macOS and
+    Linux. cmake ships on all three GitHub runner images (inferred; built
+    here on Linux only). No resampling crate: a small windowed-sinc
+    resampler with tests (`resample::tests`).
+  - Opus: VOIP application, 32 kbps, in-band FEC with 10 % planned loss,
+    20 ms mono 48 kHz frames (`codec::tests`, verified).
+  - `input_level` is the renderer's `rmsFromTimeDomain` applied to our
+    float frame after the same Web Audio float-to-byte step, so the VAD
+    sensitivity (0.12 default) means the same loudness
+    (`level::tests`, verified). It measures one 20 ms raw frame, not the
+    browser's 512 processed samples (no echo cancellation or noise
+    suppression here; inferred to matter only for noisy rooms).
+  - Jitter buffer per peer: start at 60 ms, FEC from the next packet else
+    concealment for a gap, 100 ms of concealment when dry then rebuffer,
+    drop to 60 ms when over 200 ms behind, 1 s cap when nobody plays out
+    (`jitter::tests`, verified with synthetic sequences).
+  - Speaking from decoded energy: threshold 0.03 on the same scale
+    (chosen, not tuned on real voices) with the renderer's 220 ms hangover;
+    per-peer volume 0..2 linear (the renderer has none; 1 is unchanged);
+    deafen keeps decoding so speaking still shows (`mixer::tests`).
+  - Devices open at their default format; fallback is wanted (exact, then
+    case-insensitive), then default, then first listed; one side missing
+    starts listen- or send-only (`engine::tests` with `fake::FakeBackend`).
+    Real devices were not opened (no hardware here; inferred).
+  - Threads: only the device streams' own callback threads, which exist
+    between `AudioEngine::start` and `stop`/drop; encode, decode and mix
+    run inside those callbacks, so nothing polls while idle or running.
+- Push-to-talk and voice widgets (2026-12-03, gc-ptt, gc-screens-voice):
+  - Global push-to-talk (gc-ptt): Electron spawned PowerShell or Python to
+    poll the key state (slow to start); `PttWatcher` polls in-process on
+    one thread every 20 ms, only between `start` and `stop`/drop (stop
+    wakes the thread at once and joins it). Reading key state never hooks
+    or swallows input, so the game still gets the key. Windows:
+    `GetAsyncKeyState`; macOS: `CGEventSourceKeyState` (HID state, as
+    Electron); Linux: `XQueryKeymap` with libX11 loaded at run time
+    (`x11-dl`, already in the lock file) when `DISPLAY` is set, otherwise
+    `PttError::Unsupported` and the app keeps in-window keys
+    (`egui_keys::InWindowPtt`). Held = main key plus at least one key of
+    each required modifier group; other modifiers do not matter (Electron's
+    pollers); in-window keydown needs the exact modifiers and any required
+    key's release stops it (`matchesPttKey`, `pttComboReleased`).
+    Verified: fake-source thread tests, code tables, and the real X11 path
+    under Xvfb with xdotool (`x11_real_keys_follow_xdotool`, ignored by
+    default because it needs an X server). Inferred: the real Windows and
+    macOS sources (cross-linted only; the Windows not-held smoke test runs
+    on the Windows CI runner).
+  - Key tables: Windows and macOS as Electron `voicePttOsKeys.js`; macOS
+    adds F1 to F12 (Electron fell back to a tap shortcut there). X11 uses
+    fixed evdev keycodes + 8 (physical positions like `KeyboardEvent.code`;
+    inferred to hold for every Xorg or XWayland server with the evdev or
+    libinput driver). No mouse buttons: Electron's bind format and pollers
+    support none, so none are added.
+  - macOS permission (inferred, not run on a Mac): reading keys while
+    another app has focus may need Input Monitoring on macOS 10.15 and
+    later; `start` calls `CGRequestListenEventAccess` once when
+    `CGPreflightListenEventAccess` says no, which shows the system prompt
+    the first time; until granted the watcher reports not held.
+    `gc_ptt::input_monitoring_allowed()` lets the app show a note
+    (`MeView::ptt_note`).
+  - Voice widgets (gc-screens-voice): a self-contained view model
+    (`VoiceView`, `VoiceAction`) so the crate does not depend on the
+    session; the app maps the session state in and the actions out. Added
+    beyond the brief: `HoldToTalk(bool)` (Electron's hold button) and
+    `OpenGroup` (its group button). Per-peer volume range 0 to 2 (1 = as
+    received), an assumption until the audio crate says otherwise. Repaint:
+    only while someone speaks (every 100 ms) or while the settings show
+    the live meter during a call (every 50 ms); otherwise none, so the app
+    must request a repaint when the session changes (verified by
+    `idle_panel_does_not_ask_for_frames` and
+    `live_panel_asks_for_frames_at_a_slow_pace`). Screenshots 15a to 15g
+    are headless renders of the widgets alone.
+- App integration (2026-12-03, gc-app `voice` module):
+  - Runtime: `VoiceRuntime` owns the `VoiceSession` on a `gc-voice`
+    thread. Out of voice it blocks on its channel (no timer); while joined
+    it ticks at `next_tick_ms` (20 ms; 50 ms while a request is in
+    flight). The UI reads an `Arc<Mutex<VoiceState>>` and is woken only
+    when that state changes; the input level counts as a change only
+    while the Voice settings section is open (the meter). Voice requests
+    go through their own `Remote` (2 workers) with no repaint callback,
+    so the 300 ms signal drain does not repaint the window. `Remote` is
+    already `Send`; no change was needed. Verified by
+    `voice::runtime::tests::{not_joined_the_thread_does_no_work,
+    ticks_while_joined_but_wakes_the_ui_only_on_change}`.
+  - Push-to-talk: the runtime starts `gc_ptt::PttWatcher` only while
+    joined in push-to-talk mode and stops it on leave, a mode change or
+    quit (restarts it on a new bind); a watcher error (Unsupported,
+    unmapped key) switches to the window's own keys (`InWindowPtt`) and
+    the Voice settings show why. Stored bind stays
+    `gc_voice::settings::PttBind`, converted through the Electron JSON
+    shape. Verified by `the_watcher_runs_only_while_joined_in_push_to_talk`,
+    `without_global_keys_push_to_talk_falls_back_to_the_window`,
+    `binds_convert_through_the_electron_shape`.
+  - Media: `voice::media::real_factory` builds `RtcMesh::new(MeshConfig
+    ::default())` (Electron's STUN) and `AudioEngine::start` on the saved
+    devices (by name; gone means default), gain 1, threshold 0.03.
+    Device changes apply on the next join (the running call keeps its
+    devices). Devices are listed on a short-lived thread each time the
+    Voice settings open. The meter is live only while joined; out of
+    voice nothing opens the microphone (no test-mic engine).
+  - Late signals: a peer that left and then signals gets a link that the
+    session removes after its 5 s grace window; already the case, pinned
+    by `gc-voice` `a_late_signal_from_a_peer_that_left_leaves_no_dead_link`.
+  - UI: Join/Leave voice sits above each `/groups/<id or slug>` page
+    (the group page is in gc-screens-social, so the shell draws it;
+    Electron has it in the group chat header). The active panel is a
+    260 pt right-hand panel while joined or joining. Settings has a
+    "Voice" section (sidecar up). The overlay's voice line comes from the
+    session while joined, else from the sidecar as before. Settings saves
+    are immediate except the sensitivity slider (saved 400 ms after it
+    rests). Per-peer volume is kept in the app for the session (not
+    persisted). Leave on quit: `Shell::logic` quits the runtime as soon as
+    the close is a real quit (tray Quit, quitting close, update install),
+    before the services stop. Verified by `tests/voice_shell.rs` and the
+    end-to-end `tests/voice_e2e.rs`
+    (`two_sessions_talk_over_a_loopback_mesh_with_push_to_talk`).
+  - Idle cost (2026-12-03, verified locally on Linux, 256 MiB synthetic
+    corpus, 2 launches, 60 s idle, no sidecar as in CI): idle CPU 0.01 %
+    and 0 idle frames both before (ede59a8) and with voice wired in;
+    steady memory 63.2/63.2 MB before, 65.9/62.8 MB after. The measurement
+    mode attaches voice as the window does.

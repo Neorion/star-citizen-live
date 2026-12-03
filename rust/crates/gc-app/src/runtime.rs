@@ -181,6 +181,10 @@ pub struct Started {
     pub host: Sender<HostCmd>,
     pub sidecar: SidecarPhase,
     pub overlay: SharedOverlay,
+    /// The voice session's own client: its answers wake nobody (the voice
+    /// thread polls them while it ticks), so a call does not repaint the
+    /// window every 300 ms.
+    pub voice_remote: Remote,
 }
 
 struct Inner {
@@ -335,6 +339,17 @@ impl Runtime {
         let wake_overlay = Arc::clone(&waker.overlay);
         overlay_remote.set_repaint(move || wake_overlay());
         let overlay = SharedOverlay::with_remote(cfg.settings.overlay.opacity, overlay_remote);
+        // Two workers: a slow signal post must not hold up the roster poll.
+        let voice_remote = if sidecar_cfg.is_some() {
+            Remote::new(
+                Arc::new(BridgeTransport {
+                    slot: Arc::clone(&slot),
+                }),
+                2,
+            )
+        } else {
+            Remote::offline()
+        };
         let inner = Arc::new(Inner {
             core: Mutex::new(Some(core)),
             server: Mutex::new(server),
@@ -391,6 +406,7 @@ impl Runtime {
                 host: host_tx,
                 sidecar: phase,
                 overlay,
+                voice_remote,
             },
         ))
     }
