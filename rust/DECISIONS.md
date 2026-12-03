@@ -938,3 +938,8 @@ Newest first. "Open" items wait for Neo.
     before the services stop. Verified by `tests/voice_shell.rs` and the
     end-to-end `tests/voice_e2e.rs`
     (`two_sessions_talk_over_a_loopback_mesh_with_push_to_talk`).
+  - Idle cost (2026-12-03, verified locally on Linux, 256 MiB synthetic
+    corpus, 2 launches, 60 s idle, no sidecar as in CI): idle CPU 0.01 %
+    and 0 idle frames both before (ede59a8) and with voice wired in;
+    steady memory 63.2/63.2 MB before, 65.9/62.8 MB after. The measurement
+    mode attaches voice as the window does.
