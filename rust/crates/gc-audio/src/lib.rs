@@ -22,7 +22,7 @@
 //! no timers. The device callbacks do the work (capture, encode, decode,
 //! mix), so the app polls nothing extra.
 //!
-//! Crates: `cpal` for devices, `opus` (libopus 1.5 built from source by
+//! Crates: `cpal` for devices, `opus` (libopus 1.6.1 built from source by
 //! `opusic-sys` with cmake and linked statically).
 
 pub mod backend;

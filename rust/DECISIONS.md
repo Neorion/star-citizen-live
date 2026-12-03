@@ -699,3 +699,38 @@ Newest first. "Open" items wait for Neo.
     gc-bridge keeps one zeroizing copy to re-unlock after a sidecar
     restart, and `Sidecar::lock` drops it before its HTTP call (read in
     code, inferred).
+
+## Voice round (2026-12-03): group voice and push-to-talk
+
+- **Audio (`gc-audio`, implements `gc_voice::AudioIo`), 2026-12-03.**
+  - Crates: `cpal` 0.18.2 for devices (needs ALSA headers on Linux, so
+    the Ubuntu `test` and `perf` jobs install `libasound2-dev`;
+    `golden-fresh` builds no Rust and is unchanged) and `opus` 0.4.0, whose
+    `opusic-sys` builds libopus 1.6.1 from source with cmake (minimum 3.16,
+    fine with CMake 4) and links it statically, on Windows MSVC, macOS and
+    Linux. cmake ships on all three GitHub runner images (inferred; built
+    here on Linux only). No resampling crate: a small windowed-sinc
+    resampler with tests (`resample::tests`).
+  - Opus: VOIP application, 32 kbps, in-band FEC with 10 % planned loss,
+    20 ms mono 48 kHz frames (`codec::tests`, verified).
+  - `input_level` is the renderer's `rmsFromTimeDomain` applied to our
+    float frame after the same Web Audio float-to-byte step, so the VAD
+    sensitivity (0.12 default) means the same loudness
+    (`level::tests`, verified). It measures one 20 ms raw frame, not the
+    browser's 512 processed samples (no echo cancellation or noise
+    suppression here; inferred to matter only for noisy rooms).
+  - Jitter buffer per peer: start at 60 ms, FEC from the next packet else
+    concealment for a gap, 100 ms of concealment when dry then rebuffer,
+    drop to 60 ms when over 200 ms behind, 1 s cap when nobody plays out
+    (`jitter::tests`, verified with synthetic sequences).
+  - Speaking from decoded energy: threshold 0.03 on the same scale
+    (chosen, not tuned on real voices) with the renderer's 220 ms hangover;
+    per-peer volume 0..2 linear (the renderer has none; 1 is unchanged);
+    deafen keeps decoding so speaking still shows (`mixer::tests`).
+  - Devices open at their default format; fallback is wanted (exact, then
+    case-insensitive), then default, then first listed; one side missing
+    starts listen- or send-only (`engine::tests` with `fake::FakeBackend`).
+    Real devices were not opened (no hardware here; inferred).
+  - Threads: only the device streams' own callback threads, which exist
+    between `AudioEngine::start` and `stop`/drop; encode, decode and mix
+    run inside those callbacks, so nothing polls while idle or running.

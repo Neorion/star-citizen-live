@@ -28,6 +28,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - name: ALSA headers (cpal, used by gc-audio)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
@@ -200,6 +203,9 @@ jobs:
         with:
           workspaces: rust
           key: perf
+      - name: ALSA headers (cpal, used by gc-audio)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: Build (release)
         run: cargo build --release -p gc-app -p gc-perf
       - name: Free disk before
