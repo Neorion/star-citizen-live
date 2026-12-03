@@ -20,6 +20,7 @@ pub mod server_feeds;
 pub mod settings;
 pub mod shell;
 pub mod tray;
+pub mod voice;
 
 pub use server_feeds::ServerFeeds;
 pub use shell::{AppEvent, HostCmd, Shell, ShellParts, SidecarPhase};

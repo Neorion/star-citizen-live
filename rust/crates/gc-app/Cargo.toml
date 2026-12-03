@@ -33,6 +33,11 @@ gc-screens-fleets = { path = "../gc-screens-fleets" }
 gc-screens-files = { path = "../gc-screens-files" }
 gc-update = { path = "../gc-update" }
 gc-tail = { path = "../gc-tail" }
+gc-voice = { path = "../gc-voice" }
+gc-voice-rtc = { path = "../gc-voice-rtc" }
+gc-audio = { path = "../gc-audio" }
+gc-ptt = { path = "../gc-ptt", features = ["egui"] }
+gc-screens-voice = { path = "../gc-screens-voice" }
 serde.workspace = true
 serde_json.workspace = true
 egui = "0.36"
@@ -57,5 +62,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 gc-parse = { path = "../gc-parse" }
 gc-store = { path = "../gc-store" }
 gc-screen = { path = "../gc-screen", features = ["testing"] }
+gc-voice = { path = "../gc-voice", features = ["testing"] }
 egui_kittest = "0.36"
 tempfile = "3"
