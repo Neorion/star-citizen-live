@@ -288,3 +288,52 @@ fn closed_mesh_ignores_new_work() {
     assert!(m.take_outgoing().is_empty());
     assert!(!m.is_running());
 }
+
+#[test]
+fn unparsable_offer_fails_the_link_without_spinning() {
+    let mut m = mesh();
+    m.handle_signal(
+        &peer('z', 1).webrtc_peer_id,
+        Signal::Sdp {
+            sdp: gc_voice::SessionDescription {
+                kind: "offer".into(),
+                sdp: "not an sdp".into(),
+            },
+        },
+    );
+    assert_eq!(m.peers()[0].link, PeerLink::Failed);
+    assert!(m.is_running());
+    std::thread::sleep(Duration::from_millis(100));
+    let before = m.wakeups();
+    std::thread::sleep(Duration::from_millis(500));
+    let woke = m.wakeups() - before;
+    // MAX_WAIT is 50 ms: about 10 wakes in 500 ms, never hundreds.
+    assert!(woke <= 15, "thread woke {woke} times in 500 ms");
+    m.close();
+}
+
+/// Slow (str0m gives up on a silent remote after about 22 s): run with
+/// `cargo test -p gc-voice-rtc -- --ignored`.
+#[test]
+#[ignore]
+fn vanished_peer_is_marked_failed_and_the_thread_stays_calm() {
+    let mut nodes = vec![Node::new('a', 10), Node::new('b', 20)];
+    join_all(&mut nodes);
+    assert!(pump_until(&mut nodes, 10, all_connected));
+    let t = std::time::Instant::now();
+    nodes[1].mesh.close(); // b's socket goes away; a hears nothing more.
+    let a = &nodes[0];
+    let b = &nodes[1];
+    assert!(
+        wait_for(30, || a.link_to(b) == Some(PeerLink::Failed)),
+        "{:?}",
+        a.mesh.peers()
+    );
+    assert!(t.elapsed() < Duration::from_secs(30));
+    std::thread::sleep(Duration::from_millis(100));
+    let before = a.mesh.wakeups();
+    std::thread::sleep(Duration::from_millis(500));
+    let woke = a.mesh.wakeups() - before;
+    assert!(woke <= 15, "thread woke {woke} times in 500 ms");
+    nodes[0].mesh.close();
+}

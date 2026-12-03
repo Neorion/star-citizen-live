@@ -38,8 +38,13 @@ use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig}
 /// Longest the mesh thread sleeps between looks at its peers (it also wakes
 /// for every datagram and every str0m timer). Only while a peer exists.
 const MAX_WAIT: Duration = Duration::from_millis(50);
+/// Timer for a failed link (the session removes it; nothing to drive).
+const IDLE_TIMER: Duration = Duration::from_secs(3600);
 const STUN_RETRY: Duration = Duration::from_millis(500);
 const STUN_TRIES: u32 = 4;
+/// Received packets kept for a caller that stops taking them (about 10 s of
+/// audio from 8 peers); the oldest go first.
+pub const MAX_RECEIVED: usize = 4096;
 /// Documentation-range address used only to ask the OS which local address
 /// routes outward (UDP `connect` sends nothing).
 const ROUTE_PROBE: (Ipv4Addr, u16) = (Ipv4Addr::new(192, 0, 2, 1), 9);
@@ -90,6 +95,7 @@ struct State {
     net: Option<Net>,
     next_gen: u64,
     rtp_time: u64,
+    wakeups: u64,
 }
 
 /// The shared socket; present exactly while the mesh thread runs.
@@ -136,6 +142,7 @@ impl RtcMesh {
                 net: None,
                 next_gen: 0,
                 rtp_time,
+                wakeups: 0,
             })),
         }
     }
@@ -144,6 +151,12 @@ impl RtcMesh {
     /// peer until shortly after the last one goes or [`Mesh::close`].
     pub fn is_running(&self) -> bool {
         lock(&self.shared).net.is_some()
+    }
+
+    /// Times the mesh thread has woken (tests check it does not spin).
+    #[doc(hidden)]
+    pub fn wakeups(&self) -> u64 {
+        lock(&self.shared).wakeups
     }
 
     /// Like [`Mesh::take_received`], with each packet's RTP timestamp
@@ -345,6 +358,8 @@ impl State {
         let Some(p) = peers.get_mut(id) else { return };
         let socket = net.as_ref().map(|n| &n.socket);
         let Ok(offer) = SdpOffer::from_sdp_string(sdp) else {
+            // The browser's setRemoteDescription would reject it too.
+            p.link = PeerLink::Failed;
             return;
         };
         // Glare cannot happen with the offer rule; if it does, theirs wins.
@@ -468,6 +483,10 @@ impl State {
             }
             if !p.rtc.is_alive() {
                 p.link = PeerLink::Failed;
+            }
+            if p.link == PeerLink::Failed {
+                // Nothing more to drive; do not let its last timer spin us.
+                p.timeout = now + IDLE_TIMER;
             }
         }
     }
@@ -610,25 +629,34 @@ fn drain(id: &str, p: &mut Peer, socket: Option<&UdpSocket>, received: &mut Rece
                     p.link = PeerLink::Failed;
                 }
                 Event::MediaAdded(m) => p.mid = Some(m.mid),
-                Event::MediaData(d) => received.push((
-                    RemotePacket {
-                        from_peer_id: id.to_string(),
-                        seq: d.seq_range.start().as_u16(),
-                        packet: OpusPacket {
-                            data: d.data.to_vec(),
+                Event::MediaData(d) => push_received(
+                    received,
+                    (
+                        RemotePacket {
+                            from_peer_id: id.to_string(),
+                            seq: d.seq_range.start().as_u16(),
+                            packet: OpusPacket {
+                                data: d.data.to_vec(),
+                            },
                         },
-                    },
-                    d.time.numer(),
-                )),
+                        d.time.numer(),
+                    ),
+                ),
                 _ => {}
             },
             Err(_) => {
                 p.link = PeerLink::Failed;
-                p.timeout = Instant::now() + Duration::from_secs(3600);
                 return;
             }
         }
     }
+}
+
+fn push_received(q: &mut Received, item: (RemotePacket, u64)) {
+    if q.len() >= MAX_RECEIVED {
+        q.drain(..MAX_RECEIVED / 4);
+    }
+    q.push(item);
 }
 
 fn default_route_ip() -> IpAddr {
@@ -726,6 +754,7 @@ fn run(
                 st.net = None;
                 return;
             }
+            st.wakeups += 1;
             let now = Instant::now();
             st.tick(now);
             let mut next = st
@@ -765,5 +794,25 @@ fn run(
             Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
             Err(_) => std::thread::sleep(MAX_WAIT),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn received_queue_drops_the_oldest_past_its_bound() {
+        let mut q = Received::new();
+        for i in 0..(MAX_RECEIVED + 10) {
+            let p = RemotePacket {
+                from_peer_id: "gv-x".into(),
+                seq: i as u16,
+                packet: OpusPacket { data: Vec::new() },
+            };
+            push_received(&mut q, (p, i as u64));
+        }
+        assert!(q.len() <= MAX_RECEIVED);
+        assert_eq!(q.last().map(|(_, t)| *t), Some((MAX_RECEIVED + 9) as u64));
     }
 }
