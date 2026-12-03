@@ -1083,3 +1083,13 @@ Newest first. "Open" items wait for Neo.
     saved if the app crashes while still in edit mode (saving during a drag
     could fight the drag). That the real window lands there is inferred
     (needs a real second window).
+  - Stale answer after a filter change (2026-12-03): `gc_screen::Poller`
+    now counts path changes (a generation number). A request remembers
+    the generation it was sent for; one sent for an older path is dropped
+    when it comes back, the new path is asked for at once, and the old
+    path's answer is no longer shown under the new one (the screen shows
+    "loading" for one round trip instead, as on first load). Applies to
+    every `set_path` user: Wallet (new receive address, another
+    identity), Messages filters, Discord refresh. Verified by
+    `poller_ignores_an_answer_for_the_old_path` (failed before: the old
+    address was shown under the new path).

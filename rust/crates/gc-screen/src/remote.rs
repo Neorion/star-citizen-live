@@ -226,7 +226,10 @@ pub struct Poller {
     path: String,
     every: Duration,
     last_sent: Option<Instant>,
-    inflight: Option<Pending>,
+    /// Bumped on every path change; a request remembers the generation it
+    /// was sent for, and an answer for an older one is dropped.
+    generation: u64,
+    inflight: Option<(u64, Pending)>,
     value: Option<Value>,
     error: Option<ApiError>,
     updated: Option<Instant>,
@@ -238,6 +241,7 @@ impl Poller {
             path: path.into(),
             every,
             last_sent: None,
+            generation: 0,
             inflight: None,
             value: None,
             error: None,
@@ -245,11 +249,18 @@ impl Poller {
         }
     }
 
-    /// Change the route (a filter changed); fetches again on the next tick.
+    /// Change the route (a filter changed); fetches again on the next
+    /// tick. The old route's answer is no longer shown, and a request still
+    /// out for it is dropped when it comes back, so an old filter's answer
+    /// never shows under the new one.
     pub fn set_path(&mut self, path: impl Into<String>) {
         let p = path.into();
         if p != self.path {
             self.path = p;
+            self.generation = self.generation.wrapping_add(1);
+            self.value = None;
+            self.error = None;
+            self.updated = None;
             self.refresh();
         }
     }
@@ -265,7 +276,15 @@ impl Poller {
     /// answer (good or bad) came in on this tick.
     pub fn tick(&mut self, ctx: &egui::Context, remote: &Remote, now: Instant) -> bool {
         let mut changed = false;
-        if let Some(p) = self.inflight.as_mut() {
+        if self
+            .inflight
+            .as_ref()
+            .is_some_and(|(g, _)| *g != self.generation)
+        {
+            // Sent for a path we no longer show: ignore its answer.
+            self.inflight = None;
+        }
+        if let Some((_, p)) = self.inflight.as_mut() {
             if let Some(r) = p.take() {
                 self.inflight = None;
                 self.updated = Some(now);
@@ -283,7 +302,7 @@ impl Poller {
             .last_sent
             .is_none_or(|t| now.duration_since(t) >= self.every);
         if self.inflight.is_none() && due {
-            self.inflight = Some(remote.get(&self.path));
+            self.inflight = Some((self.generation, remote.get(&self.path)));
             self.last_sent = Some(now);
         }
         // While a request is out its answer wakes the window; a redraw one

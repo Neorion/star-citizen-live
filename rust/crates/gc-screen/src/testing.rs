@@ -236,6 +236,43 @@ mod tests {
         assert_eq!(f.requests().len(), 1);
     }
 
+    /// Review finding 17 (screens report item 7): an answer to a request
+    /// sent for the old path, arriving after the path changed, is dropped,
+    /// and the old path's answer is not shown under the new one.
+    #[test]
+    fn poller_ignores_an_answer_for_the_old_path() {
+        let f = FakeTransport::new();
+        f.on("GET /addr?index=0", 200, serde_json::json!("old"));
+        f.on("GET /addr?index=1", 200, serde_json::json!("new"));
+        let r = f.remote();
+        let mut p = crate::Poller::new("/addr?index=0", Duration::from_secs(60));
+        let ctx = egui::Context::default();
+        let t0 = Instant::now();
+        p.tick(&ctx, &r, t0);
+        // The old answer is back in the channel, not yet collected.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while f.requests().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        p.set_path("/addr?index=1");
+        assert_eq!(p.value(), None, "nothing shown for the new path yet");
+        assert!(!p.tick(&ctx, &r, t0), "the old answer is not news");
+        assert_eq!(p.value(), None, "the old answer is ignored");
+        // The new path is asked for at once, not after the old answer.
+        let mut got = None;
+        for _ in 0..400 {
+            if p.tick(&ctx, &r, t0) {
+                got = p.value().cloned();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(got, Some(serde_json::json!("new")));
+        let paths: Vec<String> = f.requests().into_iter().map(|r| r.1).collect();
+        assert_eq!(paths, vec!["/addr?index=0", "/addr?index=1"]);
+    }
+
     /// Repaint delay egui asks for after one pass that runs `f`.
     fn delay_after(ctx: &egui::Context, f: impl FnMut(&mut egui::Ui)) -> Duration {
         let mut out = ctx.run_ui(egui::RawInput::default(), f);
