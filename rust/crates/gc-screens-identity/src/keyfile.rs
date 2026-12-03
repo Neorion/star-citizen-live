@@ -439,7 +439,9 @@ pub fn electron_identity_files() -> Vec<PathBuf> {
         .collect()
 }
 
-fn electron_user_data_dirs() -> Vec<PathBuf> {
+/// The Electron app's `userData` folders, newest name first (`appData`
+/// plus its product name). Nothing is read here.
+pub fn electron_user_data_dirs() -> Vec<PathBuf> {
     let Some(base) = app_data_base() else {
         return Vec::new();
     };

@@ -151,6 +151,12 @@ pub struct AppSettings {
     pub identity_auto_lock_minutes: u32,
     /// Group voice: per-member volumes.
     pub voice: VoiceLocalSettings,
+    /// The Electron app's history folder the player asked to import (review
+    /// finding 12). The core imports it at the next start; the outcome
+    /// clears it.
+    pub electron_import: Option<String>,
+    /// The Electron app's history was imported; it is not offered again.
+    pub electron_imported: bool,
 }
 
 impl Default for AppSettings {
@@ -169,6 +175,8 @@ impl Default for AppSettings {
             quit_on_close: false,
             identity_auto_lock_minutes: crate::autolock::DEFAULT_MINUTES,
             voice: VoiceLocalSettings::default(),
+            electron_import: None,
+            electron_imported: false,
         }
     }
 }
@@ -185,6 +193,17 @@ impl AppSettings {
     pub fn snapshots_dir(dir: &Path) -> PathBuf {
         dir.join("snapshots")
     }
+}
+
+/// The Electron app's history folder (`<userData>/stores/gooncitizen`,
+/// from its `main.js` and `functions/storePaths.js`) in the first of
+/// `user_data` dirs that holds a `history.json`. Only checks that the file
+/// is there; call it only after the player asked to import.
+pub fn electron_history_in(user_data: &[PathBuf]) -> Option<PathBuf> {
+    user_data
+        .iter()
+        .map(|d| d.join("stores").join("gooncitizen"))
+        .find(|d| d.join("history.json").is_file())
 }
 
 /// Read `prefs.json` (a flat JSON object); empty when missing.

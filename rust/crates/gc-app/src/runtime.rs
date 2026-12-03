@@ -95,6 +95,12 @@ impl RuntimeConfig {
             corpus_files: settings.corpus_files.iter().map(PathBuf::from).collect(),
             utc_offset_minutes: None,
             backfill: true,
+            // Only once the player said yes in Settings, and only once.
+            electron_history: settings
+                .electron_import
+                .as_ref()
+                .filter(|_| !settings.electron_imported)
+                .map(PathBuf::from),
             ..Default::default()
         };
         let server = ServerConfig {
@@ -299,6 +305,12 @@ impl Runtime {
             Some(t) => Core::start_with(cfg.core.clone(), t)?,
             None => Core::start(cfg.core.clone())?,
         };
+        if let Some(r) = core.electron_import() {
+            // The window clears the saved request and tells the player.
+            if ev_tx.send(AppEvent::ElectronImport(r.clone())).is_ok() {
+                (waker.main)();
+            }
+        }
         let local = core.api();
         let (host_tx, host_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();

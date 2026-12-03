@@ -1134,3 +1134,31 @@ Newest first. "Open" items wait for Neo.
     `an_archive_files_rows_are_saved_when_it_ends` (both failed before);
     `backfill_live_and_replay_build_the_ledger` now expects the Unknown row
     after the archive pass rather than only after a replay.
+  - Finding 12 (2026-12-03): the Electron app keeps its history in
+    `<appData>/GoonCitizen/stores/gooncitizen/history.json` (+
+    `log-cursors.json`) when installed (`build.productName` in
+    package.json, `main.js`, `functions/storePaths.js`), or under
+    `<appData>/@rsi/star-citizen` when run from source (the package name);
+    `appData` is `%APPDATA%`, `~/Library/Application Support` or
+    `$XDG_CONFIG_HOME` / `~/.config`. Both come from the identity crate's
+    `electron_user_data_dirs`, now public. The installed name is inferred
+    from electron-builder's behaviour, not run here. UI: one section in Settings > Data folder,
+    "Import the Electron app's history", then an explanation with "Import
+    at next start" or "Cancel". Nothing in that folder is looked at before
+    that yes; the yes only checks that `history.json` is there and saves
+    the folder in `app-settings.json` (`electronImport`). At the next start
+    the core (`CoreConfig::electron_history`) reads both files without
+    changing them and replaces the store's history in one transaction
+    (`Store::replace_with_legacy`; the logs are then read again past the
+    imported bookmarks); the window gets the outcome, clears the request
+    and marks it done (`electronImported`), so it runs once. A store that
+    already holds an imported history refuses it. At the next start rather
+    than at once, so the running core is not swapped under the screens.
+    The deaths journal and the ledger keep their own files and are not
+    touched. Verified by gc-store `replace_with_legacy_swaps_the_history_once`,
+    gc-core `an_electron_history_is_imported_once_and_only_when_asked`,
+    gc-app `the_electron_history_is_imported_only_after_the_players_yes`,
+    `the_electron_import_can_be_cancelled_and_a_missing_history_says_so`,
+    `an_asked_electron_import_reaches_the_core_and_its_outcome_the_window`
+    and `the_electron_history_is_found_under_its_stores_folder` (all failed
+    to build before).

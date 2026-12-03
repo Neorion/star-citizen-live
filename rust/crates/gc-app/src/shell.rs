@@ -71,6 +71,9 @@ pub enum AppEvent {
     /// The update was verified again and the installer is armed: the
     /// shell closes the window and the app starts it on the way out.
     UpdateInstalling,
+    /// What importing the Electron app's history did at this start (sent
+    /// only when the player asked for it in Settings).
+    ElectronImport(gc_core::ElectronImport),
 }
 
 /// A side effect the shell asks the host for. Nothing here blocks the UI.
@@ -278,6 +281,11 @@ pub struct Shell {
     host: Sender<HostCmd>,
     settings: AppSettings,
     data_dir: PathBuf,
+    /// The Electron app's `userData` folders, looked in only after the
+    /// player's yes (review finding 12).
+    electron_user_data: Vec<PathBuf>,
+    /// Settings > Data folder shows the import's explanation and its yes.
+    electron_confirm: bool,
     themed: bool,
 
     counts: Counts,
@@ -379,6 +387,8 @@ impl Shell {
             host: p.host,
             settings: p.settings,
             data_dir: p.data_dir,
+            electron_user_data: gc_screens_identity::keyfile::electron_user_data_dirs(),
+            electron_confirm: false,
             themed: false,
             counts: Counts::default(),
             log_path: None,
@@ -585,6 +595,12 @@ impl Shell {
         self.settings_open
     }
     /// Open the settings modal at a section (e.g. `app/updates`).
+    /// Where to look for the Electron app's history (its `userData`
+    /// folders); the platform's by default.
+    pub fn set_electron_user_data(&mut self, dirs: Vec<PathBuf>) {
+        self.electron_user_data = dirs;
+    }
+
     pub fn open_settings(&mut self, section: &str) {
         self.settings_open = true;
         self.settings_section = section.to_string();
@@ -821,7 +837,85 @@ impl Shell {
                 self.update_install_pending = false;
                 self.update_installing = true;
             }
+            AppEvent::ElectronImport(r) => self.electron_imported(r),
         }
+    }
+
+    /// The next start ran the import the player asked for: clear the
+    /// request, remember a done import, tell the player.
+    fn electron_imported(&mut self, r: gc_core::ElectronImport) {
+        use gc_core::ElectronImport as E;
+        self.settings.electron_import = None;
+        match r {
+            E::Imported { rows } => {
+                self.settings.electron_imported = true;
+                self.toasts.success(format!(
+                    "Imported the Electron app's history ({rows} records)."
+                ));
+            }
+            E::AlreadyDone => {
+                self.settings.electron_imported = true;
+                self.toasts
+                    .info("The Electron app's history was already imported.");
+            }
+            E::NotFound => self
+                .toasts
+                .error("The Electron app's history was not found. Nothing changed."),
+            E::Failed(e) => self.toasts.error(format!(
+                "Importing the Electron app's history failed: {e}. Nothing changed."
+            )),
+        }
+        self.save_settings();
+    }
+
+    /// Settings > Data folder: import the Electron app's history. Nothing
+    /// is looked at there before the player's yes.
+    fn electron_import_settings(&mut self, ui: &mut Ui) {
+        ui.add_space(8.0);
+        widgets::section_label(ui, "Electron app history");
+        if self.settings.electron_imported {
+            ui.label("Imported from the Electron app.");
+            return;
+        }
+        if self.settings.electron_import.is_some() {
+            ui.label("The Electron app's history will be imported at the next start.");
+            if ui.button("Cancel import").clicked() {
+                self.settings.electron_import = None;
+                self.save_settings();
+            }
+            return;
+        }
+        if !self.electron_confirm {
+            ui.label("Bring over the history the Electron app saved.");
+            if ui.button("Import the Electron app's history").clicked() {
+                self.electron_confirm = true;
+            }
+            return;
+        }
+        ui.label(
+            "This replaces the history this app built from your logs with the \
+             Electron app's history, once, at the next start. The Electron app's \
+             files are only read.",
+        );
+        ui.horizontal(|ui| {
+            if ui.button("Import at next start").clicked() {
+                self.electron_confirm = false;
+                match crate::settings::electron_history_in(&self.electron_user_data) {
+                    Some(dir) => {
+                        self.settings.electron_import = Some(dir.to_string_lossy().into_owned());
+                        self.save_settings();
+                        self.toasts
+                            .info("The Electron app's history will be imported at the next start.");
+                    }
+                    None => self
+                        .toasts
+                        .error("No history from the Electron app was found on this computer."),
+                }
+            }
+            if ui.button("Cancel").clicked() {
+                self.electron_confirm = false;
+            }
+        });
     }
 
     fn push_toast(&mut self, t: Toast) {
@@ -1576,6 +1670,7 @@ impl Shell {
                 ui.add(egui::Label::new(
                     RichText::new(self.data_dir.to_string_lossy()).monospace(),
                 ));
+                self.electron_import_settings(ui);
             }
             id => {
                 let (screens, st) = (&mut self.screens, &mut self.st);
