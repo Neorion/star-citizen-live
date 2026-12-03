@@ -10,5 +10,6 @@
 //! push-to-talk (`gc-ptt`) and the screens build against.
 
 pub mod api;
+pub mod settings;
 
 pub use api::*;

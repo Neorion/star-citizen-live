@@ -699,3 +699,21 @@ Newest first. "Open" items wait for Neo.
     gc-bridge keeps one zeroizing copy to re-unlock after a sidecar
     restart, and `Sidecar::lock` drops it before its HTTP call (read in
     code, inferred).
+
+## Voice round (2026-12-03): group voice and push-to-talk
+
+- Voice core (gc-voice settings, gate, roster, client, session):
+  - Settings (2026-12-03): `gc_voice::settings` ports
+    `functions/groupVoiceSettings.js` (defaults push-to-talk, Shift+Tab,
+    VAD (voice activity detection) sensitivity 0.12 clamped 0.02..1;
+    string and object binds; labels; key matching and release). JSON keys
+    are the sidecar's. Persistence: Electron saves the whole object as
+    the sidecar settings key `voice` with `PUT /settings/voice {value}`
+    (Settings.js `putVoice`); the sidecar sanitizes it, stores it in the
+    Fabric Store and applies it live, and returns it as `settings` in
+    `GET /services/star-citizen/voice` and as `settings.voice` in
+    `GET /settings`. The Rust side uses the same route
+    (`VoiceSettings::persist_request`), so no local storage is needed.
+    Not ported: `electronAccelerator` (Electron globalShortcut only).
+    Verified by `gc-voice/tests/settings.rs` (the four Electron cases plus
+    normalize, sanitize and JSON round trip).
