@@ -37,6 +37,15 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Chrome interop (gc-voice-rtc against headless Google Chrome)
+        # ubuntu-latest ships google-chrome; about 5 s once built.
+        if: runner.os == 'Linux'
+        run: |
+          GC_CHROME_BIN="$(command -v google-chrome || true)"
+          test -x "$GC_CHROME_BIN" || { echo "google-chrome not found on the runner"; exit 1; }
+          export GC_CHROME_BIN
+          "$GC_CHROME_BIN" --version
+          cargo test -p gc-voice-rtc --test chrome_interop -- --ignored
       - name: Check the measurement scripts parse (Windows PowerShell)
         if: runner.os == 'Windows'
         shell: powershell
