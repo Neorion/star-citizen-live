@@ -608,3 +608,20 @@ Newest first. "Open" items wait for Neo.
   (failed before: an unknown route was forwarded) and the proxy unit tests;
   gc-server's other tests now use allowed paths (the `/ledger` fallthrough
   without features answers 404 instead of 503).
+
+## Parity round (2026-12-03): group overlay, tray, auto-lock
+
+- Group overlay (feat-overlay agent):
+  - 2026-12-03, gc-overlay: the overlay can now draw a second view, the
+    Electron overlay's "Primary group" (`assets/overlay.html`): group name
+    (or "No primary group" and where to pick one), members online first
+    with an online dot, ship and location when known, and the voice line
+    ("Voice · not joined" unless the sidecar reports a joined room).
+    `OverlayView` is `Stats` (default, today's view), `Group` or `Both`
+    (counters, the group, then the lists, footer kept in view). It reads the
+    sidecar's `GET /services/star-citizen/overlay/primary-group` answer with
+    the JS overlay's own labelling rules; anything unreadable is one plain
+    line, never an error dump. Not ported: the owner-only composition
+    summary and mini map. Verified by the gc-overlay tests
+    `group::tests::*`, `group_view_*`, `both_view_*` and
+    `view_serde_round_trip_and_unknown_values` (all failed before).
