@@ -74,9 +74,10 @@ fn find_on_path(name: &str, path: Option<OsString>) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// The JS app tree: config, then `GC_SIDECAR_APP_DIR`, then the nearest
-/// ancestor of the executable or working directory holding `scripts/node.js`
-/// itself or in its `app` folder (the installed layout).
+/// The JS app tree: config, then `GC_SIDECAR_APP_DIR`, then, in an installed
+/// build, only `<exe dir>/app`; in a development build the nearest ancestor
+/// of the executable or working directory holding `scripts/node.js` itself
+/// or in its `app` folder.
 pub fn locate_app_dir(config: &SidecarConfig) -> Result<PathBuf> {
     let explicit = config.app_dir.clone().or_else(|| {
         std::env::var_os(ENV_APP_DIR)
@@ -90,8 +91,21 @@ pub fn locate_app_dir(config: &SidecarConfig) -> Result<PathBuf> {
             Err(BridgeError::AppDirNotFound)
         };
     }
-    let starts = [exe_dir(), std::env::current_dir().ok()];
-    find_app_dir_from(starts.into_iter().flatten()).ok_or(BridgeError::AppDirNotFound)
+    find_app_dir(exe_dir().as_deref(), std::env::current_dir().ok())
+        .ok_or(BridgeError::AppDirNotFound)
+}
+
+/// An installed build (the bundled Node runtime sits next to the exe, as the
+/// MSI lays it out) accepts only its own [`BUNDLED_APP_DIR`] folder, so a
+/// missing install folder never makes it run a `scripts/node.js` planted in
+/// a parent folder or the working folder (review finding 16). A development
+/// build keeps the search from the exe's folder, then the working folder.
+fn find_app_dir(exe_dir: Option<&Path>, cwd: Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(exe) = exe_dir.filter(|d| bundled_node(d).is_some()) {
+        let app = exe.join(BUNDLED_APP_DIR);
+        return is_app_dir(&app).then_some(app);
+    }
+    find_app_dir_from(exe_dir.map(Path::to_path_buf).into_iter().chain(cwd))
 }
 
 /// The nearest ancestor of each start (in order) that is an app tree or
@@ -402,6 +416,41 @@ mod tests {
             find_app_dir_from([nowhere, elsewhere.clone()]),
             Some(elsewhere.join("app"))
         );
+    }
+
+    #[test]
+    fn an_installed_build_accepts_only_its_own_app_folder() {
+        // Review finding 16: with `<install>\app` missing, the search used to
+        // climb to the drive root (or try the working folder) and run any
+        // `scripts/node.js` it found there. An installed build (the bundled
+        // Node runtime next to the exe) now accepts only `<install>/app`.
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        touch(&root.join(BUNDLED_APP_DIR).join(ENTRY_SCRIPT)); // planted
+        let cwd = root.join("somewhere");
+        touch(&cwd.join(ENTRY_SCRIPT)); // planted in the working folder
+        let install = root.join("Programs").join("GoonCitizen-rs");
+        touch(&install.join(BUNDLED_NODE_DIR).join(node_file_name()));
+        assert_eq!(find_app_dir(Some(&install), Some(cwd.clone())), None);
+
+        touch(&install.join(BUNDLED_APP_DIR).join(ENTRY_SCRIPT));
+        assert_eq!(
+            find_app_dir(Some(&install), Some(cwd.clone())),
+            Some(install.join("app"))
+        );
+
+        // A development build (no bundled Node) keeps the climbing search.
+        let dev = root
+            .join("checkout")
+            .join("rust")
+            .join("target")
+            .join("debug");
+        std::fs::create_dir_all(&dev).unwrap();
+        assert_eq!(
+            find_app_dir(Some(&dev), Some(cwd.clone())),
+            Some(root.join("app"))
+        );
+        assert_eq!(find_app_dir(None, Some(cwd.clone())), Some(cwd));
     }
 
     #[test]

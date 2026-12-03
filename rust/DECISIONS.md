@@ -1092,3 +1092,14 @@ Newest first. "Open" items wait for Neo.
     20 lines before the change and passes after, run locally). Only
     `rust.yml` was changed; `upstream-drift.yml` (finding 14, on
     `master`) and a Dependabot file for bumps are left for Neo.
+  - 2026-12-03, review finding 16: gc-bridge tells an installed build from
+    a development one by the bundled Node runtime next to the exe
+    (`node/node.exe`, the MSI layout; the same marker `locate_node` uses).
+    An installed build now accepts only `<exe dir>/app` and reports the
+    app folder missing otherwise; it no longer climbs to parent folders or
+    tries the working folder. Development builds keep the search.
+    `GC_SIDECAR_APP_DIR` and an explicit config still win in both (the
+    user sets those). The web assets lookup in gc-app goes through the
+    same function. Verified by gc-bridge
+    `an_installed_build_accepts_only_its_own_app_folder` (it found the
+    planted root `app` before the fix).
