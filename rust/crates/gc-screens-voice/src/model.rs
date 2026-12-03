@@ -133,6 +133,8 @@ pub struct VoiceView {
     pub error: Option<String>,
     pub members: Vec<VoiceMember>,
     pub me: MeView,
+    /// The microphone test runs (out of voice): `me.input_level` is live.
+    pub mic_test: bool,
 }
 
 /// What the user asked for. The app performs it and updates the view.
@@ -159,6 +161,8 @@ pub enum VoiceAction {
     HoldToTalk(bool),
     /// Open the voice room's group (the panel's group button).
     OpenGroup,
+    /// Settings' "Test microphone" toggle (out of voice only).
+    SetMicTest(bool),
 }
 
 impl VoiceView {
@@ -184,11 +188,12 @@ impl VoiceView {
 
     /// When the widgets should ask for the next frame: only while something
     /// on screen is live (someone speaking, or the level meter while the
-    /// settings are open and the microphone runs). `None` = no repaint; the
+    /// settings are open and the microphone runs, in a call or the
+    /// microphone test). `None` = no repaint; the
     /// app wakes the UI itself when the session changes.
     pub fn repaint_after(&self, settings_open: bool) -> Option<Duration> {
         if !self.joined {
-            return None;
+            return (settings_open && self.mic_test).then_some(METER_REPAINT);
         }
         if settings_open {
             return Some(METER_REPAINT);

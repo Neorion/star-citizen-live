@@ -60,6 +60,33 @@ impl AudioEngine {
     /// first listed one. Starts listen-only (or send-only) when only one
     /// side opens; fails only when neither does.
     pub fn start_with(backend: &dyn Backend, config: &AudioConfig) -> Result<Self, AudioError> {
+        Self::open(backend, config, true)
+    }
+
+    /// Open only the microphone (the settings' microphone test): the level
+    /// and encoded frames work, nothing plays. Fails when no microphone
+    /// opens.
+    pub fn start_input_only(config: &AudioConfig) -> Result<Self, AudioError> {
+        Self::start_input_only_with(&crate::cpal_backend::CpalBackend::new(), config)
+    }
+
+    /// [`AudioEngine::start_input_only`] on any backend.
+    pub fn start_input_only_with(
+        backend: &dyn Backend,
+        config: &AudioConfig,
+    ) -> Result<Self, AudioError> {
+        let e = Self::open(backend, config, false)?;
+        if e.input.is_none() {
+            return Err(AudioError::NoDevice);
+        }
+        Ok(e)
+    }
+
+    fn open(
+        backend: &dyn Backend,
+        config: &AudioConfig,
+        speakers: bool,
+    ) -> Result<Self, AudioError> {
         let list = backend.devices()?;
         let mut capture = Capture::new(config.bitrate)?;
         capture.set_gain(config.input_gain);
@@ -86,10 +113,11 @@ impl AudioEngine {
             }
         }
         let mut output = None;
+        let outputs: &[String] = if speakers { &list.outputs } else { &[] };
         for name in candidates(
             config.output_device.as_deref(),
-            &list.outputs,
-            list.default_output.as_deref(),
+            outputs,
+            list.default_output.as_deref().filter(|_| speakers),
         ) {
             match backend.open_output(&name, OutputSource::new(shared.clone())) {
                 Ok(g) => {
@@ -447,5 +475,26 @@ mod tests {
             AudioEngine::start_with(&none, &AudioConfig::default()).err(),
             Some(AudioError::NoDevice)
         );
+    }
+
+    #[test]
+    fn the_microphone_test_opens_only_the_microphone() {
+        let fake = FakeBackend::simple();
+        let mut e = AudioEngine::start_input_only_with(&fake, &AudioConfig::default()).unwrap();
+        assert_eq!(fake.open_devices(), (Some("Fake Mic".into()), None));
+        assert_eq!(e.output_device(), None);
+        assert!(fake.capture(&sine(440.0, 0.2, FRAME_SAMPLES * 2)));
+        assert!(e.input_level() > 0.1);
+        assert_eq!(e.take_encoded().len(), 2);
+        e.stop();
+        assert_eq!(fake.open_devices(), (None, None));
+
+        // No microphone: nothing to test.
+        let no_mic = FakeBackend::simple().with_broken("Fake Mic");
+        assert_eq!(
+            AudioEngine::start_input_only_with(&no_mic, &AudioConfig::default()).err(),
+            Some(AudioError::NoDevice)
+        );
+        assert_eq!(no_mic.open_devices(), (None, None));
     }
 }

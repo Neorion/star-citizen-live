@@ -95,6 +95,7 @@ pub fn voice_view(state: &VoiceState, local: &Local) -> VoiceView {
             .unwrap_or_default(),
         joined: s.joined,
         busy: matches!(s.phase, Phase::Joining | Phase::Leaving),
+        mic_test: s.mic_test,
         error: s
             .last_error
             .as_ref()
@@ -208,6 +209,8 @@ pub struct VoiceUi {
     meter: bool,
     /// The group key (id or slug) the last join was asked with.
     join_key: Option<String>,
+    /// The microphone test was asked for (closed when the section closes).
+    mic_test_asked: bool,
 }
 
 impl VoiceUi {
@@ -224,6 +227,7 @@ impl VoiceUi {
             devices_loading: None,
             meter: false,
             join_key: None,
+            mic_test_asked: false,
         }
     }
 
@@ -282,7 +286,12 @@ impl VoiceUi {
                 ctx.request_repaint_after(SAVE_DEBOUNCE - rest);
             }
         }
-        let meter = voice_settings_open && self.joined();
+        // The microphone test lives only while the Voice section is open.
+        if !voice_settings_open && (self.mic_test_asked || self.state.session.mic_test) {
+            self.mic_test_asked = false;
+            self.runtime.command(VoiceCommand::SetMicTest(false));
+        }
+        let meter = voice_settings_open && (self.joined() || self.state.session.mic_test);
         if meter != self.meter {
             self.meter = meter;
             self.runtime.set_meter(meter);
@@ -437,6 +446,10 @@ impl VoiceUi {
                 self.hold_button = down;
                 self.send_ui_ptt();
             }
+            VoiceAction::SetMicTest(on) => {
+                self.mic_test_asked = on;
+                self.runtime.command(VoiceCommand::SetMicTest(on));
+            }
             VoiceAction::OpenGroup => {
                 if let Some(g) = &s.group_id {
                     return Outcome::Navigate(format!(
@@ -497,6 +510,7 @@ mod tests {
             settings: VoiceSettings::default(),
             last_error: None,
             media_error: None,
+            mic_test: false,
         }
     }
 

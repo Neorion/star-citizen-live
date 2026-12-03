@@ -18,7 +18,7 @@ use gc_voice::settings::{TalkMode, VoiceSettings};
 use gc_voice::testing::{FakeAudio, FakeMesh, FakeVoiceApi};
 use serde_json::{json, Value};
 use std::sync::mpsc::{self, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const PUBKEY: &str = "02bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -92,6 +92,8 @@ struct Env {
     h: Harness<'static, Shell>,
     api: FakeVoiceApi,
     tray: Sender<TrayCmd>,
+    /// Every audio the session opened, with what for.
+    audios: Arc<Mutex<Vec<(AudioUse, FakeAudio)>>>,
 }
 
 impl Env {
@@ -114,13 +116,23 @@ impl Env {
             overlay: None,
         });
         let api = FakeVoiceApi::new();
-        let (m, a) = (FakeMesh::new(), FakeAudio::new());
+        let audios: Arc<Mutex<Vec<(AudioUse, FakeAudio)>>> = Arc::default();
+        let (m, a, au) = (FakeMesh::new(), FakeAudio::new(), Arc::clone(&audios));
         let starter: PttStarter = Box::new(|_b, _cb| Ok(Box::new(NoWatch) as Box<dyn PttHandle>));
         let rt = VoiceRuntime::start(
             Box::new(api.clone()),
             MediaFactory::new(
                 move |_l: &LocalVoice| Box::new(m.clone()),
-                move |_s: &VoiceSettings, _u: AudioUse| Ok(AudioStart::new(Box::new(a.clone()))),
+                move |_s: &VoiceSettings, u: AudioUse| {
+                    // The call shares one fake; each microphone test gets
+                    // its own.
+                    let a = match u {
+                        AudioUse::Call => a.clone(),
+                        AudioUse::MicTest => FakeAudio::new(),
+                    };
+                    au.lock().unwrap().push((u, a.clone()));
+                    Ok(AudioStart::new(Box::new(a)))
+                },
             ),
             VoiceSettings::default(),
             starter,
@@ -153,6 +165,7 @@ impl Env {
             h,
             api,
             tray: tray_tx,
+            audios,
         }
     }
 
@@ -244,4 +257,43 @@ fn tray_quit_leaves_the_voice_room() {
     assert!(e.h.state().quitting());
     assert_eq!(e.api.count(RequestKind::Leave), 1);
     assert!(!e.h.state().voice().unwrap().runtime().is_running());
+}
+
+#[test]
+fn the_microphone_test_runs_only_while_on_and_the_section_is_open() {
+    let mut e = Env::new();
+    assert!(e.step_until(|e| e.api.count(RequestKind::Fetch) >= 1));
+    e.h.get_by_label("Settings").click();
+    e.h.run();
+    e.h.get_by_label("Voice").click();
+    e.h.run();
+    assert!(
+        e.audios.lock().unwrap().is_empty(),
+        "nothing opens by itself"
+    );
+    e.h.get_by_label("Test microphone").click();
+    let mic_test = |e: &Env| e.h.state().voice().unwrap().state().session.mic_test;
+    assert!(e.step_until(|e| mic_test(e)));
+    let mic = {
+        let a = e.audios.lock().unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].0, AudioUse::MicTest);
+        a[0].1.clone()
+    };
+    // The meter is live: the level reaches the window.
+    mic.with(|a| a.level = 0.2);
+    assert!(e.step_until(|e| { e.h.state().voice().unwrap().state().session.input_level > 0.19 }));
+    // Toggled off: closed.
+    e.h.get_by_label("Test microphone").click();
+    assert!(e.step_until(|e| !mic_test(e)));
+    assert!(mic.with(|a| a.stopped));
+    // On again, then leave the section: closed.
+    e.h.get_by_label("Test microphone").click();
+    assert!(e.step_until(|e| mic_test(e)));
+    let mic2 = e.audios.lock().unwrap()[1].1.clone();
+    e.h.get_by_label("Close").click();
+    assert!(e.step_until(|e| !mic_test(e)));
+    assert!(mic2.with(|a| a.stopped));
+    assert_eq!(e.audios.lock().unwrap().len(), 2);
+    assert!(e.api.of(RequestKind::Join).is_empty());
 }

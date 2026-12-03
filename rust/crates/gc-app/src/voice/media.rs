@@ -26,10 +26,18 @@ pub fn audio_config(s: &VoiceSettings) -> AudioConfig {
 pub fn start_audio(
     backend: &dyn Backend,
     cfg: &AudioConfig,
-    _use: AudioUse,
+    use_: AudioUse,
 ) -> Result<AudioStart, String> {
-    let engine = AudioEngine::start_with(backend, cfg).map_err(|e| e.to_string())?;
-    Ok(with_warning(engine))
+    match use_ {
+        AudioUse::Call => {
+            let engine = AudioEngine::start_with(backend, cfg).map_err(|e| e.to_string())?;
+            Ok(with_warning(engine))
+        }
+        // The microphone test opens the microphone alone.
+        AudioUse::MicTest => AudioEngine::start_input_only_with(backend, cfg)
+            .map(|e| AudioStart::new(Box::new(e)))
+            .map_err(|e| e.to_string()),
+    }
 }
 
 fn with_warning(engine: AudioEngine) -> AudioStart {
@@ -113,5 +121,14 @@ mod tests {
             .with_broken("Fake Mic")
             .with_broken("Fake Speakers");
         assert!(start_audio(&b, &AudioConfig::default(), AudioUse::Call).is_err());
+    }
+
+    #[test]
+    fn the_microphone_test_opens_the_microphone_alone() {
+        let b = FakeBackend::simple();
+        let a = start_audio(&b, &AudioConfig::default(), AudioUse::MicTest).unwrap();
+        assert_eq!(b.open_devices(), (Some("Fake Mic".into()), None));
+        drop(a);
+        assert_eq!(b.open_devices(), (None, None));
     }
 }

@@ -5,7 +5,7 @@ use gc_model::ApiError;
 use gc_voice::client::{RequestKind, VoiceError, VoiceRequest};
 use gc_voice::session::{
     AudioStart, AudioUse, LocalVoice, MediaFactory, Phase, VoiceCommand, VoiceSession,
-    ROSTER_POLL_MS, SIGNAL_DRAIN_MS, SIGNAL_PEER_GRACE_MS,
+    MIC_TEST_TICK_MS, ROSTER_POLL_MS, SIGNAL_DRAIN_MS, SIGNAL_PEER_GRACE_MS,
 };
 use gc_voice::settings::{TalkMode, VoiceSettings};
 use gc_voice::testing::{FakeAudio, FakeMesh, FakeVoiceApi};
@@ -909,4 +909,92 @@ fn a_device_change_that_fixes_a_failed_audio_clears_the_warning() {
     }));
     assert_eq!(s.snapshot().media_error, None);
     assert!(s.snapshot().joined);
+}
+
+#[test]
+fn the_microphone_test_opens_only_the_mic_and_shows_its_level() {
+    let mut r = restarts_rig();
+    assert_eq!(r.s.next_tick_ms(), None);
+    r.s.command(VoiceCommand::SetMicTest(true));
+    assert_eq!(r.starts(), 1);
+    let (settings, use_, mic) = r.audios.lock().unwrap()[0].clone();
+    assert_eq!(use_, AudioUse::MicTest);
+    assert_eq!(settings, VoiceSettings::default());
+    let snap = r.s.snapshot();
+    assert!(snap.mic_test && !snap.joined);
+    assert_eq!(snap.phase, Phase::Idle);
+    // It ticks (slowly) to read the level; frames are dropped, nothing is
+    // sent to the sidecar.
+    assert_eq!(r.s.next_tick_ms(), Some(MIC_TEST_TICK_MS));
+    mic.with(|a| {
+        a.level = 0.3;
+        a.encoded = vec![pkt(1), pkt(2)];
+    });
+    r.s.tick(0);
+    assert_eq!(r.s.snapshot().input_level, 0.3);
+    assert!(mic.with(|a| a.encoded.is_empty()), "frames are drained");
+    assert!(r.api.requests().is_empty());
+    // A second "on" opens nothing more.
+    r.s.command(VoiceCommand::SetMicTest(true));
+    assert_eq!(r.starts(), 1);
+    // Another microphone while testing: the test moves to it.
+    r.s.command(VoiceCommand::SaveSettings(VoiceSettings {
+        input_device_id: Some("Headset Mic".into()),
+        ..VoiceSettings::default()
+    }));
+    assert_eq!(r.starts(), 2);
+    assert!(mic.with(|a| a.stopped));
+    let (settings, use_, mic2) = r.audios.lock().unwrap()[1].clone();
+    assert_eq!(settings.input_device_id.as_deref(), Some("Headset Mic"));
+    assert_eq!(use_, AudioUse::MicTest);
+    // Off: closed, and nothing runs any more.
+    r.s.command(VoiceCommand::SetMicTest(false));
+    r.s.tick(50);
+    assert!(mic2.with(|a| a.stopped));
+    let snap = r.s.snapshot();
+    assert!(!snap.mic_test);
+    assert_eq!(snap.input_level, 0.0);
+    assert_eq!(r.s.next_tick_ms(), None);
+}
+
+#[test]
+fn joining_voice_closes_the_microphone_test() {
+    let mut r = restarts_rig();
+    r.s.command(VoiceCommand::SetMicTest(true));
+    let mic = r.audio(0);
+    r.api.push(RequestKind::Join, Ok(me_only()));
+    r.api.set_default(RequestKind::Fetch, Ok(me_only()));
+    r.s.command(join_cmd());
+    assert!(
+        mic.with(|a| a.stopped),
+        "closed before the call opens its own"
+    );
+    r.s.tick(0);
+    let snap = r.s.snapshot();
+    assert!(snap.joined && !snap.mic_test);
+    assert_eq!(r.starts(), 2);
+    assert_eq!(r.audios.lock().unwrap()[1].1, AudioUse::Call);
+    // In a call the test cannot be turned on (the call's meter is live).
+    r.s.command(VoiceCommand::SetMicTest(true));
+    assert_eq!(r.starts(), 2);
+    assert!(!r.s.snapshot().mic_test);
+}
+
+#[test]
+fn a_microphone_test_that_cannot_open_says_why() {
+    let mut s = VoiceSession::new(
+        Box::new(FakeVoiceApi::new()),
+        MediaFactory::new(
+            |_: &LocalVoice| Box::new(FakeMesh::new()),
+            |_: &VoiceSettings, _: AudioUse| Err("no microphone".into()),
+        ),
+        VoiceSettings::default(),
+    );
+    s.command(VoiceCommand::SetMicTest(true));
+    let snap = s.snapshot();
+    assert!(!snap.mic_test);
+    assert!(snap.media_error.unwrap().contains("no microphone"));
+    assert_eq!(s.next_tick_ms(), None);
+    s.command(VoiceCommand::SetMicTest(false));
+    assert_eq!(s.snapshot().media_error, None);
 }

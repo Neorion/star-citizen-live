@@ -968,3 +968,22 @@ Newest first. "Open" items wait for Neo.
     `a_device_change_in_a_call_restarts_only_the_audio`,
     `a_device_change_out_of_voice_opens_nothing`,
     `a_device_change_that_fixes_a_failed_audio_clears_the_warning`.
+  - Microphone test out of voice: Settings > Voice shows a "Test
+    microphone" toggle while not in a call. On, the session opens the
+    microphone alone (`AudioUse::MicTest`, `gc_audio::AudioEngine::
+    start_input_only`, no speakers), ticks every 50 ms
+    (`MIC_TEST_TICK_MS`) only to read the level (frames dropped, nothing
+    sent) and the meter shows it against the VAD threshold. It closes when
+    toggled off, when the Voice section closes (`VoiceUi::frame`), when
+    joining voice or resuming a room, and on quit; a microphone change
+    while testing moves the test to it. Off, nothing runs (no tick, no
+    device). Verified by `the_microphone_test_opens_only_the_mic_and_shows_its_level`,
+    `joining_voice_closes_the_microphone_test`,
+    `a_microphone_test_that_cannot_open_says_why`, gc-audio
+    `the_microphone_test_opens_only_the_microphone`, gc-app
+    `the_microphone_test_opens_the_microphone_alone` and
+    `the_microphone_test_runs_only_while_on_and_the_section_is_open`,
+    widgets `settings_microphone_test_toggle_out_of_voice` and
+    `the_microphone_test_meter_asks_for_frames_only_while_on`.
+    Screenshot 15f was not re-rendered (inferred: it lacks the new toggle
+    row).
