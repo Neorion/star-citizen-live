@@ -187,6 +187,14 @@ struct Screens {
     network: Vec<(i32, Box<dyn Screen>)>,
     /// Open detail pages, newest last.
     stack: Vec<(String, Box<dyn Screen>)>,
+    /// The tab (and its pages) a gate hid from under the player; they
+    /// return to it when it shows again, unless they navigate meanwhile.
+    parked: Option<Parked>,
+}
+
+struct Parked {
+    tab: String,
+    stack: Vec<(String, Box<dyn Screen>)>,
 }
 
 impl Screens {
@@ -205,6 +213,11 @@ impl Screens {
         }
         for (_, s) in &mut self.stack {
             f(s.as_mut());
+        }
+        if let Some(p) = &mut self.parked {
+            for (_, s) in &mut p.stack {
+                f(s.as_mut());
+            }
         }
     }
 }
@@ -318,6 +331,7 @@ impl Shell {
                 pages: p.registry.pages,
                 network,
                 stack: Vec::new(),
+                parked: None,
             },
             st: CxState {
                 local: p.local,
@@ -644,6 +658,8 @@ impl Shell {
     // ----- actions -----
 
     fn navigate(&mut self, route: &str) {
+        // The player chose where to go: forget a tab a gate hid.
+        self.screens.parked = None;
         let route = route.trim().trim_start_matches('#');
         if route.starts_with('/') {
             let opened = self
@@ -884,14 +900,31 @@ impl Shell {
         }
     }
 
+    /// Keep the selected tab visible. A tab a gate hides (a sidecar outage,
+    /// a lock) is parked with its pages, and the player returns to it when
+    /// it shows again, unless they navigated somewhere meanwhile.
     fn fix_selection(&mut self) {
         let keys = self.visible_tab_keys();
-        if keys.iter().any(|(k, _)| self.key_id(*k) == self.selected) {
+        let shown = |id: &str| keys.iter().any(|(k, _)| self.key_id(*k) == id);
+        if let Some(tab) = self.screens.parked.as_ref().map(|p| p.tab.clone()) {
+            if shown(&tab) {
+                let p = self.screens.parked.take().expect("parked");
+                self.selected = p.tab;
+                self.screens.stack = p.stack;
+                return;
+            }
+        }
+        if shown(&self.selected) {
             return;
         }
         if let Some((k, _)) = keys.first() {
-            self.selected = self.key_id(*k).to_string();
-            self.screens.stack.clear();
+            let first = self.key_id(*k).to_string();
+            let tab = std::mem::replace(&mut self.selected, first);
+            let stack = std::mem::take(&mut self.screens.stack);
+            // Keep the first tab hidden: that is where the player was.
+            if self.screens.parked.is_none() {
+                self.screens.parked = Some(Parked { tab, stack });
+            }
         }
     }
 
@@ -1027,6 +1060,7 @@ impl Shell {
         if let (true, Some(k)) = (changed, current) {
             self.selected = self.key_id(k).to_string();
             self.screens.stack.clear();
+            self.screens.parked = None;
         }
     }
 

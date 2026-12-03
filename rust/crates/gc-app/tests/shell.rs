@@ -251,6 +251,65 @@ fn hidden_selected_tab_falls_back_to_first() {
     assert!(!e.shell().gates().sidecar_up);
 }
 
+/// Home, a Fabric Groups tab that opens a group page, and Network > Feed.
+fn fabric_registry() -> Registry {
+    let mut r = Registry::default();
+    r.tab(0, TestScreen::new("home", "Home", ScreenClass::Local));
+    r.tab(
+        40,
+        TestScreen::new("groups", "Groups", ScreenClass::Fabric).link("Open group", "/groups/abc"),
+    );
+    r.network(0, TestScreen::new("feed", "Feed", ScreenClass::Local));
+    r.page(Groups);
+    r
+}
+
+/// Review finding 2: when a sidecar outage hides the player's tab, the
+/// shell falls back to Home, and when the sidecar answers again it returns
+/// the player to the tab and the detail page they had open.
+#[test]
+fn sidecar_outage_returns_player_to_their_tab_and_page() {
+    let mut e = Env::new(fabric_registry());
+    e.sidecar_up();
+    e.unlock();
+    e.h.get_by_label("Groups").click();
+    e.h.run();
+    e.h.get_by_label("Open group").click();
+    e.h.run();
+    assert_eq!(e.shell().selected(), "groups");
+    assert_eq!(e.shell().page(), Some("/groups/abc"));
+
+    // The runtime reports "down" (after its misses in a row): tabs hide.
+    e.send(AppEvent::Health(false));
+    assert_eq!(e.tabs(), ["home", "network"]);
+    assert_eq!(e.shell().selected(), "home");
+    assert_eq!(e.shell().page(), None);
+
+    // It answers again: the player is back where they were.
+    e.send(AppEvent::Health(true));
+    assert_eq!(e.tabs(), ["home", "groups", "network"]);
+    assert_eq!(e.shell().selected(), "groups");
+    assert_eq!(e.shell().page(), Some("/groups/abc"));
+    assert!(e.h.query_by_label("screen:group-abc").is_some());
+}
+
+/// If the player picks another tab during the outage, that choice stands.
+#[test]
+fn sidecar_outage_keeps_a_tab_the_player_chose_meanwhile() {
+    let mut e = Env::new(fabric_registry());
+    e.sidecar_up();
+    e.unlock();
+    e.h.get_by_label("Groups").click();
+    e.h.run();
+    e.send(AppEvent::Health(false));
+    assert_eq!(e.shell().selected(), "home");
+    e.h.get_by_label("Network").click();
+    e.h.run();
+    e.send(AppEvent::Health(true));
+    assert_eq!(e.shell().selected(), "network");
+    assert_eq!(e.shell().page(), None);
+}
+
 #[test]
 fn blocking_gate_screen_replaces_the_window() {
     let mut r = Registry::default();

@@ -467,3 +467,15 @@ Newest first. "Open" items wait for Neo.
   different path.
 - In the packaged app the Fabric sign-in gate on tabs is skipped; it applies
   only in the browser build.
+
+## Review fix round (2026-12-03)
+
+- Finding 2 (2026-12-03, fix-ui): the window now hears "sidecar down" only
+  after 3 missed health checks in a row (`HEALTH_MISSES_BEFORE_DOWN`, same
+  as gc-bridge's restart threshold), so one slow answer no longer hides the
+  Fabric tabs. An exit gc-bridge reports itself still counts at once. When a
+  gate hides the player's tab, the shell parks that tab with its open pages
+  and returns the player to it when it shows again, unless they navigated
+  meanwhile. Verified by `health_down_only_after_misses_in_a_row`,
+  `health_reports_up_after_a_reported_exit` and
+  `sidecar_outage_returns_player_to_their_tab_and_page`.
