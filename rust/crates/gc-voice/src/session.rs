@@ -242,6 +242,9 @@ pub struct VoiceSession {
     joined: Option<Joined>,
     last_error: Option<VoiceError>,
     media_error: Option<String>,
+    /// Per-peer volume set this session, kept across audio restarts and
+    /// calls (re-applied to new audio and to peers that come back).
+    peer_volumes: BTreeMap<String, f32>,
 }
 
 impl VoiceSession {
@@ -262,6 +265,7 @@ impl VoiceSession {
             joined: None,
             last_error: None,
             media_error: None,
+            peer_volumes: BTreeMap::new(),
         }
     }
 
@@ -335,13 +339,18 @@ impl VoiceSession {
                 if let Some(j) = self.joined.as_mut() {
                     j.media.audio.set_peer_volume(&peer_id, volume);
                 }
+                self.peer_volumes.insert(peer_id, volume);
             }
             VoiceCommand::SaveSettings(s) => {
                 let s = VoiceSettings::from_value(&s.to_value());
                 self.settings_gen += 1;
                 self.gate.apply_settings(&s);
                 self.save_call = Some(self.api.start(&VoiceRequest::SaveSettings(s.clone())));
+                let devices = devices_differ(&self.settings, &s);
                 self.settings = s;
+                if devices {
+                    self.restart_audio();
+                }
             }
             VoiceCommand::Refresh => {
                 if self.phase == Phase::Idle && self.refresh_call.is_none() {
@@ -563,8 +572,41 @@ impl VoiceSession {
 
     fn adopt_settings(&mut self, s: &VoiceSettings) {
         if *s != self.settings {
+            let devices = devices_differ(&self.settings, s);
             self.gate.apply_settings(s);
             self.settings = s.clone();
+            if devices {
+                self.restart_audio();
+            }
+        }
+    }
+
+    /// A device changed in a call: close the audio and open it again on
+    /// the new devices, keeping the WebRTC links, deafen and peer volumes.
+    fn restart_audio(&mut self) {
+        let Some(mut old) = self
+            .joined
+            .as_mut()
+            .map(|j| std::mem::replace(&mut j.media.audio, Box::new(NoAudio) as Box<dyn AudioIo>))
+        else {
+            return;
+        };
+        // Close the old devices before opening the new ones (the same
+        // device may be picked again under another name).
+        old.stop();
+        drop(old);
+        let audio = self.open_call_audio();
+        self.install_audio(audio);
+    }
+
+    /// Make `audio` the call's audio with the call's deafen and volumes.
+    fn install_audio(&mut self, mut audio: Box<dyn AudioIo>) {
+        audio.set_deafened(self.gate.deafened());
+        for (peer, v) in &self.peer_volumes {
+            audio.set_peer_volume(peer, *v);
+        }
+        if let Some(j) = self.joined.as_mut() {
+            j.media.audio = audio;
         }
     }
 
@@ -596,6 +638,9 @@ impl VoiceSession {
             audio,
         };
         media.audio.set_deafened(self.gate.deafened());
+        for (peer, v) in &self.peer_volumes {
+            media.audio.set_peer_volume(peer, *v);
+        }
         self.joined = Some(Joined {
             group_id,
             group_name: snap.group_name.clone(),
@@ -655,6 +700,11 @@ impl VoiceSession {
                     from_roster: true,
                 },
             );
+            // A peer that left and came back gets its volume again (the
+            // audio forgets a removed peer's volume).
+            if let Some(v) = self.peer_volumes.get(&peer.webrtc_peer_id) {
+                j.media.audio.set_peer_volume(&peer.webrtc_peer_id, *v);
+            }
             j.media.mesh.add_peer(peer, offer);
         }
     }
@@ -783,6 +833,11 @@ impl VoiceSession {
             self.last_error = Some(e);
         }
     }
+}
+
+/// True when the microphone or the speakers differ.
+fn devices_differ(a: &VoiceSettings, b: &VoiceSettings) -> bool {
+    a.input_device_id != b.input_device_id || a.output_device_id != b.output_device_id
 }
 
 fn snapshot_of(body: serde_json::Value) -> Result<VoiceSnapshot, VoiceError> {

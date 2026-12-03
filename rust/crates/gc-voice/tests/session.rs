@@ -755,3 +755,158 @@ fn the_session_can_run_on_its_own_thread() {
     fn assert_send<T: Send>() {}
     assert_send::<VoiceSession>();
 }
+
+/// A session whose audio maker records each start (settings and use) and
+/// hands out a fresh fake each time.
+struct Restarts {
+    s: VoiceSession,
+    api: FakeVoiceApi,
+    mesh: FakeMesh,
+    meshes_made: Arc<Mutex<usize>>,
+    audios: Arc<Mutex<Vec<(VoiceSettings, AudioUse, FakeAudio)>>>,
+}
+
+fn restarts_rig() -> Restarts {
+    let api = FakeVoiceApi::new();
+    let mesh = FakeMesh::new();
+    let meshes_made = Arc::new(Mutex::new(0));
+    let audios: Arc<Mutex<Vec<(VoiceSettings, AudioUse, FakeAudio)>>> = Arc::default();
+    let (m, mm, au) = (mesh.clone(), Arc::clone(&meshes_made), Arc::clone(&audios));
+    let s = VoiceSession::new(
+        Box::new(api.clone()),
+        MediaFactory::new(
+            move |_: &LocalVoice| {
+                *mm.lock().unwrap() += 1;
+                Box::new(m.clone())
+            },
+            move |s: &VoiceSettings, u: AudioUse| {
+                let a = FakeAudio::new();
+                au.lock().unwrap().push((s.clone(), u, a.clone()));
+                Ok(AudioStart::new(Box::new(a)))
+            },
+        ),
+        VoiceSettings::default(),
+    );
+    Restarts {
+        s,
+        api,
+        mesh,
+        meshes_made,
+        audios,
+    }
+}
+
+impl Restarts {
+    fn audio(&self, i: usize) -> FakeAudio {
+        self.audios.lock().unwrap()[i].2.clone()
+    }
+    fn starts(&self) -> usize {
+        self.audios.lock().unwrap().len()
+    }
+}
+
+#[test]
+fn a_device_change_in_a_call_restarts_only_the_audio() {
+    let mut r = restarts_rig();
+    r.api.push(RequestKind::Join, Ok(me_only()));
+    r.api.set_default(RequestKind::Fetch, Ok(room_of_three()));
+    r.s.command(join_cmd());
+    r.s.tick(0);
+    run(&mut r.s, 20, ROSTER_POLL_MS + 40);
+    assert_eq!(r.starts(), 1);
+    assert_eq!(r.mesh.with(|m| m.added.len()), 2);
+    r.s.command(VoiceCommand::SetPeerVolume {
+        peer_id: id("aa"),
+        volume: 1.5,
+    });
+    r.s.command(VoiceCommand::SetDeafened(true));
+
+    // A change that is not a device: no restart.
+    let vad = VoiceSettings {
+        mode: TalkMode::Vad,
+        ..VoiceSettings::default()
+    };
+    r.s.command(VoiceCommand::SaveSettings(vad.clone()));
+    assert_eq!(r.starts(), 1);
+
+    // A new microphone: the audio restarts on it at once.
+    let mic = VoiceSettings {
+        input_device_id: Some("Headset Mic".into()),
+        ..vad.clone()
+    };
+    r.s.command(VoiceCommand::SaveSettings(mic.clone()));
+    assert_eq!(r.starts(), 2);
+    let (settings, use_, _) = r.audios.lock().unwrap()[1].clone();
+    assert_eq!(settings.input_device_id.as_deref(), Some("Headset Mic"));
+    assert_eq!(use_, AudioUse::Call);
+    assert!(r.audio(0).with(|a| a.stopped), "the old devices close");
+    // The links stay: no new mesh, nothing closed or removed.
+    assert_eq!(*r.meshes_made.lock().unwrap(), 1);
+    assert!(!r.mesh.with(|m| m.closed));
+    assert!(r.mesh.with(|m| m.removed.is_empty()));
+    // The new audio has the call's state.
+    let new = r.audio(1);
+    assert_eq!(new.with(|a| a.volumes.get(&id("aa")).copied()), Some(1.5));
+    assert!(new.with(|a| a.deafened));
+    // And the call goes on through it.
+    r.s.command(VoiceCommand::SetDeafened(false));
+    r.mesh.with(|m| {
+        m.received.push(RemotePacket {
+            from_peer_id: id("aa"),
+            seq: 1,
+            packet: pkt(7),
+        })
+    });
+    r.s.tick(ROSTER_POLL_MS + 60);
+    assert_eq!(new.with(|a| a.played.len()), 1);
+    assert!(r.audio(0).with(|a| a.played.is_empty()));
+    assert!(r.s.snapshot().joined);
+
+    // New speakers: restarts again; the same devices again: no restart.
+    let spk = VoiceSettings {
+        output_device_id: Some("Desk Speakers".into()),
+        ..mic
+    };
+    r.s.command(VoiceCommand::SaveSettings(spk.clone()));
+    assert_eq!(r.starts(), 3);
+    r.s.command(VoiceCommand::SaveSettings(spk));
+    assert_eq!(r.starts(), 3);
+}
+
+#[test]
+fn a_device_change_out_of_voice_opens_nothing() {
+    let mut r = restarts_rig();
+    r.s.command(VoiceCommand::SaveSettings(VoiceSettings {
+        input_device_id: Some("Headset Mic".into()),
+        ..VoiceSettings::default()
+    }));
+    r.s.tick(0);
+    assert_eq!(r.starts(), 0);
+}
+
+#[test]
+fn a_device_change_that_fixes_a_failed_audio_clears_the_warning() {
+    let api = FakeVoiceApi::new();
+    api.push(RequestKind::Join, Ok(me_only()));
+    api.set_default(RequestKind::Fetch, Ok(me_only()));
+    let mut s = VoiceSession::new(
+        Box::new(api.clone()),
+        MediaFactory::new(
+            |_: &LocalVoice| Box::new(FakeMesh::new()),
+            |s: &VoiceSettings, _: AudioUse| match s.input_device_id.as_deref() {
+                Some("Headset Mic") => Ok(AudioStart::new(Box::new(FakeAudio::new()))),
+                _ => Err("no microphone".into()),
+            },
+        ),
+        VoiceSettings::default(),
+    );
+    s.command(join_cmd());
+    s.tick(0);
+    assert!(s.snapshot().media_error.is_some());
+    s.command(VoiceCommand::SaveSettings(VoiceSettings {
+        input_device_id: Some("Headset Mic".into()),
+        ..VoiceSettings::default()
+    }));
+    assert_eq!(s.snapshot().media_error, None);
+    assert!(s.snapshot().joined);
+}

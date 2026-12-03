@@ -919,7 +919,7 @@ Newest first. "Open" items wait for Neo.
     ::default())` (Electron's STUN) and `AudioEngine::start` on the saved
     devices (by name; gone means default), gain 1, threshold 0.03.
     Device changes apply on the next join (the running call keeps its
-    devices). Devices are listed on a short-lived thread each time the
+    devices; superseded the same day, see "Voice gaps" below). Devices are listed on a short-lived thread each time the
     Voice settings open. The meter is live only while joined; out of
     voice nothing opens the microphone (no test-mic engine).
   - Late signals: a peer that left and then signals gets a link that the
@@ -957,3 +957,14 @@ Newest first. "Open" items wait for Neo.
     `a_listen_only_start_keeps_the_call_and_shows_the_warning`, and gc-app
     `a_microphone_that_cannot_open_starts_listen_only_with_a_warning`,
     `the_panel_shows_why_the_audio_is_off_while_still_joined`.
+  - A microphone or speaker change in Settings > Voice during a call now
+    applies at once: the session stops the call's audio and opens it again
+    on the new devices (old devices closed first), keeping the WebRTC
+    links, deafen and per-peer volumes; other settings changes, and the
+    same devices again, restart nothing; out of voice nothing opens. A
+    restart that works clears an earlier audio error. The session now
+    keeps per-peer volumes for its lifetime and re-applies them to new
+    audio and to a peer that comes back. Verified by
+    `a_device_change_in_a_call_restarts_only_the_audio`,
+    `a_device_change_out_of_voice_opens_nothing`,
+    `a_device_change_that_fixes_a_failed_audio_clears_the_warning`.
