@@ -10,10 +10,15 @@
 //!   replayed file's when the next file starts or the replay ends. Live
 //!   requests wait for their answer (oldest pushed out past
 //!   [`crate::ledger::MAX_PENDING`]).
-//! - Saves are atomic (temporary file, then rename), at most every
-//!   [`SAVE_EVERY`], once at the end of a replay, and at shutdown. The
-//!   write itself runs on a small saver thread, so the ingest thread only
-//!   serialises.
+//! - Saves are atomic (temporary file, then rename). The write runs on a
+//!   small saver thread, so the ingest thread only serialises. When:
+//!   a live change within [`SAVE_SOON`]; the end of an archive file at
+//!   once (the core's `end_of_file`); other archive changes at most every
+//!   [`SAVE_EVERY`], and a change left over is saved that long after the
+//!   last save even if no more lines come (a timer thread, idle when there
+//!   is nothing to save); once at the end of a replay; and at shutdown
+//!   (review finding 11: the store's bookmark is already past those lines,
+//!   so a crash must not find them unsaved for long).
 
 use crate::ledger::{Ctx, Ledger, Overrides, Row, Stats, Summary};
 use crate::resolve::Seeds;
@@ -22,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -30,8 +35,11 @@ use std::time::{Duration, Instant};
 pub const OBSERVER: &str = "ledger";
 /// File name inside the ledger folder.
 pub const FILE_NAME: &str = "ledger.json";
-/// Least time between two saves of live changes.
+/// Least time between two saves of archive changes.
 pub const SAVE_EVERY: Duration = Duration::from_secs(2);
+/// Longest wait before a live change is saved (changes in that window are
+/// saved together).
+pub const SAVE_SOON: Duration = Duration::from_millis(500);
 /// An archive file with no lines for this long is taken as finished.
 pub const FILE_IDLE: Duration = Duration::from_secs(5);
 
@@ -137,6 +145,43 @@ pub struct State {
     saved_rev: u64,
     last_save: Option<Instant>,
     repaint: Option<egui::Context>,
+    /// This state's own handle, for the save timer.
+    me: Weak<Mutex<State>>,
+    /// Wakes the save timer thread (started on first use).
+    timer: Option<mpsc::Sender<Instant>>,
+    /// When the timer will save next, if armed.
+    save_at: Option<Instant>,
+}
+
+/// Saves `state` at each deadline it is sent. Not joined: it ends when the
+/// state (which holds the sender) is dropped. It never keeps the state
+/// alive between deadlines.
+fn start_timer(state: Weak<Mutex<State>>) -> Option<mpsc::Sender<Instant>> {
+    let (tx, rx) = mpsc::channel::<Instant>();
+    std::thread::Builder::new()
+        .name("gc-ledger-timer".into())
+        .spawn(move || {
+            let mut due: Option<Instant> = None;
+            loop {
+                let next = match due {
+                    None => rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+                    Some(t) => rx.recv_timeout(t.saturating_duration_since(Instant::now())),
+                };
+                match next {
+                    Ok(t) => due = Some(due.map_or(t, |d| d.min(t))),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        due = None;
+                        let Some(st) = state.upgrade() else { return };
+                        let mut g = st.lock().unwrap_or_else(|p| p.into_inner());
+                        g.save_at = None;
+                        g.maybe_save(true);
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
+        })
+        .ok()?;
+    Some(tx)
 }
 
 impl State {
@@ -158,6 +203,36 @@ impl State {
             saved_rev,
             last_save: None,
             repaint: None,
+            me: Weak::new(),
+            timer: None,
+            save_at: None,
+        }
+    }
+
+    /// Save no later than `delay` from now (sooner if already armed).
+    fn save_later(&mut self, delay: Duration) {
+        if !self.dirty() || self.file.is_none() {
+            return;
+        }
+        let at = Instant::now() + delay;
+        if self.save_at.is_some_and(|t| t <= at) {
+            return;
+        }
+        if self.timer.is_none() {
+            self.timer = start_timer(self.me.clone());
+        }
+        if self.timer.as_ref().is_some_and(|t| t.send(at).is_ok()) {
+            self.save_at = Some(at);
+        }
+    }
+
+    /// After a change: save now if the last save is older than `every`,
+    /// else when it will be.
+    fn save_within(&mut self, every: Duration) {
+        let since = self.last_save.map(|t| t.elapsed());
+        match since {
+            Some(e) if e < every => self.save_later(every - e),
+            _ => self.maybe_save(true),
         }
     }
 
@@ -293,12 +368,21 @@ impl State {
             self.replays.insert(b.source.to_string(), ctx);
         } else if b.live {
             self.live = ctx;
+        } else if b.end_of_file {
+            // Nothing more comes from this file: settle what it left open.
+            self.ledger.flush_pending(&mut ctx);
         } else {
             self.files
                 .insert(b.source.to_string(), (ctx, Instant::now()));
         }
         if !self.replaying {
-            self.maybe_save(false);
+            if b.end_of_file {
+                self.maybe_save(true);
+            } else if b.live {
+                self.save_within(SAVE_SOON);
+            } else {
+                self.save_within(SAVE_EVERY);
+            }
         }
         if self.ledger.rev() != before {
             self.repaint(self.replaying);
@@ -330,7 +414,13 @@ pub struct LedgerHandle(Arc<Mutex<State>>);
 impl LedgerHandle {
     /// A ledger that lives in memory only.
     pub fn in_memory() -> Self {
-        LedgerHandle(Arc::new(Mutex::new(State::new(Ledger::default(), None))))
+        Self::wrap(State::new(Ledger::default(), None))
+    }
+
+    fn wrap(st: State) -> Self {
+        let h = LedgerHandle(Arc::new(Mutex::new(st)));
+        h.lock().me = Arc::downgrade(&h.0);
+        h
     }
 
     /// Open (or start) the ledger in `dir` (`data_dir/ledger`). Nothing is
@@ -367,7 +457,7 @@ impl LedgerHandle {
         let mut st = State::new(ledger, Some(file));
         st.new_store = new_store;
         st.last_error = error;
-        LedgerHandle(Arc::new(Mutex::new(st)))
+        Self::wrap(st)
     }
 
     pub fn lock(&self) -> MutexGuard<'_, State> {

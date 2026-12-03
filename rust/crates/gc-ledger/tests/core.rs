@@ -106,11 +106,16 @@ fn backfill_live_and_replay_build_the_ledger() {
         h.lock().ledger.all().any(|r| r.direction == "income")
     });
 
-    // A replay re-reads every file: nothing duplicates, and the open
-    // request of the archive file is closed as Unknown.
+    // The archive file's open request was closed as Unknown when the core
+    // reported the end of that file (review finding 11).
+    assert!(h.lock().ledger.all().any(|r| r.result == "Unknown"));
+
+    // A replay re-reads every file: nothing duplicates.
     let before = h.lock().ledger.all().filter(|r| r.is_success()).count();
-    assert!(core.replay(OBSERVER));
-    wait_for("the replay to start and end", || {
+    let replayer = core.replayer();
+    assert_eq!(replayer.start(OBSERVER), gc_core::ReplayStart::Started);
+    assert!(replayer.wait(OBSERVER, Duration::from_secs(20)));
+    wait_for("the replay to end", || {
         let st = h.lock();
         !st.replaying && st.ledger.all().any(|r| r.result == "Unknown")
     });

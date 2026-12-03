@@ -1115,3 +1115,22 @@ Newest first. "Open" items wait for Neo.
     to the broken one (deaths and shards journals). Verified by
     `an_append_after_a_crash_mid_line_starts_on_a_new_line` (entry 3 lost
     before).
+  - Finding 11, ledger (2026-12-03): the core's bookmark is past a batch
+    before the ledger saves it, so unsaved ledger rows are lost on a crash.
+    Saves now come: at once when the core reports the end of an archive
+    file (`end_of_file`; that file's unanswered requests are settled as
+    Unknown then too, instead of after 5 s idle or at the next file); within
+    `SAVE_SOON` (500 ms) of a live change; within `SAVE_EVERY` (2 s, as
+    before) of other archive changes, now also when no more lines come
+    (before, a throttled change waited for the next batch or a clean
+    close). A small `gc-ledger-timer` thread does the delayed save; it
+    blocks while nothing is due (no polling), is not joined, holds the
+    ledger only weakly and ends with it. The speed test's generated logs
+    have no shop lines, so its archive pass saves nothing (inferred from
+    gc-perf's generator). Not done: the review's option of a per-source
+    ledger bookmark with replay, so up to `SAVE_EVERY` of archive rows can
+    still be lost mid-file on a crash (inferred). Verified by
+    `a_live_change_is_saved_soon_without_more_lines` and
+    `an_archive_files_rows_are_saved_when_it_ends` (both failed before);
+    `backfill_live_and_replay_build_the_ledger` now expects the Unknown row
+    after the archive pass rather than only after a replay.

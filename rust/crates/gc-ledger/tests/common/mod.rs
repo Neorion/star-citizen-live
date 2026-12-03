@@ -61,6 +61,19 @@ pub fn batch(o: &mut LedgerObserver, source: &str, live: bool, replay: bool, lin
     });
 }
 
+/// An archive batch that finishes its file.
+pub fn archive_end(o: &mut LedgerObserver, source: &str, lines: &[&str]) {
+    let lines: Vec<ParsedLine> = lines.iter().map(|l| parsed(l)).collect();
+    o.on_lines(&ObservedBatch {
+        source,
+        role: LogRole::Backup,
+        live: false,
+        lines: &lines,
+        replay: false,
+        end_of_file: true,
+    });
+}
+
 pub fn live(o: &mut LedgerObserver, lines: &[&str]) {
     batch(o, "/logs/Game.log", true, false, lines);
 }
