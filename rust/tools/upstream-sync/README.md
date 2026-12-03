@@ -15,8 +15,9 @@ work there. The tool does not need shared history: it composes the new tree
 directly.
 
 - Non-Rust files: exactly the upstream ref's tree.
-- `rust/`, `.github/workflows/rust.yml`, `.github/workflows/upstream-drift.yml`:
-  the fork's, unchanged.
+- `rust/`, `.github/workflows/rust.yml`, `.github/workflows/upstream-drift.yml`
+  and the root `README.md` (which describes the Rust app): the fork's,
+  unchanged.
 - The fork's JS sidecar delta (sidecar mode, `rust/docs/sidecar.md`):
   re-applied from `patches/`, one patch per file.
 - `rust/UPSTREAM.md`: the upstream commit the result came from, so the next

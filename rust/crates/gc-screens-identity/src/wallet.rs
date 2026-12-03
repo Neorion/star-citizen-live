@@ -2,12 +2,18 @@
 //! Hub-backed personal Bitcoin wallet (balance, receive, send, history),
 //! this node's mission escrows and the group (alliance) wallets.
 //!
+//! Passport v2: while unlocked the sidecar watches the account's own wallet
+//! (`m/84'` SegWit and `m/44'` standard), so no xpub is sent. While locked,
+//! the wallet xpubs kept from a master-seed vault are sent as the query, as
+//! upstream does with its cached vault summary.
+//!
 //! Sending always goes through a confirm step that repeats the amount and
 //! the address; nothing is posted before "Confirm send".
 
 use crate::common::{
     self, arr, enc, err_text, field, ghost, muted, notice, p, primary, s, sats, secondary, Writes,
 };
+use crate::keyfile::WalletXpubs;
 use crate::keys::Keys;
 use egui::{RichText, Ui};
 use gc_screen::{Cx, Gates, Pending, Poller, Screen, ScreenClass};
@@ -35,7 +41,10 @@ pub enum SendStep {
 
 pub struct WalletTab {
     keys: Arc<Keys>,
-    xpub: Option<String>,
+    /// Query naming the watched wallet: `Some("")` while unlocked (the
+    /// sidecar's own keys), `xpub=…` from stored vault xpubs while locked,
+    /// `None` when there is nothing to watch.
+    query: Option<String>,
     status: Poller,
     summary: Poller,
     receive: Poller,
@@ -123,11 +132,25 @@ pub(crate) fn wallet_error_message(e: &gc_model::ApiError) -> (String, Option<St
     (msg, detail)
 }
 
+/// Which wallet to watch (see [`WalletTab`]'s `query`).
+pub(crate) fn wallet_query(signed_in: bool, stored: Option<&WalletXpubs>) -> Option<String> {
+    if signed_in {
+        return Some(String::new());
+    }
+    let w = stored?;
+    let x = w.segwit.as_deref()?;
+    let mut q = format!("xpub={}", enc(x));
+    if let Some(st) = w.standard.as_deref() {
+        q.push_str(&format!("&standardXpub={}", enc(st)));
+    }
+    Some(q)
+}
+
 impl WalletTab {
     pub fn new(keys: Arc<Keys>) -> Self {
         WalletTab {
             keys,
-            xpub: None,
+            query: None,
             status: Poller::new(p("/bitcoin/status"), EVERY),
             summary: Poller::new(p("/bitcoin/wallet"), EVERY),
             receive: Poller::new(p("/bitcoin/receive"), EVERY),
@@ -148,17 +171,41 @@ impl WalletTab {
     }
 
     fn set_paths(&mut self) {
-        if let Some(x) = &self.xpub {
-            let q = enc(x);
-            self.summary
-                .set_path(p(&format!("/bitcoin/wallet?xpub={q}")));
+        if let Some(q) = &self.query {
+            let amp = if q.is_empty() {
+                String::new()
+            } else {
+                format!("{q}&")
+            };
+            let only = if q.is_empty() {
+                String::new()
+            } else {
+                format!("?{q}")
+            };
+            self.summary.set_path(p(&format!("/bitcoin/wallet{only}")));
             self.receive.set_path(p(&format!(
-                "/bitcoin/receive?xpub={q}&index={}",
+                "/bitcoin/receive?{amp}index={}",
                 self.receive_index
             )));
             self.txs
-                .set_path(p(&format!("/bitcoin/transactions?xpub={q}&limit=25")));
+                .set_path(p(&format!("/bitcoin/transactions?{amp}limit=25")));
         }
+    }
+
+    /// The xpub to name in a send: the one the wallet answer watches, else
+    /// the stored SegWit xpub.
+    fn send_xpub(&self) -> Option<String> {
+        self.summary
+            .value()
+            .and_then(|v| v["watchXpub"].as_str())
+            .filter(|x| !x.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                self.keys
+                    .summary()
+                    .and_then(|s| s.wallet)
+                    .and_then(|w| w.segwit)
+            })
     }
 
     fn refresh_all(&mut self) {
@@ -175,12 +222,16 @@ impl WalletTab {
     }
 
     fn show_bitcoin(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        let Some(xpub) = self.xpub.clone() else {
+        if self.query.is_none() {
             panel(ui, "Bitcoin wallet", |ui| {
-                muted(ui, "The unlocked identity has no xpub on this machine. Unlock or restore the identity here.");
+                muted(
+                    ui,
+                    "Unlock your identity to load the personal wallet (balance, receive, history).",
+                );
             });
             return;
-        };
+        }
+        let xpub = self.send_xpub();
         let st = self
             .status
             .value()
@@ -268,7 +319,7 @@ impl WalletTab {
                 }
             });
             ui.add_space(6.0);
-            self.show_send(ui, cx, &xpub);
+            self.show_send(ui, cx, xpub.as_deref());
             ui.add_space(6.0);
             ui.label(RichText::new("History").strong());
             if txs.is_empty() {
@@ -289,7 +340,7 @@ impl WalletTab {
         });
     }
 
-    fn show_send(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, xpub: &str) {
+    fn show_send(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, xpub: Option<&str>) {
         match self.send.clone() {
             SendStep::Closed => {
                 if secondary(ui, "Send", true) {
@@ -420,7 +471,7 @@ impl WalletTab {
             .unwrap_or_default();
         panel(ui, "Group wallets", |ui| {
             if groups.is_empty() {
-                muted(ui, "No groups yet — create or join a group. Its Taproot address is the group treasury on this node.");
+                muted(ui, "No groups yet — create or join a group. Its federation vault is the group treasury, not a Hub wallet.");
             }
             for g in &groups {
                 let id = s(g, "id");
@@ -470,10 +521,14 @@ impl Screen for WalletTab {
         g.feature("wallet") && !g.offline
     }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        let xpub = self.keys.summary().and_then(|s| s.xpub);
-        if xpub != self.xpub {
-            self.xpub = xpub;
+        let query = wallet_query(
+            cx.gates.signed_in(),
+            self.keys.summary().and_then(|s| s.wallet).as_ref(),
+        );
+        if query != self.query {
+            self.query = query;
             self.set_paths();
+            self.refresh_all();
         }
         for (_, r) in self.writes.drain() {
             self.send = SendStep::Closed;
@@ -502,7 +557,7 @@ impl Screen for WalletTab {
                 }
             }
         }
-        if self.xpub.is_some() {
+        if self.query.is_some() {
             self.status.tick(cx.remote, cx.now);
             self.summary.tick(cx.remote, cx.now);
             self.receive.tick(cx.remote, cx.now);

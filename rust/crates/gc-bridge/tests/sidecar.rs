@@ -351,14 +351,18 @@ fn real_sidecar_round_trip() {
         .current_dir(&root)
         .args([
             "-e",
-            "process.stdout.write(require('./functions/identity').createIdentity().xprv)",
+            "process.stdout.write(JSON.stringify(require('./functions/identity').createIdentity()))",
         ])
         .output()
         .unwrap();
     assert!(out.status.success());
-    let key = IdentityKey::new(String::from_utf8(out.stdout).unwrap());
+    let made: Value = serde_json::from_slice(&out.stdout).unwrap();
+    // Passport v2: the master xprv plus its account and network.
+    let key = IdentityKey::new(made["xprv"].as_str().unwrap().to_string())
+        .with_account(made["account"].as_u64().map(|a| a as u32))
+        .with_network(made["network"].as_str().map(str::to_string));
     let pubkey = sidecar.unlock(key).unwrap();
-    assert!(!pubkey.is_empty());
+    assert_eq!(Some(pubkey.as_str()), made["pubkey"].as_str());
     assert!(!sidecar.health().unwrap().identity_locked);
     sidecar.lock().unwrap();
     assert!(sidecar.health().unwrap().identity_locked);

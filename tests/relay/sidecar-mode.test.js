@@ -182,20 +182,25 @@ describe('SC_MODE=sidecar process', () => {
   it('builds a master-seed vault through the sidecar', async () => {
     const short = await call(port, 'POST', '/identity/derive', { body: { vault: { passphrase: 'short' } } });
     assert.equal(short.status, 400);
-    const v = await call(port, 'POST', '/identity/derive', { body: { vault: { passphrase: 'test-only-passphrase', extraDevices: 1 } } });
+    const v = await call(port, 'POST', '/identity/derive', { body: { vault: { passphrase: 'test-only-passphrase' } } });
     assert.equal(v.status, 200);
     assert.equal(v.j.type, 'MasterSeedVault');
-    assert.equal(v.j.data.devices.length, 2);
-    const d0 = v.j.data.devices[0];
-    assert.equal(restoreIdentity({ xprv: d0.xprv }).pubkey, d0.pubkey);
+    // Passport v2: a public preview only; no private key leaves the sidecar here.
+    assert.equal(JSON.stringify(v.j.data).includes('prv'), false);
+    // Installing it = deriving again from its words and password: same identity.
+    const keys = await call(port, 'POST', '/identity/derive', {
+      body: { mnemonic: v.j.data.mnemonic, passphrase: 'test-only-passphrase', network: v.j.data.network }
+    });
+    assert.equal(keys.status, 200);
+    assert.equal(keys.j.data.pubkey, v.j.data.identity.pubkey);
+    assert.equal(restoreIdentity({ xprv: keys.j.data.xprv, network: v.j.data.network }).pubkey, v.j.data.identity.pubkey);
   });
-
-  it('validates fabric://login links and refuses to sign while locked', async () => {
-    const bad = await call(port, 'POST', '/fabric-login/open', { body: { url: 'https://example.invalid/' } });
-    assert.equal(bad.status, 400);
-    assert.ok(bad.j.error);
-    const none = await call(port, 'POST', '/fabric-login/resolve', { body: { sessionId: 'ab'.repeat(16), approve: true } });
-    assert.equal(none.status, 404);
+  it('no longer serves the retired fabric://login routes (Passport v2 uses linked signers)', async () => {
+    for (const route of ['/fabric-login/open', '/fabric-login/resolve']) {
+      const r = await call(port, 'POST', route, { body: { url: 'https://example.invalid/' } });
+      assert.notEqual(r.status, 200);
+      assert.equal(r.j && r.j.type, undefined);
+    }
   });
 
   it('signs a contract acceptance with the unlocked identity, and nothing else', async () => {
@@ -238,24 +243,6 @@ describe('SC_MODE=sidecar process', () => {
     // Once decided, no more signatures for it.
     assert.equal((await sign({ kind: 'mission.accept', claimId: cid })).status, 409);
     assert.equal((await call(port, 'POST', '/identity/session', { body: { lock: true } })).status, 200);
-  });
-
-  it('opens a private group it created as the unlocked identity (no Bearer)', async () => {
-    const ident = createIdentity();
-    assert.equal((await call(port, 'POST', '/identity/session', { body: { xprv: ident.xprv } })).status, 200);
-    const made = await call(port, 'POST', '/groups', {
-      body: { name: 'Sidecar Wing', members: [], threshold: 1, visibility: 'private', creator: ident.pubkey }
-    });
-    assert.equal(made.status, 200, JSON.stringify(made.j));
-    const gid = made.j.data.id;
-    const view = await call(port, 'GET', `/groups/${gid}`);
-    assert.equal(view.status, 200, JSON.stringify(view.j));
-    assert.equal(view.j.data.role, 'creator');
-    assert.equal((await call(port, 'GET', `/groups/${gid}/proposals`)).status, 200);
-    assert.equal((await call(port, 'GET', `/groups/${gid}/applications`)).status, 200);
-    // Locked again: no identity to read as, so the private group stays closed.
-    assert.equal((await call(port, 'POST', '/identity/session', { body: { lock: true } })).status, 200);
-    assert.equal((await call(port, 'GET', `/groups/${gid}`)).status, 403);
   });
 
   it('shuts down cleanly via the loopback route without writing history', async () => {

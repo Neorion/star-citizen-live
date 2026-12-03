@@ -21,20 +21,28 @@ pub fn new_client() -> SidecarClient {
 /// Sidecar routes only the Rust app itself may call (with the token, over
 /// its own `Remote`): keys, signing, unlock, ingest, shutdown. The web port
 /// never forwards them, so a local page or process cannot use the token the
-/// proxy adds. Exact paths, as the JS matches them.
-const SIDECAR_ONLY: [&str; 8] = [
+/// proxy adds. Exact paths, as the JS matches them. (`identity/session` is
+/// also the only Android-only route; Passport v2 removed `fabric-login/*`,
+/// `identity/cross-sign` and the device-link routes.)
+const SIDECAR_ONLY: [&str; 6] = [
     "/services/star-citizen/sidecar/shutdown",
     "/services/star-citizen/ingest/lines",
     "/services/star-citizen/identity/session",
     "/identity/session",
     "/services/star-citizen/identity/derive",
     "/services/star-citizen/identity/sign",
-    "/services/star-citizen/fabric-login/open",
-    "/services/star-citizen/fabric-login/resolve",
 ];
 
+/// Linked signers (LiveRelay's delegation routes). Every route under it is a
+/// write that acts as the unlocked identity: pairing grants another key the
+/// right to act as this player, and `requests/:id/sign` signs a message a
+/// linked signer chose. The Rust app's Account page calls them over its own
+/// `Remote`; the web port forwards only the read-only list (the exact base
+/// path), never a sub-route.
+const DELEGATION: &str = "/services/star-citizen/delegation/";
+
 pub fn sidecar_only(path: &str) -> bool {
-    SIDECAR_ONLY.contains(&path)
+    SIDECAR_ONLY.contains(&path) || path.starts_with(DELEGATION)
 }
 
 /// True for a path that the sidecar's WHATWG URL parser would rewrite

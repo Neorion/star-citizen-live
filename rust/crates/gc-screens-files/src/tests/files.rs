@@ -321,3 +321,118 @@ fn query_peers_button_reports_no_peers() {
     assert_eq!(posts[0].0, format!("{P}/documents/inventory"));
     assert_eq!(posts[0].1, None);
 }
+
+const ROOT: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const B0: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+const B1: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+
+/// A fake whose doc00002 detail carries a sealed blob tree (feature/passport).
+fn sealed_fake(want_status: u16) -> Arc<FakeTransport> {
+    let f = fake();
+    f.on(
+        &format!("GET {P}/documents/doc00002"),
+        200,
+        json!({"type": "Document", "local": true, "data": {
+            "document": {"id": "doc00002", "name": "logo.png", "mime": "image/png",
+                         "merkleRootHex": ROOT, "sealed": true, "size": 2048,
+                         "blobHashes": [B0, B1]},
+            "offers": [], "local": true
+        }}),
+    );
+    f.on(
+        &format!("GET {P}/documents/market/chunks"),
+        200,
+        json!({"type": "MarketChunkIndex", "data": {"filter": {"merkleRootHex": ROOT}, "chunks": {
+            B0: [{"sellerId": "seller-slow", "rateSats": 900, "latencyMs": 80},
+                 {"sellerId": "seller-fast", "rateSats": 716, "latencyMs": 20}]
+        }}}),
+    );
+    f.on(
+        &format!("POST {P}/documents/market/agent/wants"),
+        want_status,
+        if want_status == 201 {
+            json!({"type": "MarketWant", "data": {"documentId": "doc00002"}})
+        } else {
+            json!({"type": "MarketWant", "error": "market disabled"})
+        },
+    );
+    f
+}
+
+fn open_sealed(fake: &Arc<FakeTransport>) -> H<FilesScreen> {
+    let mut h = harness(FilesScreen::new(), fake);
+    settle(&mut h, "rows", |h| has_label(h, "logo.png"));
+    h.query_all_by_label("Details").nth(1).unwrap().click();
+    settle(&mut h, "providers", |h| {
+        has_label(h, "seller-fast 716 sats 20ms")
+    });
+    // The tree's table is laid out on its first frame; let it settle.
+    h.run_steps(2);
+    h
+}
+
+#[test]
+fn sealed_tree_lists_ranked_providers() {
+    let fake = sealed_fake(201);
+    let h = open_sealed(&fake);
+    assert!(has_label(&h, "11111111…11111111"));
+    assert!(has_label(&h, "sealed"));
+    assert!(has_label(&h, "2 blobs"));
+    assert!(has_label(&h, "2048 bytes"));
+    assert!(has_label(&h, "0/2 opened"));
+    assert!(has_label(&h, "no providers yet"), "second blob has none");
+    // Ranked: the nearer provider is listed first.
+    let fast = h.get_by_label("seller-fast 716 sats 20ms").rect().top();
+    let slow = h.get_by_label("seller-slow 900 sats 80ms").rect().top();
+    assert!(fast < slow);
+    let gets = sent(&fake, "GET", &format!("{P}/documents/market/chunks"));
+    assert_eq!(
+        gets[0].0,
+        format!("{P}/documents/market/chunks?merkleRootHex={ROOT}")
+    );
+    assert!(sent(&fake, "POST", P).is_empty(), "nothing posted on open");
+}
+
+#[test]
+fn want_with_budget_agent_posts_the_tree() {
+    let fake = sealed_fake(201);
+    let mut h = open_sealed(&fake);
+    h.get_by_label("Want with budget agent").click();
+    settle(&mut h, "notice", |h| {
+        has_label(
+            h,
+            "Budget agent will acquire 2 blob(s) when a plan fits its cap.",
+        )
+    });
+    let posts = sent(&fake, "POST", P);
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].0, format!("{P}/documents/market/agent/wants"));
+    assert_eq!(
+        posts[0].1,
+        Some(json!({"documentId": "doc00002", "merkleRootHex": ROOT, "blobTotal": 2}))
+    );
+}
+
+#[test]
+fn budget_agent_off_says_so() {
+    let fake = sealed_fake(503);
+    let mut h = open_sealed(&fake);
+    h.get_by_label("Want with budget agent").click();
+    settle(&mut h, "error", |h| {
+        has_label(
+            h,
+            "Budget agent is disabled (settings.market.agent.enable, regtest/signet only).",
+        )
+    });
+}
+
+#[test]
+fn plain_detail_has_no_tree_and_no_market_read() {
+    let fake = fake();
+    let mut h = harness(FilesScreen::new(), &fake);
+    settle(&mut h, "rows", |h| has_label(h, "Readme.txt"));
+    h.query_all_by_label("Details").next().unwrap().click();
+    settle(&mut h, "detail", |h| has_label(h, "hello pilots"));
+    assert!(!has_label(&h, "Want with budget agent"));
+    assert!(sent(&fake, "GET", &format!("{P}/documents/market")).is_empty());
+}

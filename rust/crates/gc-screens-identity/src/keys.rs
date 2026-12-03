@@ -1,12 +1,13 @@
 //! The identity on disk, shared by every screen of this crate.
 //!
-//! Holds only public parts in memory (pubkey, xpub). Every operation that
+//! Holds only public parts in memory (pubkey, account, network, wallet
+//! xpubs). Every operation that
 //! touches the password or the key runs on a background [`Task`] and hands
 //! back zeroizing buffers. The unlocked key itself lives in the shell (via
 //! [`gc_screen::Action::Unlock`]), never here.
 
 use crate::common::Task;
-use crate::keyfile::{self, Blob, KeyError, KeyFile, Secret};
+use crate::keyfile::{self, Blob, KeyError, KeyFile, Public, Secret, WalletXpubs};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,7 +17,11 @@ use zeroize::Zeroizing;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
     pub pubkey: String,
-    pub xpub: Option<String>,
+    /// Passport v2 account index; `None` in older files (account 0).
+    pub account: Option<u32>,
+    pub network: Option<String>,
+    /// Wallet xpubs kept from a master-seed vault, if any.
+    pub wallet: Option<WalletXpubs>,
     pub created_at: Option<String>,
 }
 
@@ -24,7 +29,9 @@ impl From<&Blob> for Summary {
     fn from(b: &Blob) -> Self {
         Summary {
             pubkey: b.pubkey.clone(),
-            xpub: b.xpub.clone(),
+            account: b.account,
+            network: b.network.clone(),
+            wallet: b.wallet.clone(),
             created_at: b.created_at.clone(),
         }
     }
@@ -114,14 +121,7 @@ impl Keys {
             if !replace && me.file.exists() {
                 return Err(KeyError::Exists);
             }
-            let blob = keyfile::seal(
-                &secret,
-                &public.pubkey,
-                public.xpub.as_deref(),
-                public.network.as_deref(),
-                &password,
-                keyfile::now_iso(),
-            )?;
+            let blob = keyfile::seal(&secret, &public, &password, keyfile::now_iso())?;
             me.file.save(&blob)?;
             me.set_summary(Some(Summary::from(&blob)));
             Ok(secret.xprv)
@@ -198,14 +198,11 @@ impl Keys {
 }
 
 /// Public parts of a key made by the sidecar.
-#[derive(Debug, Clone, Default)]
-pub struct NewPublic {
-    pub pubkey: String,
-    pub xpub: Option<String>,
-    pub network: Option<String>,
-}
+pub type NewPublic = Public;
 
-/// Pull key material out of a sidecar `IdentityKeys` (or vault device) row.
+/// Pull key material out of a sidecar `IdentityKeys` answer
+/// (`{mnemonic, xprv, pubkey, id, account, network}`; Passport v2 has no
+/// xpub).
 pub fn secret_from(v: &serde_json::Value) -> Option<(Secret, NewPublic)> {
     let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str);
     let xprv = s("xprv").filter(|x| !x.is_empty())?;
@@ -219,8 +216,28 @@ pub fn secret_from(v: &serde_json::Value) -> Option<(Secret, NewPublic)> {
         },
         NewPublic {
             pubkey: pubkey.to_string(),
-            xpub: s("xpub").map(str::to_string),
-            network: s("network").map(str::to_string),
+            account: v
+                .get("account")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|a| u32::try_from(a).ok()),
+            network: s("network").filter(|n| !n.is_empty()).map(str::to_string),
+            wallet: None,
         },
     ))
+}
+
+/// Wallet xpubs from a `MasterSeedVault` preview (`wallet.segwit.xpub`,
+/// `wallet.standard.xpub`).
+pub fn wallet_from_vault(vault: &serde_json::Value) -> Option<WalletXpubs> {
+    let x = |k: &str| {
+        vault["wallet"][k]["xpub"]
+            .as_str()
+            .filter(|x| !x.is_empty())
+            .map(str::to_string)
+    };
+    let w = WalletXpubs {
+        segwit: x("segwit"),
+        standard: x("standard"),
+    };
+    (w.segwit.is_some() || w.standard.is_some()).then_some(w)
 }

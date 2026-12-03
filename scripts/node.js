@@ -17,7 +17,7 @@
  *                                        token, Game.log lines via POST ingest/lines;
  *                                        rust/docs/sidecar.md)
  *
- * Public-seed operators: docs/PRODUCTION.md (nvm 24.15 + pm2).
+ * Public-seed operators: docs/PRODUCTION.md (nvm 26.13 + pm2).
  */
 
 const fs = require('fs');

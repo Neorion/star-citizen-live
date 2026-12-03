@@ -98,19 +98,18 @@ fn merge_prefers_stored_rows_and_sorts() {
 }
 
 #[test]
-fn ingest_body_by_shape() {
+fn ingest_body_takes_only_fabric_links() {
     assert_eq!(
-        GroupsScreen::ingest_body(" fabric:abc "),
-        json!({"protocolUrl": "fabric:abc"})
+        GroupsScreen::ingest_body(" fabric:ab c "),
+        Ok(json!({"protocolUrl": "fabric:abc"}))
     );
     assert_eq!(
-        GroupsScreen::ingest_body("0a0b 0c"),
-        json!({"messageHex": "0a0b0c"})
+        GroupsScreen::ingest_body("FABRIC:abc"),
+        Ok(json!({"protocolUrl": "FABRIC:abc"}))
     );
-    assert_eq!(
-        GroupsScreen::ingest_body("SGVsbG8="),
-        json!({"messageBase64": "SGVsbG8="})
-    );
+    // Raw hex / base64 pastes are refused before anything is sent.
+    assert!(GroupsScreen::ingest_body("0a0b 0c").is_err());
+    assert!(GroupsScreen::ingest_body("SGVsbG8=").is_err());
 }
 
 #[test]
@@ -134,4 +133,36 @@ fn page_factories_parse_routes() {
     assert_eq!(m.id(), "/missions/m-1");
     assert_eq!(m.title(), "Contract");
     assert_eq!(decode("a%3Ab%zz"), "a:b%zz");
+}
+
+#[test]
+fn group_wallet_helpers_follow_the_js() {
+    use crate::group_wallet::{can_sign, short_tx, status_label, viewer_signs};
+    assert_eq!(short_tx(""), "—");
+    assert_eq!(short_tx("abcd"), "abcd");
+    assert_eq!(short_tx(&"0123456789".repeat(3)), "01234567…456789");
+    assert_eq!(status_label("signed"), "signed — not broadcast");
+    assert_eq!(status_label("odd"), "odd");
+    let a = "a".repeat(64);
+    let w = json!({
+        "federationId": "f1", "viewerIsSigner": true, "viewerKey": a,
+        "previous": [{"federationId": "f0", "keys": [format!("02{a}")]},
+                     {"federationId": "f9", "keys": ["02".to_string() + &"b".repeat(64)]}]
+    });
+    assert!(viewer_signs(&w, "f1"));
+    assert!(
+        viewer_signs(&w, "f0"),
+        "earlier vault matched by x-only key"
+    );
+    assert!(!viewer_signs(&w, "f9"));
+    let pending = json!({"status": "pending", "federationId": "f1", "signers": []});
+    assert!(can_sign(&w, &pending));
+    let signed = json!({"status": "pending", "federationId": "f1", "signers": [a]});
+    assert!(!can_sign(&w, &signed), "already signed");
+    let done = json!({"status": "broadcast", "federationId": "f1", "signers": []});
+    assert!(!can_sign(&w, &done));
+    assert!(!can_sign(
+        &json!({"federationId": "f1", "viewerIsSigner": true}),
+        &pending
+    ));
 }

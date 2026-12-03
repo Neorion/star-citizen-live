@@ -390,3 +390,26 @@ The conflicting patches were left out of this tree, so sidecar-mode failures bel
 - `f0d7acc601fe` upstream tree + fork Rust tree
 - `a7f6ac49f4d9` re-apply the sidecar patch series (partial: conflicts)
 
+
+## Outcome (2026-12-03, merged into rust-rebuild)
+
+Written by hand after the sync. Verified = run on macOS on 2026-12-03; inferred = read from code.
+
+| # | Item from the table above | What happened |
+|---|---|---|
+| 1 | `LiveRelay.js` conflict | Resolved by keeping only our `tryHandleSidecarRoute` line; upstream deleted the files the other lines used (verified) |
+| 2 | Sidecar identity routes | Ported: derive passes passphrase/account/network, vault is a public preview installed by deriving again, `identity/sign` uses the `Fabric/FederationWitness` tag, `fabric-login/*` removed. Same seed, same pubkey as before (verified, old and new identity code side by side). Sidecar test 13/13 (verified) |
+| 3 | Identity screens | Linked signers screen (`gc-screens-identity/src/signers.rs`), onboarding and key file on the new shapes, cross-sign and the `fabric://` panel removed (verified by crate tests) |
+| 4 | Group wallet | The withdrawal route was **not** removed: it moved to `GroupWallets.js` with a new body. Ported (`gc-screens-social/src/group_wallet.rs`) |
+| 5 | Node 26.13.0 | Installer pin and sha256 from nodejs.org, `rust.yml`, `upstream-drift.yml`. Windows MSI test on Node 26 not yet run (next push) |
+| 6 | `package-lock.json` | Not a blocker any more: `npm ci` installs with npm 11.20 on Node 26 (verified). Needs `PUPPETEER_SKIP_DOWNLOAD=1 ELECTRON_SKIP_BINARY_DOWNLOAD=1` where those downloads fail |
+| 7 | `httpRemoteAuth.js` | Upstream's new foreign-origin and DNS-rebinding guards are already covered, more strictly, by `gc-server/src/guard.rs` (inferred, read) |
+| 8 | Smaller components | Ported or judged not needed, component by component; list in the merge commits |
+
+False alarms in the route tables above: `P/groups/:id/withdrawals` and the
+three RSI routes still exist (`rsiService.js` mounts under `P/rsi`; verified
+by running it with a stub lookup).
+
+The golden-file "history differs" lines above were a macOS artefact, not an
+upstream change: `/tmp` resolves to `/private/tmp` there and session ids hash
+the real path (verified by regenerating on the unchanged branch).

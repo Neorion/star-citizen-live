@@ -1,12 +1,14 @@
 //! One Federation group (JS `GroupPage.js` and the detail pane of
 //! `Groups.js`): header, members, invites and shares, proposals and votes,
 //! join applications, the visitor "apply" form, creator settings and the
-//! group bitcoin wallet (`GroupBitcoinPanel.js`).
+//! group bitcoin wallet (`GroupBitcoinPanel.js`, in [`crate::group_wallet`]).
 //!
 //! Fetches `P/groups/:key` on open, after every action and every 15 s while
-//! shown; members also fetch `/proposals` and `/wallet`, the creator also
+//! shown; members also fetch `/proposals` and `/wallet` (and `/withdrawals`
+//! once the wallet has a federation vault), the creator also
 //! `/applications` (GroupPage.js:206-250).
 
+use crate::group_wallet::GroupWallet;
 use crate::util::{self, arr, enc, err_text, list, num, opt, p, s, Busy, Flash, Reopen};
 use egui::{RichText, Ui};
 use gc_screen::{Action, Cx, Poller};
@@ -25,7 +27,6 @@ pub(crate) enum GroupOp {
     Apply,
     Member { remove: bool },
     Visibility,
-    Withdraw,
 }
 
 pub struct GroupDetail {
@@ -40,7 +41,7 @@ pub struct GroupDetail {
     add_key: String,
     apply_msg: String,
     last_share: Option<String>,
-    confirm_withdraw: bool,
+    pub(crate) vault: GroupWallet,
     busy: Busy<GroupOp>,
     pub(crate) flash: Flash,
     reopen: Reopen,
@@ -59,7 +60,7 @@ impl GroupDetail {
             add_key: String::new(),
             apply_msg: String::new(),
             last_share: None,
-            confirm_withdraw: false,
+            vault: GroupWallet::default(),
             busy: Busy::default(),
             flash: Flash::default(),
             reopen: Reopen::default(),
@@ -82,6 +83,7 @@ impl GroupDetail {
         {
             p.refresh();
         }
+        self.vault.refresh();
     }
 
     /// Start the member / creator sub-fetches once the role is known.
@@ -162,20 +164,6 @@ impl GroupDetail {
                 }
             }
             GroupOp::Visibility => "Visibility updated.".into(),
-            GroupOp::Withdraw => {
-                let tiers = d
-                    .get("prepared")
-                    .map(|pr| arr(pr, "activeTiers"))
-                    .unwrap_or(&[]);
-                match tiers.first() {
-                    Some(t) => format!(
-                        "Active tier: {} ({}-of-n). Address ready — fund UTXO then complete withdrawal.",
-                        s(t, "id"),
-                        num(t, "threshold")
-                    ),
-                    None => "Withdrawal proposed.".into(),
-                }
-            }
         };
         self.flash.ok(msg);
         self.refresh_all();
@@ -200,6 +188,24 @@ impl GroupDetail {
             p.tick(cx.remote, now);
         }
         self.finish(ui);
+        let wallet_id = self
+            .group()
+            .map(|g| s(g, "id").to_string())
+            .unwrap_or_default();
+        let wallet_now = self
+            .wallet
+            .as_ref()
+            .and_then(Poller::value)
+            .map(gc_screen::data)
+            .cloned();
+        if self
+            .vault
+            .tick(cx, &wallet_id, wallet_now.as_ref(), GROUP_EVERY)
+        {
+            if let Some(w) = &mut self.wallet {
+                w.refresh();
+            }
+        }
 
         let Some(g) = self.group().cloned() else {
             match self.group.error() {
@@ -515,84 +521,17 @@ impl GroupDetail {
                 .cloned()
             {
                 ui.add_space(8.0);
-                self.wallet_panel(ui, cx, &w, &id, creator);
+                let mut refresh = false;
+                self.vault.show(ui, cx, &w, &id, &mut refresh);
+                if refresh {
+                    if let Some(w) = &mut self.wallet {
+                        w.refresh();
+                    }
+                }
             } else if let Some(e) = self.wallet.as_ref().and_then(Poller::error) {
                 ui.add_space(8.0);
                 panel(ui, "Wallet", |ui| util::muted(ui, err_text(e)));
             }
         }
-    }
-
-    fn wallet_panel(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, w: &Value, id: &str, creator: bool) {
-        panel(ui, "Wallet", |ui| {
-            if let Some(e) = opt(w, "error") {
-                util::muted(ui, e);
-                return;
-            }
-            let keys = arr(w, "keys").len();
-            let balance = num(w, "balanceSats");
-            ui.horizontal_wrapped(|ui| {
-                if keys > 0 {
-                    pill(
-                        ui,
-                        &format!("{}-of-{}", num(w, "threshold").max(1), keys),
-                        theme::ACCENT_INK,
-                    );
-                }
-                if let Some(m) = opt(w, "mode") {
-                    pill(ui, m, theme::NEUTRAL);
-                }
-                ui.label(RichText::new(util::sats(balance)).strong());
-            });
-            if let Some(e) = opt(w, "balanceError") {
-                ui.label(RichText::new(e).small().color(theme::WARNING));
-            }
-            if let Some(a) = opt(w, "address") {
-                ui.horizontal(|ui| {
-                    ui.label("Receive:");
-                    ui.monospace(a);
-                    if ghost_button(ui, "Copy").clicked() {
-                        ui.ctx().copy_text(a.to_string());
-                        self.flash.ok("Address copied.");
-                    }
-                });
-            }
-            if !creator {
-                return;
-            }
-            let busy = self.busy.is_busy();
-            if !self.confirm_withdraw {
-                ui.add_enabled_ui(!busy, |ui| {
-                    if secondary_button(ui, "Propose withdrawal").clicked() {
-                        self.confirm_withdraw = true;
-                    }
-                });
-                return;
-            }
-            // Money moves: confirm with the amount first.
-            ui.label(
-                RichText::new(format!(
-                    "Propose spending the group wallet ({})? Members must co-sign before anything is sent.",
-                    util::sats(balance)
-                ))
-                .color(theme::WARNING),
-            );
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(!busy, |ui| {
-                    if primary_button(ui, "Confirm withdrawal").clicked() {
-                        self.confirm_withdraw = false;
-                        self.post(
-                            cx,
-                            GroupOp::Withdraw,
-                            &format!("/groups/{}/withdrawals", enc(id)),
-                            json!({ "action": "spend", "utxoAgeBlocks": 0 }),
-                        );
-                    }
-                });
-                if ghost_button(ui, "Cancel").clicked() {
-                    self.confirm_withdraw = false;
-                }
-            });
-        });
     }
 }

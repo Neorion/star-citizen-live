@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PATCH_DIR_REL = "rust/tools/upstream-sync/patches"
 PORT_MAP_REL = "rust/tools/upstream-sync/port-map.json"
 UPSTREAM_MD_REL = "rust/UPSTREAM.md"
-FORK_KEEP = ("rust", ".github/workflows/rust.yml", ".github/workflows/upstream-drift.yml")
+FORK_KEEP = ("rust", ".github/workflows/rust.yml", ".github/workflows/upstream-drift.yml", "README.md")
 SIDECAR_TEST = "tests/relay/sidecar-mode.test.js"
 CO_AUTHOR = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 MAX_LIST = 40
@@ -109,7 +109,8 @@ def upstream_md_text(info, patch_results=None):
         "The non-Rust part of this branch is exactly the upstream tree named",
         "below, plus the fork's JS sidecar patch series",
         "(`rust/tools/upstream-sync/patches/`). The Rust tree (`rust/`) and the",
-        "fork's workflows (`rust.yml`, `upstream-drift.yml`) are fork-only. `sync.py`",
+        "fork's workflows (`rust.yml`, `upstream-drift.yml`) and the root `README.md`",
+        "are fork-only. `sync.py`",
         "reads this file to diff the next upstream ref against this base. Written",
         "by the tool; edit only the prose, never the block.",
         "",

@@ -1,6 +1,9 @@
 //! Identity chip, data-sync pill and the Account pages (port of
-//! `Identity.js`, `Account.js`, `LinkedDevices.js`, `DataSyncStatus.js` and
-//! the desktop half of Passport sign-in, `FabricLoginModal.js`).
+//! `Identity.js`, `Account.js` and `DataSyncStatus.js`; the Linked signers
+//! section is [`crate::signers`]). Fabric Passport v2 removed `fabric://login`
+//! links (`FabricLoginModal.js`) and device cross-signing
+//! (`LinkedDevices.js`); websites now reach this identity through linked
+//! signers.
 
 use crate::common::{
     self, enc, err_text, field, ghost, muted, notice, p, primary, put_setting, s, secondary, warn,
@@ -8,6 +11,7 @@ use crate::common::{
 };
 use crate::keyfile::{KeyError, Secret};
 use crate::keys::{Keys, Unlocked};
+use crate::signers::LinkedSigners;
 use egui::{RichText, Ui};
 use gc_screen::{
     Action, Cx, Gates, PageFactory, PickKind, Poller, Screen, ScreenClass, ShellEvent,
@@ -22,7 +26,6 @@ use zeroize::Zeroizing;
 
 const PRESENCE_EVERY: Duration = Duration::from_secs(15);
 const SYNC_EVERY: Duration = Duration::from_secs(15);
-const DEVICES_EVERY: Duration = Duration::from_secs(8);
 const SETTINGS_EVERY: Duration = Duration::from_secs(60);
 const PICK_EXPORT: u64 = 0x1d_0101;
 const PICK_IMPORT: u64 = 0x1d_0102;
@@ -116,7 +119,7 @@ impl Screen for IdentityChip {
                         }
                         for (label, route) in [
                             ("Keys", "/account/keys"),
-                            ("Devices", "/account/devices"),
+                            ("Linked signers", "/account/signers"),
                             ("Security", "/account/security"),
                             ("Privacy", "/account/privacy"),
                         ] {
@@ -186,7 +189,7 @@ pub fn sync_facts(snap: &Value) -> (String, Vec<String>) {
         .or_else(|| snap["local"]["fabricConnected"].as_u64())
         .unwrap_or(0);
     let mut lines = vec![format!(
-        "{members} device{} in this identity",
+        "{members} app{} acting as this player",
         if members == 1 { "" } else { "s" }
     )];
     if connected > 0 {
@@ -205,13 +208,13 @@ pub fn sync_facts(snap: &Value) -> (String, Vec<String>) {
             })
             .collect();
         if !bits.is_empty() {
-            lines.push(format!("This device: {}", bits.join(" · ")));
+            lines.push(format!("This app: {}", bits.join(" · ")));
         }
     }
     let label = if members > 1 {
-        format!("Sync · {members} devices")
+        format!("Sync · {members} apps")
     } else {
-        "Sync · this device".to_string()
+        "Sync · this app".to_string()
     };
     (label, lines)
 }
@@ -294,8 +297,8 @@ impl Screen for SyncPill {
                                     );
                                     self.writes.push(pd, ());
                                 }
-                                if ghost(ui, "Manage devices", true) {
-                                    cx.actions.push(Action::Navigate("/account/devices".into()));
+                                if ghost(ui, "Linked signers", true) {
+                                    cx.actions.push(Action::Navigate("/account/signers".into()));
                                     self.open = false;
                                 }
                             });
@@ -311,7 +314,7 @@ impl Screen for SyncPill {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Keys,
-    Devices,
+    Signers,
     Security,
     Privacy,
 }
@@ -320,7 +323,8 @@ impl Section {
     pub fn from_route(route: &str) -> Option<Section> {
         match route.trim_end_matches('/').strip_prefix("/account/")? {
             "keys" => Some(Section::Keys),
-            "devices" => Some(Section::Devices),
+            // `devices` was the pre-Passport-v2 name of this page.
+            "signers" | "devices" => Some(Section::Signers),
             "security" => Some(Section::Security),
             "privacy" => Some(Section::Privacy),
             _ => None,
@@ -329,7 +333,7 @@ impl Section {
     fn route(self) -> &'static str {
         match self {
             Section::Keys => "/account/keys",
-            Section::Devices => "/account/devices",
+            Section::Signers => "/account/signers",
             Section::Security => "/account/security",
             Section::Privacy => "/account/privacy",
         }
@@ -339,18 +343,22 @@ impl Section {
             Section::Keys => {
                 "This device's Fabric key, recovery backups, and associated Bitcoin funds."
             }
-            Section::Devices => {
-                "This identity's linked devices. Chat and notes replay over Fabric between them."
+            Section::Signers => {
+                "Passport, GoonCitizen on your phone or another computer, and Hubs you have linked. \
+                 Each keeps its own key; you choose what each may do, and their signing requests \
+                 arrive in your notifications."
             }
             Section::Security => {
-                "Lock this identity, approve Passport website sign-ins, and revoke devices."
+                "Lock this identity and link or unlink signers. Lost the password? Forget the \
+                 identity here, then restore from your seed."
             }
             Section::Privacy => "What peers can see: profile and presence.",
         }
     }
 }
 
-/// Opens `/account/keys|devices|security|privacy`.
+/// Opens `/account/keys|signers|security|privacy` (`devices` still opens
+/// Linked signers).
 pub struct AccountPages {
     keys: Arc<Keys>,
 }
@@ -383,11 +391,7 @@ enum W {
     Nickname,
     Profile,
     Presence,
-    Revoke(Value),
-    LinkedDevices,
     Sync,
-    LoginOpen,
-    LoginResolve(bool),
 }
 
 pub struct AccountPage {
@@ -417,11 +421,9 @@ pub struct AccountPage {
     sc_handle: String,
     bio: String,
     status_draft: String,
-    // devices
+    // linked signers
     cluster: Poller,
-    // passport
-    login_url: String,
-    login: Option<Value>,
+    signers: LinkedSigners,
     writes: Writes<W>,
 }
 
@@ -452,9 +454,8 @@ impl AccountPage {
             sc_handle: String::new(),
             bio: String::new(),
             status_draft: String::new(),
-            cluster: Poller::new(p("/identity/cluster/sync"), DEVICES_EVERY),
-            login_url: String::new(),
-            login: None,
+            cluster: Poller::new(p("/identity/cluster/sync"), SYNC_EVERY),
+            signers: LinkedSigners::new(),
             writes: Writes::default(),
         }
     }
@@ -463,18 +464,16 @@ impl AccountPage {
         self.section
     }
 
-    fn settings_obj(&self) -> Value {
-        self.settings
-            .value()
-            .map(|v| v["settings"].clone())
-            .unwrap_or(Value::Null)
+    /// A linked-signers write is waiting for its answer.
+    pub fn signers_busy(&self) -> bool {
+        self.signers.is_busy()
     }
 
     fn collect(&mut self, cx: &mut Cx<'_>) {
         for (tag, r) in self.writes.drain() {
             match (&tag, r) {
                 (_, Err(e)) => self.error = Some(err_text(&e)),
-                (W::Nickname | W::Profile | W::LinkedDevices, Ok(_)) => {
+                (W::Nickname | W::Profile, Ok(_)) => {
                     cx.actions.push(Action::SettingsChanged);
                     self.settings.refresh();
                     self.error = None;
@@ -488,29 +487,9 @@ impl AccountPage {
                     self.presence.refresh();
                     self.error = None;
                 }
-                (W::Revoke(next), Ok(_)) => {
-                    let pd = put_setting(cx.remote, "linkedDevices", next.clone());
-                    self.writes.push(pd, W::LinkedDevices);
-                    self.note = Some("Device revoked — IdentityCrossSignRevoke published.".into());
-                }
                 (W::Sync, Ok(_)) => {
                     self.cluster.refresh();
                     self.note = Some("Sync requested.".into());
-                }
-                (W::LoginOpen, Ok(v)) => {
-                    let d = gc_screen::data(&v).clone();
-                    if let Some(e) = d["error"].as_str() {
-                        self.error = Some(e.to_string());
-                    }
-                    self.login = Some(d);
-                }
-                (W::LoginResolve(approved), Ok(_)) => {
-                    self.login = None;
-                    self.note = Some(if *approved {
-                        "Signed in — the website received your signature.".into()
-                    } else {
-                        "Sign-in request rejected.".into()
-                    });
                 }
             }
         }
@@ -630,13 +609,29 @@ impl AccountPage {
                         ui.ctx().copy_text(sum.pubkey.clone());
                     }
                 });
-                if let Some(x) = &sum.xpub {
-                    ui.horizontal(|ui| {
-                        common::mono(ui, &common::short_key(x));
-                        if ghost(ui, "Copy xpub", true) {
-                            ui.ctx().copy_text(x.clone());
+                muted(
+                    ui,
+                    &format!(
+                        "Account {} · {}",
+                        sum.account.unwrap_or(0),
+                        sum.network.as_deref().unwrap_or("default network")
+                    ),
+                );
+                if let Some(w) = &sum.wallet {
+                    for (label, x) in [
+                        ("SegWit wallet", &w.segwit),
+                        ("Standard wallet", &w.standard),
+                    ] {
+                        if let Some(x) = x {
+                            ui.horizontal(|ui| {
+                                muted(ui, label);
+                                common::mono(ui, &common::short_key(x));
+                                if ghost(ui, &format!("Copy {label} xpub"), true) {
+                                    ui.ctx().copy_text(x.clone());
+                                }
+                            });
                         }
-                    });
+                    }
                 }
                 if let Some(c) = &sum.created_at {
                     muted(ui, &format!("Created {c}"));
@@ -760,14 +755,16 @@ impl AccountPage {
         }
     }
 
-    fn show_devices(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+    fn show_signers(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         if !fabric_ok(cx.gates) {
             muted(
                 ui,
-                "Linked devices need the Fabric sidecar and an unlocked identity.",
+                "Linked signers need the Fabric sidecar and an unlocked identity.",
             );
             return;
         }
+        self.signers.show(ui, cx);
+        ui.add_space(8.0);
         self.cluster.tick(cx.remote, cx.now);
         let snap = self
             .cluster
@@ -775,80 +772,24 @@ impl AccountPage {
             .map(gc_screen::data)
             .cloned()
             .unwrap_or(Value::Null);
-        let linked: Vec<Value> = common::arr(&self.settings_obj()["linkedDevices"]).to_vec();
-        panel(ui, "Linked devices", |ui| {
-            let me = cx
-                .gates
-                .identity
-                .as_ref()
-                .map(|i| i.pubkey.clone())
-                .unwrap_or_default();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("This device").strong());
-                common::mono(ui, &common::short_key(&me));
-            });
-            if linked.is_empty() {
-                muted(ui, "No other devices linked yet.");
-            }
-            for (i, d) in linked.iter().enumerate() {
-                let pk = [
-                    s(d, "peerPubkey"),
-                    s(d, "pubkey"),
-                    s(d, "peerFabricId"),
-                    s(d, "id"),
-                ]
-                .into_iter()
-                .find(|x| !x.is_empty())
-                .unwrap_or("")
-                .to_string();
-                ui.horizontal(|ui| {
-                    ui.label(if s(d, "label").is_empty() { "Linked device" } else { s(d, "label") });
-                    common::mono(ui, &common::short_key(&pk));
-                    let nonce = s(d, "nonce").to_string();
-                    let label = if nonce.is_empty() { "Remove" } else { "Revoke" };
-                    if ghost(ui, &format!("{label} {}", i + 1), !self.writes.busy()) {
-                        let next: Vec<Value> =
-                            linked.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, v)| v.clone()).collect();
-                        if nonce.is_empty() {
-                            let pd = put_setting(cx.remote, "linkedDevices", Value::Array(next));
-                            self.writes.push(pd, W::LinkedDevices);
-                        } else {
-                            let body = json!({ "type": "IdentityCrossSignRevoke", "peerPubkey": pk, "nonce": nonce });
-                            let pd = cx.remote.post(&p("/identity/cross-sign"), &body);
-                            self.writes.push(pd, W::Revoke(Value::Array(next)));
-                        }
-                    }
-                });
-            }
-            let members = common::arr(&snap["members"]).len();
-            if members > 0 {
-                muted(ui, &format!("{members} device(s) in the identity cluster."));
-            }
-            for l in sync_facts(&snap).1.into_iter().skip(1) {
-                muted(ui, &l);
-            }
-            ui.horizontal(|ui| {
-                if primary(ui, "Sync now", !self.writes.busy()) {
-                    let a = cx
-                        .remote
-                        .post(&p("/identity/cluster/sync"), &json!({ "mesh": true }));
-                    self.writes.push(a, W::Sync);
-                    let b = cx
-                        .remote
-                        .post(&p("/identity/cluster/sync"), &json!({ "publish": true }));
-                    self.writes.push(b, W::Sync);
-                }
-                if ghost(ui, "Retry cross-sign", !self.writes.busy()) {
-                    let a = cx
-                        .remote
-                        .post(&p("/identity/cluster/sync"), &json!({ "crossSign": true }));
-                    self.writes.push(a, W::Sync);
-                }
-            });
+        panel(ui, "Account sync", |ui| {
             muted(
                 ui,
-                "Adding a device by QR is not in this app yet; link from the other device.",
+                "Apps that act as this player share notes, groups, tags and recent chat over Fabric.",
             );
+            for l in sync_facts(&snap).1 {
+                muted(ui, &l);
+            }
+            if primary(ui, "Sync account now", !self.writes.busy()) {
+                let a = cx
+                    .remote
+                    .post(&p("/identity/cluster/sync"), &json!({ "mesh": true }));
+                self.writes.push(a, W::Sync);
+                let b = cx
+                    .remote
+                    .post(&p("/identity/cluster/sync"), &json!({ "publish": true }));
+                self.writes.push(b, W::Sync);
+            }
         });
     }
 
@@ -865,60 +806,16 @@ impl AccountPage {
             });
             ui.add_space(8.0);
         }
-        panel(ui, "Website sign-in (Passport)", |ui| {
+        panel(ui, "Website sign-in", |ui| {
             muted(
                 ui,
-                "A website that offers \"Sign in with GoonCitizen\" shows a fabric://login link or QR. \
-                 Paste the link here to review and approve it; this identity signs the site's challenge.",
+                "Websites sign you in with Fabric Passport. Link Passport under Linked signers; \
+                 each sign-in still asks here first.",
             );
-            let up = cx.gates.sidecar_up;
-            field(ui, "fabric://login link", &mut self.login_url, false);
-            if secondary(
-                ui,
-                "Review sign-in",
-                up && !self.login_url.trim().is_empty() && !self.writes.busy(),
-            ) {
-                let pd = cx.remote.post(
-                    &p("/fabric-login/open"),
-                    &json!({ "url": self.login_url.trim() }),
-                );
-                self.writes.push(pd, W::LoginOpen);
-                self.login_url.clear();
-            }
-            if let Some(pr) = self.login.clone() {
-                ui.separator();
-                ui.label(RichText::new("Sign in to this site?").strong());
-                common::mono(ui, s(&pr, "origin"));
-                let msg = s(&pr, "message");
-                if !msg.is_empty() {
-                    let short: String = msg.chars().take(240).collect();
-                    muted(ui, &short);
-                }
-                if !cx.gates.signed_in() {
-                    warn(ui, "Identity is locked — unlock it, then approve.");
-                }
-                ui.horizontal(|ui| {
-                    let sid = s(&pr, "sessionId").to_string();
-                    let can = cx.gates.signed_in() && !msg.is_empty() && !self.writes.busy();
-                    if primary(ui, "Approve sign-in", can) {
-                        let pd = cx.remote.post(
-                            &p("/fabric-login/resolve"),
-                            &json!({ "sessionId": sid, "approve": true }),
-                        );
-                        self.writes.push(pd, W::LoginResolve(true));
-                    }
-                    if ghost(ui, "Reject", !self.writes.busy()) {
-                        let pd = cx.remote.post(
-                            &p("/fabric-login/resolve"),
-                            &json!({ "sessionId": sid, "approve": false }),
-                        );
-                        self.writes.push(pd, W::LoginResolve(false));
-                    }
-                });
+            if secondary(ui, "Open Linked signers", true) {
+                cx.actions.push(Action::Navigate("/account/signers".into()));
             }
         });
-        ui.add_space(8.0);
-        self.show_devices(ui, cx);
         ui.add_space(8.0);
         if self.keys.exists() {
             panel(ui, "Danger zone", |ui| {
@@ -1115,7 +1012,7 @@ impl Screen for AccountPage {
     fn title(&self) -> &str {
         match self.section {
             Section::Keys => "Keys",
-            Section::Devices => "Devices",
+            Section::Signers => "Linked signers",
             Section::Security => "Security",
             Section::Privacy => "Privacy",
         }
@@ -1156,7 +1053,7 @@ impl Screen for AccountPage {
             &mut sel,
             &[
                 (Section::Keys, "Keys"),
-                (Section::Devices, "Devices"),
+                (Section::Signers, "Linked signers"),
                 (Section::Security, "Security"),
                 (Section::Privacy, "Privacy"),
             ],
@@ -1170,7 +1067,7 @@ impl Screen for AccountPage {
             self.unlock_banner(ui, cx);
             match self.section {
                 Section::Keys => self.show_keys(ui, cx),
-                Section::Devices => self.show_devices(ui, cx),
+                Section::Signers => self.show_signers(ui, cx),
                 Section::Security => self.show_security(ui, cx),
                 Section::Privacy => self.show_privacy(ui, cx),
             }

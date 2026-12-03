@@ -14,6 +14,7 @@ pub mod contracts;
 pub mod discord;
 pub mod dock;
 pub mod group_detail;
+pub mod group_wallet;
 pub mod groups;
 pub mod local_groups;
 mod util;

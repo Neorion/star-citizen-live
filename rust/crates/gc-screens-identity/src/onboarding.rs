@@ -2,14 +2,17 @@
 //!
 //! Full-window while no identity is unlocked: create, restore (seed or
 //! xprv), import (the Electron app's `identity.json` or an encrypted backup),
-//! unlock, and the optional master-seed wizard. Key generation and Fabric
+//! unlock, and the optional master-seed wizard (Fabric Passport v2: one
+//! seed and a derivation password make the master key; the vault preview is
+//! public keys only, and installing derives again from the seed words and
+//! password). Key generation and Fabric
 //! derivation run in the sidecar (`POST P/identity/derive`); encryption and
 //! the file live here, in the Rust app's own data folder. When the sidecar is
 //! down, unlock and import still work and the user can go on local-only.
 
 use crate::common::{self, area, field, ghost, muted, primary, secondary, warn, wipe, Task};
 use crate::keyfile::{KeyError, MIN_PASSWORD};
-use crate::keys::{secret_from, Keys, NewPublic, Unlocked};
+use crate::keys::{secret_from, wallet_from_vault, Keys, Unlocked};
 use egui::{RichText, Ui};
 use gc_screen::{Action, Cx, Gates, Pending, PickKind, Screen, ShellEvent};
 use gc_ui_kit::{theme, widgets::panel_frame};
@@ -21,7 +24,6 @@ use zeroize::Zeroizing;
 /// Prefs key: the user chose to continue without an identity.
 pub const PREF_SKIP: &str = "identity.onboardingSkipped";
 const PICK_ID: u64 = 0x1d_0001;
-const MAX_EXTRA_DEVICES: i64 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -47,6 +49,8 @@ enum Then {
     Backup,
     Finish,
     VaultReveal,
+    /// Derived again from the vault's words and password: store it.
+    VaultInstall,
 }
 
 enum Busy {
@@ -75,13 +79,14 @@ pub struct Onboarding {
     import_path: Option<PathBuf>,
     confirm_forget: bool,
     forget_text: String,
+    /// BIP39 passphrase for a restore from words (optional).
+    restore_pass: Zeroizing<String>,
     // master-seed wizard
     wiz: WizStep,
     passphrase: Zeroizing<String>,
     passphrase2: Zeroizing<String>,
-    extra: i64,
     vault: Option<Value>,
-    show_slip: Vec<bool>,
+    show_seed: bool,
     acked_seed: bool,
     acked_pass: bool,
 }
@@ -105,12 +110,12 @@ impl Onboarding {
             import_path: None,
             confirm_forget: false,
             forget_text: String::new(),
+            restore_pass: Zeroizing::default(),
             wiz: WizStep::Intro,
             passphrase: Zeroizing::default(),
             passphrase2: Zeroizing::default(),
-            extra: 1,
             vault: None,
-            show_slip: Vec::new(),
+            show_seed: true,
             acked_seed: false,
             acked_pass: false,
         }
@@ -136,13 +141,14 @@ impl Onboarding {
         self.pw = Zeroizing::default();
         self.pw2 = Zeroizing::default();
         self.words = Zeroizing::default();
+        self.restore_pass = Zeroizing::default();
         self.passphrase = Zeroizing::default();
         self.passphrase2 = Zeroizing::default();
         self.mnemonic = None;
         if let Some(mut v) = self.vault.take() {
             wipe(&mut v);
         }
-        self.show_slip.clear();
+        self.show_seed = true;
     }
 
     fn finish(&mut self) {
@@ -163,9 +169,11 @@ impl Onboarding {
         !matches!(self.busy, Busy::Idle)
     }
 
-    fn derive(&mut self, cx: &mut Cx<'_>, body: Value, then: Then) {
+    fn derive(&mut self, cx: &mut Cx<'_>, mut body: Value, then: Then) {
         self.error = None;
         let p = cx.remote.post(&common::p("/identity/derive"), &body);
+        // The body may hold seed words or a derivation password.
+        wipe(&mut body);
         self.busy = Busy::Derive(p, then);
     }
 
@@ -187,12 +195,42 @@ impl Onboarding {
                     match then {
                         Then::VaultReveal => {
                             let data = gc_screen::data(&v).clone();
-                            let n = common::arr(&data["devices"]).len();
                             self.vault = Some(data);
-                            self.show_slip = vec![false; n + 1];
+                            self.show_seed = true;
                             self.acked_seed = false;
                             self.acked_pass = false;
                             self.wiz = WizStep::Reveal;
+                        }
+                        Then::VaultInstall => {
+                            let vault = self.vault.as_ref();
+                            let want = vault
+                                .and_then(|x| x["identity"]["pubkey"].as_str())
+                                .unwrap_or("");
+                            match secret_from(gc_screen::data(&v)) {
+                                None => self.error = Some("The sidecar returned no key.".into()),
+                                Some((_, public)) if want.is_empty() || public.pubkey != want => {
+                                    self.error = Some(
+                                        "The derived key does not match the vault preview. Nothing was stored."
+                                            .into(),
+                                    );
+                                }
+                                Some((secret, mut public)) => {
+                                    // The master key alone is stored: the seed
+                                    // words without the derivation password
+                                    // would not restore it, so they are not kept.
+                                    let secret = crate::keyfile::Secret {
+                                        xprv: secret.xprv,
+                                        mnemonic: None,
+                                    };
+                                    public.wallet = vault.and_then(wallet_from_vault);
+                                    self.pubkey = Some(public.pubkey.clone());
+                                    let pw = self.pw.clone();
+                                    self.busy = Busy::Key(
+                                        self.keys.store_new(ctx, secret, public, pw, false),
+                                        Then::Finish,
+                                    );
+                                }
+                            }
                         }
                         Then::Backup | Then::Finish => match secret_from(gc_screen::data(&v)) {
                             None => self.error = Some("The sidecar returned no key.".into()),
@@ -369,9 +407,17 @@ impl Onboarding {
 
     fn show_restore(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         ui.heading("Restore identity");
-        muted(ui, "Enter your 12/24-word seed phrase (or an xprv), then choose a password for this machine.");
+        muted(ui, "Enter your 12/24-word seed phrase (or a master xprv), then choose a password for this machine.");
         Self::sidecar_note(ui, cx.gates);
         area(ui, "Seed phrase or xprv", &mut self.words);
+        if !is_xprv(&self.words) {
+            field(
+                ui,
+                "Derivation password (only if you set one with the seed)",
+                &mut self.restore_pass,
+                true,
+            );
+        }
         self.password_fields(ui);
         ui.horizontal(|ui| {
             let ok = self.passwords_ok()
@@ -387,7 +433,7 @@ impl Onboarding {
                 },
                 ok,
             ) {
-                let body = restore_body(&self.words);
+                let body = restore_body(&self.words, &self.restore_pass);
                 self.derive(cx, body, Then::Finish);
             }
             if ghost(ui, "Back", !self.is_busy()) {
@@ -522,7 +568,7 @@ impl Onboarding {
             for (s, l) in [
                 (WizStep::Intro, "1. Why"),
                 (WizStep::Setup, "2. Passwords"),
-                (WizStep::Reveal, "3. Export"),
+                (WizStep::Reveal, "3. Seed"),
             ] {
                 let c = if s == self.wiz {
                     theme::ACCENT_INK
@@ -537,12 +583,15 @@ impl Onboarding {
                 ui.heading("Master seed wizard");
                 muted(
                     ui,
-                    "Optional. Generate one seed, then a password-derived master key, then child keys: \
-                     Bitcoin funds, this device's identity, and optionally other devices.",
+                    "Optional. Generate one seed and protect it with a derivation password. Together they \
+                     make one master key. Your network identity, your Bitcoin wallet and your multisig key \
+                     each come from it on their own path.",
                 );
                 warn(
                     ui,
-                    "This machine stores the first-device key only, never the master seed.",
+                    "This machine keeps only the master key, locked with a second password. To use another \
+                     device, enter the same seed and derivation password there, or give it its own seed and \
+                     link the two under Linked signers.",
                 );
                 ui.horizontal(|ui| {
                     if primary(ui, "Continue", true) {
@@ -554,7 +603,7 @@ impl Onboarding {
                 });
             }
             WizStep::Setup => {
-                ui.heading("Passwords and devices");
+                ui.heading("Passwords");
                 muted(
                     ui,
                     "The derivation password is part of the physical backup (BIP39 passphrase). The unlock \
@@ -573,19 +622,30 @@ impl Onboarding {
                     &mut self.passphrase2,
                     true,
                 );
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "Extra devices besides this one (0–{MAX_EXTRA_DEVICES})"
-                    ));
-                    ui.add(egui::DragValue::new(&mut self.extra).range(0..=MAX_EXTRA_DEVICES));
-                });
                 self.password_fields(ui);
                 let pass_ok = self.passphrase.chars().count() >= MIN_PASSWORD
                     && *self.passphrase == *self.passphrase2;
+                let same = !self.pw.is_empty() && *self.pw == *self.passphrase;
+                if same {
+                    common::error(
+                        ui,
+                        "Use a different unlock password from the derivation password.",
+                    );
+                }
+                let pass_ok = pass_ok && !same;
                 ui.horizontal(|ui| {
-                    let ok = pass_ok && self.passwords_ok() && !self.is_busy() && cx.gates.sidecar_up;
-                    if primary(ui, if self.is_busy() { "Deriving…" } else { "Generate seed and keys" }, ok) {
-                        let body = json!({ "vault": { "passphrase": self.passphrase.as_str(), "extraDevices": self.extra } });
+                    let ok =
+                        pass_ok && self.passwords_ok() && !self.is_busy() && cx.gates.sidecar_up;
+                    if primary(
+                        ui,
+                        if self.is_busy() {
+                            "Deriving…"
+                        } else {
+                            "Generate seed and keys"
+                        },
+                        ok,
+                    ) {
+                        let body = json!({ "vault": { "passphrase": self.passphrase.as_str() } });
                         self.derive(cx, body, Then::VaultReveal);
                     }
                     if ghost(ui, "Back", !self.is_busy()) {
@@ -593,81 +653,114 @@ impl Onboarding {
                     }
                 });
             }
-            WizStep::Reveal => self.show_vault(ui),
+            WizStep::Reveal => self.show_vault(ui, cx),
         }
     }
 
-    fn show_vault(&mut self, ui: &mut Ui) {
+    fn show_vault(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let Some(vault) = self.vault.clone() else {
             self.wiz = WizStep::Setup;
             return;
         };
-        ui.heading("Write down your slips");
+        let t = |v: &Value, k: &str| common::s(v, k).to_string();
+        ui.heading("Write down the seed");
+        muted(
+            ui,
+            "Keep the seed and the derivation password together, offline. With both, any device can rebuild every account.",
+        );
         warn(
             ui,
-            "Seed phrase and derivation password together rebuild every key. Keep them offline.",
+            "This phrase is shown only once. Anyone with the seed and derivation password controls your identity and your funds.",
         );
-        common::mono(ui, common::s(&vault, "mnemonic"));
-        let mut slips: Vec<(String, Value)> = vec![("bitcoin".into(), vault["bitcoin"].clone())];
-        for d in common::arr(&vault["devices"]) {
-            slips.push((format!("device-{}", d["index"]), d.clone()));
-        }
-        for (i, (_, slip)) in slips.iter().enumerate() {
-            panel_frame().inner_margin(8.0).show(ui, |ui| {
-                ui.label(RichText::new(common::s(slip, "label")).strong());
-                muted(ui, common::s(slip, "path"));
-                if !common::s(slip, "pubkey").is_empty() {
-                    muted(ui, &format!("pubkey: {}", common::s(slip, "pubkey")));
-                }
-                let shown = self.show_slip.get(i).copied().unwrap_or(false);
-                common::mono(
-                    ui,
-                    if shown {
-                        common::s(slip, "xprv")
-                    } else {
-                        "xprv hidden — show to copy"
-                    },
-                );
-                ui.horizontal(|ui| {
-                    if ghost(ui, if shown { "Hide key" } else { "Show key" }, true) {
-                        if let Some(x) = self.show_slip.get_mut(i) {
-                            *x = !shown;
+        if self.show_seed {
+            egui::Grid::new("ob-vault-words")
+                .num_columns(3)
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| {
+                    for (i, w) in common::s(&vault, "mnemonic").split_whitespace().enumerate() {
+                        ui.label(RichText::new(format!("{:>2}. {w}", i + 1)).monospace());
+                        if i % 3 == 2 {
+                            ui.end_row();
                         }
                     }
-                    if ghost(ui, "Copy key", shown) {
-                        ui.ctx().copy_text(common::s(slip, "xprv").to_string());
-                    }
                 });
-            });
+        } else {
+            muted(ui, "Seed phrase hidden.");
         }
+        if ghost(
+            ui,
+            if self.show_seed {
+                "Hide seed"
+            } else {
+                "Show seed"
+            },
+            true,
+        ) {
+            self.show_seed = !self.show_seed;
+        }
+        panel_frame().inner_margin(8.0).show(ui, |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "Account {} on {}",
+                    vault["account"].as_u64().unwrap_or(0),
+                    t(&vault, "network")
+                ))
+                .strong(),
+            );
+            let id = &vault["identity"];
+            muted(ui, &format!("Identity {}", t(id, "path")));
+            common::mono(ui, common::s(id, "pubkey"));
+            let w = &vault["wallet"];
+            muted(
+                ui,
+                &format!(
+                    "Wallet {} (SegWit) and {}",
+                    t(&w["segwit"], "path"),
+                    t(&w["standard"], "path")
+                ),
+            );
+            for k in ["segwit", "standard"] {
+                let x = common::s(&w[k], "xpub");
+                if !x.is_empty() {
+                    common::mono(ui, &common::short_key(x));
+                }
+            }
+            let c = &vault["cosigner"];
+            muted(ui, &format!("Multisig {}", t(c, "path")));
+            let cpk = common::s(c, "pubkey");
+            if !cpk.is_empty() {
+                common::mono(ui, cpk);
+            }
+        });
         ui.checkbox(&mut self.acked_seed, "I wrote down the seed phrase.");
         ui.checkbox(
             &mut self.acked_pass,
-            "I stored the derivation password separately.",
+            "I wrote down the derivation password with it.",
         );
         ui.horizontal(|ui| {
-            let ok = self.acked_seed && self.acked_pass && self.passwords_ok() && !self.is_busy();
-            if primary(ui, "Install on this device", ok) {
-                if let Some((secret, public)) =
-                    common::arr(&vault["devices"]).first().and_then(secret_from)
-                {
-                    // A device key has no mnemonic of its own; the vault seed is never stored.
-                    let secret = crate::keyfile::Secret {
-                        xprv: secret.xprv,
-                        mnemonic: None,
-                    };
-                    let public = NewPublic {
-                        network: vault["network"].as_str().map(str::to_string),
-                        ..public
-                    };
-                    self.pubkey = Some(public.pubkey.clone());
-                    let t = self
-                        .keys
-                        .store_new(ui.ctx(), secret, public, self.pw.clone(), false);
-                    self.busy = Busy::Key(t, Then::Finish);
+            let ok = self.acked_seed
+                && self.acked_pass
+                && self.passwords_ok()
+                && !self.is_busy()
+                && cx.gates.sidecar_up;
+            if primary(
+                ui,
+                if self.is_busy() {
+                    "Installing…"
                 } else {
-                    self.error = Some("The vault has no device key.".into());
+                    "Use this seed here"
+                },
+                ok,
+            ) {
+                let mut body = json!({
+                    "mnemonic": common::s(&vault, "mnemonic"),
+                    "passphrase": self.passphrase.as_str(),
+                    "account": vault["account"].as_u64().unwrap_or(0),
+                });
+                if let Some(n) = vault["network"].as_str() {
+                    body["network"] = n.into();
                 }
+                self.derive(cx, body, Then::VaultInstall);
             }
             if ghost(ui, "Start over", !self.is_busy()) {
                 if let Some(mut v) = self.vault.take() {
@@ -679,14 +772,29 @@ impl Onboarding {
     }
 }
 
+fn is_xprv(input: &str) -> bool {
+    let t = input.trim_start();
+    t.starts_with("xprv") || t.starts_with("tprv")
+}
+
 /// `{xprv}`, `{seed}` (hex) or `{mnemonic}`, as Electron's restore picks.
-pub fn restore_body(input: &str) -> Value {
+/// A derivation password (BIP39 passphrase) goes with words or a seed,
+/// never with an xprv.
+pub fn restore_body(input: &str, passphrase: &str) -> Value {
     let t = input.split_whitespace().collect::<Vec<_>>().join(" ");
     let hex = t.strip_prefix("0x").unwrap_or(&t);
-    if t.starts_with("xprv") || t.starts_with("tprv") {
+    let mut body = restore_kind(&t, hex);
+    if body.get("xprv").is_none() && !passphrase.is_empty() {
+        body["passphrase"] = passphrase.into();
+    }
+    body
+}
+
+fn restore_kind(t: &str, hex: &str) -> Value {
+    if is_xprv(t) {
         json!({ "xprv": t })
     } else if !t.contains(' ')
-        && hex.len() % 2 == 0
+        && hex.len().is_multiple_of(2)
         && (32..=128).contains(&hex.len())
         && hex.bytes().all(|b| b.is_ascii_hexdigit())
     {

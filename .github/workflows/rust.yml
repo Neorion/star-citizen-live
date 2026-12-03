@@ -101,7 +101,7 @@ jobs:
       # zip (bundle.py), the same version as package.json "engines".
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.15.0'
+          node-version: '26.13.0'
       - name: Check the installer scripts parse
         run: |
           $errs = $null

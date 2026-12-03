@@ -80,9 +80,11 @@ impl FilePage {
                         Write::Pin(true) => "Pinned to your profile for Federation groups.",
                         Write::Pin(false) => "Unpinned from your profile.",
                         Write::Cluster(true) => {
-                            "This file will copy to your other linked devices over Fabric."
+                            "This file will copy to your linked signers over Fabric."
                         }
-                        Write::Cluster(false) => "Stopped syncing this file to other devices.",
+                        Write::Cluster(false) => {
+                            "Stopped syncing this file to your linked signers."
+                        }
                     });
                     self.load(cx);
                 }
@@ -157,7 +159,7 @@ impl FilePage {
                     let t = if truthy(&rec, "clusterPending") {
                         "sync pending"
                     } else {
-                        "device sync"
+                        "signer sync"
                     };
                     pill(ui, t, theme::ACCENT);
                 }
@@ -205,7 +207,7 @@ impl FilePage {
                 let mut on = cluster;
                 let r = ui.add_enabled(
                     !writing,
-                    egui::Checkbox::new(&mut on, "Sync to my other devices"),
+                    egui::Checkbox::new(&mut on, "Sync to my linked signers"),
                 );
                 if r.changed() {
                     want = Some(Write::Cluster(on));

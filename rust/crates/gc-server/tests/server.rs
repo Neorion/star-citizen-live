@@ -957,8 +957,14 @@ fn sidecar_only_routes_are_not_forwarded() {
         "/identity/session",
         "/services/star-citizen/ingest/lines",
         "/services/star-citizen/sidecar/shutdown",
-        "/services/star-citizen/fabric-login/open",
-        "/services/star-citizen/fabric-login/resolve",
+        "/services/star-citizen/delegation/invitations",
+        "/services/star-citizen/delegation/invitations/accept",
+        "/services/star-citizen/delegation/pairing/confirm",
+        "/services/star-citizen/delegation/pairing/cancel",
+        "/services/star-citizen/delegation/requests/abc/sign",
+        "/services/star-citizen/delegation/requests/abc/decline",
+        "/services/star-citizen/delegation/grants/abc/revoke",
+        "/services/star-citizen/delegation/signers/02ab/unlink",
     ] {
         let r = request(a, "POST", p, &[JSON_CT], "{}");
         assert_eq!(r.status, 404, "{p}");
@@ -976,8 +982,11 @@ fn sidecar_only_routes_are_not_forwarded() {
         assert_eq!(r.status, 400, "{p}");
         assert!(!r.has_header("x-sidecar: yes"), "{p} reached the sidecar");
     }
-    // Health (read-only) and ordinary routes still pass through.
+    // Health (read-only) and ordinary routes still pass through, as does
+    // the read-only linked-signers list.
     let r = request(a, "GET", "/services/star-citizen/sidecar/health", &[], "");
+    assert!(r.has_header("x-sidecar: yes"));
+    let r = request(a, "GET", "/services/star-citizen/delegation", &[], "");
     assert!(r.has_header("x-sidecar: yes"));
     let r = request(
         a,
