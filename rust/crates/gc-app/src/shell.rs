@@ -472,6 +472,10 @@ impl Shell {
         if self.hidden {
             self.drain_events();
         }
+        if self.quitting && self.overlay_interactive {
+            // Quitting in edit mode keeps where the overlay was moved.
+            self.set_overlay_interactive(ctx, false);
+        }
         if self.quitting {
             // Leave the voice room before the services stop.
             if let Some(v) = self.voice.as_mut() {
@@ -980,12 +984,30 @@ impl Shell {
         }
     }
 
+    /// Turn the overlay's edit mode on or off. Leaving edit mode, by any
+    /// route (the overlay's Done or Close, Settings, the tray, quitting),
+    /// saves where the overlay was moved to, so the next launch puts it
+    /// back there.
     fn set_overlay_interactive(&mut self, ctx: &egui::Context, on: bool) {
+        let leaving = self.overlay_interactive && !on;
         self.overlay_interactive = on;
-        if let Some(o) = &self.overlay {
-            o.lock().interactive = on;
-            ctx.send_viewport_cmd_to(overlay_id(), gc_overlay::passthrough_command(on));
-            ctx.request_repaint_of(overlay_id());
+        let Some(o) = &self.overlay else {
+            return;
+        };
+        let moved_to = {
+            let mut g = o.lock();
+            g.interactive = on;
+            g.outer_pos
+        };
+        ctx.send_viewport_cmd_to(overlay_id(), gc_overlay::passthrough_command(on));
+        ctx.request_repaint_of(overlay_id());
+        if leaving {
+            if let Some(p) = moved_to.filter(|p| p.iter().all(|n| n.is_finite())) {
+                if self.settings.overlay.placement.pos != Some(p) {
+                    self.settings.overlay.placement.pos = Some(p);
+                    self.save_settings();
+                }
+            }
         }
     }
 
@@ -1012,7 +1034,7 @@ impl Shell {
             return;
         };
         let gate = self.group_gate();
-        let (acts, pos) = {
+        let acts = {
             let mut g = o.lock();
             g.visible = self.settings.overlay.enabled;
             g.opacity = self.settings.overlay.opacity;
@@ -1031,17 +1053,11 @@ impl Shell {
             if redraw && g.visible {
                 ctx.request_repaint_of(overlay_id());
             }
-            (std::mem::take(&mut g.actions), g.outer_pos)
+            std::mem::take(&mut g.actions)
         };
         for a in acts {
             match a {
-                OverlayAction::Done => {
-                    self.set_overlay_interactive(ctx, false);
-                    if let Some(p) = pos {
-                        self.settings.overlay.placement.pos = Some(p);
-                        self.save_settings();
-                    }
-                }
+                OverlayAction::Done => self.set_overlay_interactive(ctx, false),
                 OverlayAction::Close => {
                     self.set_overlay_interactive(ctx, false);
                     self.settings.overlay.enabled = false;

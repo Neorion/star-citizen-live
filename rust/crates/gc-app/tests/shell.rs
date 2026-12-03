@@ -728,3 +728,81 @@ fn overlay_settings_choose_the_view() {
     assert_eq!(e.shell().settings().overlay.view, OverlayView::Group);
     assert!(e.host_cmds().contains(&"save-settings"));
 }
+
+/// The settings in the newest `save-settings` the shell sent, if any.
+fn last_saved(e: &Env) -> Option<AppSettings> {
+    e.host
+        .try_iter()
+        .filter_map(|c| match c {
+            HostCmd::SaveSettings(s) => Some(*s),
+            _ => None,
+        })
+        .last()
+}
+
+fn overlay_env() -> (Env, SharedOverlay) {
+    let overlay = SharedOverlay::new(1.0);
+    let mut settings = AppSettings::default();
+    settings.overlay.enabled = true;
+    let mut e = Env::build(Registry::default(), settings, Some(overlay.clone()));
+    e.h.state_mut().open_settings("app/overlay");
+    e.h.run();
+    let _ = e.host_cmds();
+    (e, overlay)
+}
+
+/// Review finding 17 (screens report item 4): moving the overlay in edit
+/// mode and leaving edit mode from Settings (not the overlay's own Done)
+/// saves the new position, so the next launch puts it back there.
+#[test]
+fn leaving_overlay_edit_mode_from_settings_saves_the_moved_position() {
+    let (mut e, overlay) = overlay_env();
+    e.h.get_by_label("Edit mode (move it)").click();
+    e.h.run();
+    assert!(overlay.lock().interactive, "edit mode on");
+    // The player drags the overlay; its own frames record where it is.
+    overlay.lock().outer_pos = Some([640.0, 120.0]);
+    e.h.get_by_label("Edit mode (move it)").click();
+    e.h.run();
+    assert!(!overlay.lock().interactive, "edit mode off");
+    assert_eq!(
+        e.shell().settings().overlay.placement.pos,
+        Some([640.0, 120.0])
+    );
+    let saved = last_saved(&e).expect("settings saved");
+    assert_eq!(saved.overlay.placement.pos, Some([640.0, 120.0]));
+}
+
+/// Quitting (tray Quit or the close button) while still in edit mode
+/// keeps the moved position too.
+#[test]
+fn quitting_in_overlay_edit_mode_saves_the_moved_position() {
+    let (mut e, overlay) = overlay_env();
+    e.h.get_by_label("Edit mode (move it)").click();
+    e.h.run();
+    overlay.lock().outer_pos = Some([20.0, 700.0]);
+    let (tx, rx) = mpsc::channel();
+    e.h.state_mut().attach_tray(rx);
+    tx.send(gc_app::TrayCmd::Quit).unwrap();
+    let ctx = e.h.ctx.clone();
+    e.h.state_mut().logic(&ctx);
+    assert!(e.shell().quitting());
+    let saved = last_saved(&e).expect("settings saved on quit");
+    assert_eq!(saved.overlay.placement.pos, Some([20.0, 700.0]));
+}
+
+/// Turning the overlay off (Settings or tray) while in edit mode also
+/// keeps where it was moved.
+#[test]
+fn hiding_the_overlay_in_edit_mode_saves_the_moved_position() {
+    let (mut e, overlay) = overlay_env();
+    e.h.get_by_label("Edit mode (move it)").click();
+    e.h.run();
+    overlay.lock().outer_pos = Some([300.0, 40.0]);
+    e.h.get_by_label("Show the in-game overlay").click();
+    e.h.run();
+    assert!(!overlay.lock().interactive);
+    let saved = last_saved(&e).expect("settings saved");
+    assert!(!saved.overlay.enabled);
+    assert_eq!(saved.overlay.placement.pos, Some([300.0, 40.0]));
+}

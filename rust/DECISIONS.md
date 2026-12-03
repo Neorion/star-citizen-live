@@ -1063,3 +1063,23 @@ Newest first. "Open" items wait for Neo.
     `the_stored_bind_is_the_push_to_talk_crates_bind` (did not compile
     before) and the existing gc-voice settings and gc-ptt bind tests.
 - Windows test crash (2026-12-03): CI run 47088325711's Windows `voice_shell` test binary died with an access violation after two tests opened Settings > Voice, each listing the real audio devices through cpal on a runner with no sound hardware. Fix: the device listing is injectable (`VoiceUi::with_device_lister`; tests pass a fixed list and never touch the audio driver) and real listings are serialized by one lock. That real concurrent listing caused the crash is inferred from where it stopped (the only native audio code those tests reached); the next Windows CI run checks the tests.
+
+## Round 5 (2026-12-03): low findings and stability tracking
+
+- Finding 17, smaller screen issues (branch `round5/ui`):
+  - Overlay position (2026-12-03): leaving the overlay's edit mode by any
+    route (its own Done or Close, the Settings checkbox, turning the
+    overlay off in Settings or the tray, or quitting while still in edit
+    mode) now saves the position the overlay was moved to. Before, only
+    Done saved it. Verified by `leaving_overlay_edit_mode_from_settings_saves_the_moved_position`,
+    `hiding_the_overlay_in_edit_mode_saves_the_moved_position` and
+    `quitting_in_overlay_edit_mode_saves_the_moved_position` (all three
+    failed before), and `a_moved_overlay_position_comes_back_after_a_restart`
+    (written, read back, placed). Not done: the overlay is not resizable
+    (`with_resizable(false)`), so there is no size to save; a position on a
+    monitor that is gone is not moved back on screen, because egui reports
+    only the size of the monitor a window is on, not the monitor layout
+    (Settings > Overlay > Reset position is the way back); a move is not
+    saved if the app crashes while still in edit mode (saving during a drag
+    could fight the drag). That the real window lands there is inferred
+    (needs a real second window).
