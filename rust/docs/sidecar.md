@@ -73,7 +73,13 @@ gc-server never forwards `sidecar/shutdown`, `ingest/lines`,
 any write under `delegation/` (linked signers: pairing, grants, signing
 requests; the read-only `GET …/delegation` list is forwarded) from its HTTP
 port (`404`): only the Rust app's own
-`Remote` reaches them, straight to the sidecar with the token. It also
+`Remote` reaches them, straight to the sidecar with the token. Since review
+finding 4 the same holds for every other route that acts with the
+identity's keys: anything under `identity/` (with or without the prefix,
+the identity cluster included), the loopback delegate and mailbox
+(`/services/delegation…`, `/delegations…`), `/sessions/peer`,
+`…/bitcoin/send`, and `…/groups/:id/withdrawals/:hash/signatures` (the
+cosigner signature; the withdrawal request and list still pass). It also
 refuses paths a WHATWG URL parser would rewrite (dot segments, `%2e`,
 backslashes, a leading `//`), so an exact-path check cannot be dodged.
 

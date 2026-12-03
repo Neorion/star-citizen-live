@@ -41,8 +41,53 @@ const SIDECAR_ONLY: [&str; 6] = [
 /// path), never a sub-route.
 const DELEGATION: &str = "/services/star-citizen/delegation/";
 
+/// Path prefixes (each also as the exact path without the trailing `/`)
+/// that act with the identity's keys, link other signers or speak as the
+/// identity in Passport v2. None of them is forwarded from the web port
+/// (review finding 4); the Rust app reaches what it needs over its own
+/// `Remote`.
+/// - `identity/`: key material, signing, and the identity cluster (its sync
+///   ingests account data as the unlocked identity), with and without the
+///   `/services/star-citizen` prefix.
+/// - `/services/delegation`, `/delegations`: the loopback delegate that
+///   Passport on this computer pairs with (links a signer to this identity)
+///   and the rendezvous mailbox.
+/// - `/sessions/peer`: a Passport peer session, answered as the identity.
+const IDENTITY_ACTING_PREFIXES: [&str; 5] = [
+    "/services/star-citizen/identity/",
+    "/identity/",
+    "/services/delegation/",
+    "/delegations/",
+    "/sessions/peer/",
+];
+
+/// Exact routes that sign or move money as the identity:
+/// `bitcoin/send` pays from the Hub wallet with the admin token.
+const IDENTITY_ACTING_EXACT: [&str; 1] = ["/services/star-citizen/bitcoin/send"];
+
+/// `…/groups/:id/withdrawals/:hash/signatures`: signs a group withdrawal
+/// with this identity's cosigner key (`GroupWallets.approve`). The request
+/// and the list (`…/withdrawals`) sign nothing and stay forwarded.
+fn is_withdrawal_signature(path: &str) -> bool {
+    let rest = path.strip_prefix("/services/star-citizen").unwrap_or(path);
+    let segs: Vec<&str> = rest.split('/').collect();
+    matches!(
+        segs.as_slice(),
+        ["", "groups", g, "withdrawals", h, "signatures"] if !g.is_empty() && !h.is_empty()
+    )
+}
+
+/// True for a sidecar route the web port never forwards (`404`): the
+/// sidecar-only routes, delegation writes, and the identity-acting routes
+/// above.
 pub fn sidecar_only(path: &str) -> bool {
-    SIDECAR_ONLY.contains(&path) || path.starts_with(DELEGATION)
+    SIDECAR_ONLY.contains(&path)
+        || path.starts_with(DELEGATION)
+        || IDENTITY_ACTING_EXACT.contains(&path)
+        || IDENTITY_ACTING_PREFIXES
+            .iter()
+            .any(|p| path.starts_with(p) || path == p.trim_end_matches('/'))
+        || is_withdrawal_signature(path)
 }
 
 /// True for a path that the sidecar's WHATWG URL parser would rewrite

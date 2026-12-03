@@ -486,3 +486,16 @@ Newest first. "Open" items wait for Neo.
   window of up to 100 ms remains between a crash and the bridge noticing it
   when stdout stays open (option b of the review, a challenge proof, would
   close it).
+- Finding 4 (2026-12-03, gc-server): step 1, block. The web port no longer
+  forwards routes that act with the identity's keys in Passport v2: all of
+  `identity/` (with and without the prefix; the cluster sync ingests
+  account data as the identity), the loopback delegate and mailbox
+  (`/services/delegation…`, `/delegations…`: they link a signer to this
+  identity), `/sessions/peer`, `bitcoin/send` (pays with the Hub admin
+  token) and group withdrawal signatures (`GroupWallets.approve` signs the
+  PSBT with the cosigner key; verified by reading). The withdrawal request
+  and list still pass: they sign nothing. The web dashboard therefore can no
+  longer sign withdrawals, send from the Hub wallet or show data-sync
+  status; the Rust screens keep all of it over their own `Remote`.
+  Verified by `identity_acting_routes_are_not_forwarded` (failed before:
+  forwarded with the token).

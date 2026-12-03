@@ -988,6 +988,53 @@ fn map_assets_are_allow_listed() {
 }
 
 #[test]
+fn identity_acting_routes_are_not_forwarded() {
+    // Review finding 4: routes that sign, link signers, move money or act
+    // on the identity's keys in Passport v2 stay off the web port, so other
+    // programs on this computer cannot use the token the proxy adds.
+    let sc = start_sidecar();
+    let (h, _) = start(with_sidecar(sc));
+    let a = h.addr();
+    let hash = "ab".repeat(32);
+    for (m, p) in [
+        (
+            "POST",
+            format!("{P}/groups/g1/withdrawals/{hash}/signatures"),
+        ),
+        ("POST", format!("/groups/g1/withdrawals/{hash}/signatures")),
+        ("POST", format!("{P}/bitcoin/send")),
+        ("GET", format!("{P}/identity/cluster")),
+        ("POST", format!("{P}/identity/cluster/sync")),
+        ("POST", "/identity/cluster/sync".to_string()),
+        ("GET", "/identity/cluster".to_string()),
+        ("POST", "/services/delegation/link".to_string()),
+        ("GET", "/services/delegation".to_string()),
+        ("POST", "/delegations".to_string()),
+        ("POST", "/delegations/mailbox/02ab".to_string()),
+        ("POST", "/sessions/peer".to_string()),
+    ] {
+        let r = request(a, m, &p, &[JSON_CT], "{}");
+        assert_eq!(r.status, 404, "{m} {p}");
+        assert!(
+            !r.has_header("x-sidecar: yes"),
+            "{m} {p} reached the sidecar"
+        );
+    }
+    // A withdrawal request signs nothing and still passes, as does the list.
+    let r = request(
+        a,
+        "POST",
+        &format!("{P}/groups/g1/withdrawals"),
+        &[JSON_CT],
+        "{}",
+    );
+    assert!(r.has_header("x-sidecar: yes"));
+    let r = request(a, "GET", &format!("{P}/groups/g1/withdrawals"), &[], "");
+    assert!(r.has_header("x-sidecar: yes"));
+    h.shutdown();
+}
+
+#[test]
 fn sidecar_only_routes_are_not_forwarded() {
     let sc = start_sidecar();
     let (h, _) = start(with_sidecar(sc));
