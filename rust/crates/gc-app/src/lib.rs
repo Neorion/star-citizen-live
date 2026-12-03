@@ -11,6 +11,7 @@
 //!
 //! Spec: `rust/docs/port-specs/screens.md` section 1.
 
+pub mod autolock;
 pub mod overlay_view;
 pub mod perf;
 pub mod runtime;

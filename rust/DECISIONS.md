@@ -635,3 +635,25 @@ Newest first. "Open" items wait for Neo.
     stays (Electron hides it). Verified by `gc-app/tests/tray.rs`; the tray
     code was compiled and linted for Windows and macOS targets in a scratch
     crate (the full app needs a C compiler for those targets).
+  - Auto-lock (2026-12-03, gc-app): the identity locks after idle, default
+    30 minutes, as Electron (`armIdentityAutoLock`, `identityAutoLockMinutes`
+    in `main.js`; same choices, 0 = off, capped at a day). Setting:
+    `identityAutoLockMinutes` in `app-settings.json`, shown as "Auto-lock
+    after idle" under Settings > Identity & presence (the shell adds it
+    under the identity crate's section, so it shows while that section
+    does, that is with the sidecar up). Idle: Electron counts from unlock
+    and each signing use, not system idle; the Rust app cannot see signing
+    uses (the sidecar signs), so it counts from unlock and from keyboard,
+    click, scroll or touch input in its window (not mouse movement),
+    reported at most every 10 s, so it may lock up to 10 s early. The
+    countdown runs on its own thread that sleeps until the deadline (no
+    polling) and locks through the existing path (`HostCmd::Lock`'s body:
+    sidecar lock, pending key dropped, `AppEvent::Locked`, so the unlock
+    prompt shows) and a toast. Verified by `gc-app/tests/autolock.rs`
+    (fake clock, input resets, 0 never fires, fires once, thread, shell
+    input and the setting). The runtime wiring (events into the timer,
+    the timer into the lock path) is read in code, not run end to end
+    (inferred). Key material: after a lock Rust keeps none; while unlocked
+    gc-bridge keeps one zeroizing copy to re-unlock after a sidecar
+    restart, and `Sidecar::lock` drops it before its HTTP call (read in
+    code, inferred).

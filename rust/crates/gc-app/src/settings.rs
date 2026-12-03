@@ -132,6 +132,9 @@ pub struct AppSettings {
     /// Closing the window quits the app instead of hiding it to the tray
     /// (Electron hides; off by default). Only offered where there is a tray.
     pub quit_on_close: bool,
+    /// Lock the identity after this many minutes without activity; 0 =
+    /// never (Electron's `identityAutoLockMinutes`, default 30).
+    pub identity_auto_lock_minutes: u32,
 }
 
 impl Default for AppSettings {
@@ -148,6 +151,7 @@ impl Default for AppSettings {
             server_port: gc_server::DEFAULT_PORT,
             updates: UpdateSettings::default(),
             quit_on_close: false,
+            identity_auto_lock_minutes: crate::autolock::DEFAULT_MINUTES,
         }
     }
 }

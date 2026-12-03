@@ -82,6 +82,9 @@ pub enum HostCmd {
         nickname: Option<String>,
     },
     Lock,
+    /// The player used the window while unlocked (at most every
+    /// [`crate::autolock::ACTIVITY_PING`]): restart the auto-lock countdown.
+    Activity,
     ReloadSidecarSettings,
     Snapshot,
     Notify {
@@ -120,6 +123,7 @@ impl HostCmd {
             HostCmd::Pick { .. } => "pick",
             HostCmd::Unlock { .. } => "unlock",
             HostCmd::Lock => "lock",
+            HostCmd::Activity => "activity",
             HostCmd::ReloadSidecarSettings => "reload-settings",
             HostCmd::Snapshot => "snapshot",
             HostCmd::Notify { .. } => "notify",
@@ -176,6 +180,10 @@ const LOCAL_SECTIONS: &[(&str, &str)] = &[
     ("app/updates", "Updates"),
     ("app/data", "Data folder"),
 ];
+
+/// The identity crate's "Identity & presence" settings section; the shell
+/// adds the auto-lock choice under it.
+const IDENTITY_SETTINGS: &str = "settings/identity";
 
 /// Toast shown once per version when an update is downloaded and verified.
 pub const UPDATE_READY_TOAST: &str = "Update ready, restart to install";
@@ -306,6 +314,9 @@ pub struct Shell {
     /// The window is closing for real (tray Quit, a quitting close, an
     /// update install): a close request is no longer turned into a hide.
     quitting: bool,
+    /// When input last restarted the auto-lock countdown (`None`: not
+    /// since the last unlock or lock).
+    activity_sent: Option<Instant>,
 }
 
 impl Shell {
@@ -386,6 +397,7 @@ impl Shell {
             tray: None,
             hidden: false,
             quitting: false,
+            activity_sent: None,
         }
     }
 
@@ -728,6 +740,7 @@ impl Shell {
             }
             AppEvent::Unlocked { pubkey, nickname } => {
                 self.unlock_pending = false;
+                self.activity_sent = None;
                 self.identity = Some(Identity { pubkey, nickname });
                 self.toasts.success("Identity unlocked");
                 self.broadcast_shell(&ShellEvent::IdentityChanged);
@@ -743,6 +756,7 @@ impl Shell {
             }
             AppEvent::Locked => {
                 self.unlock_pending = false;
+                self.activity_sent = None;
                 if self.identity.take().is_some() {
                     self.broadcast_shell(&ShellEvent::IdentityChanged);
                 }
@@ -991,6 +1005,7 @@ impl Shell {
         }
         let now = Instant::now();
         self.drain_events();
+        self.note_activity(&ctx, now);
         self.st.gates = self.compute_gates();
         self.fix_selection();
 
@@ -1027,6 +1042,25 @@ impl Shell {
             let _ = self
                 .host
                 .send(HostCmd::SavePrefs(self.st.prefs.map().clone()));
+        }
+    }
+
+    /// Tell the host the player is using the app, so the identity stays
+    /// unlocked: keys, text, clicks, scrolling or touch while unlocked, at
+    /// most every [`crate::autolock::ACTIVITY_PING`]. Hovering is not use.
+    fn note_activity(&mut self, ctx: &egui::Context, now: Instant) {
+        if self.identity.is_none() && !self.unlock_pending {
+            return;
+        }
+        if self
+            .activity_sent
+            .is_some_and(|t| now.duration_since(t) < crate::autolock::ACTIVITY_PING)
+        {
+            return;
+        }
+        if ctx.input(|i| i.events.iter().any(is_user_input)) {
+            self.activity_sent = Some(now);
+            let _ = self.host.send(HostCmd::Activity);
         }
     }
 
@@ -1364,6 +1398,9 @@ impl Shell {
                     let mut cx = st.cx(now);
                     s.show(ui, &mut cx);
                 }
+                if id == IDENTITY_SETTINGS {
+                    self.auto_lock_settings(ui);
+                }
             }
         }
     }
@@ -1420,6 +1457,33 @@ impl Shell {
             );
         }
         if changed {
+            self.save_settings();
+        }
+    }
+
+    /// Under Identity & presence: Electron's "Auto-lock after idle" choice.
+    fn auto_lock_settings(&mut self, ui: &mut Ui) {
+        use crate::autolock::{label, OPTIONS};
+        ui.add_space(8.0);
+        let cur = self.settings.identity_auto_lock_minutes;
+        let mut next = cur;
+        egui::ComboBox::new("gc-auto-lock", "Auto-lock after idle")
+            .selected_text(label(cur))
+            .show_ui(ui, |ui| {
+                for (m, text) in OPTIONS {
+                    ui.selectable_value(&mut next, m, text);
+                }
+            });
+        ui.label(
+            RichText::new(
+                "Locks the identity when the app has had no keyboard, click or scroll \
+                 input for this long, then asks for the password again.",
+            )
+            .small()
+            .color(theme::DIM),
+        );
+        if next != cur {
+            self.settings.identity_auto_lock_minutes = next;
             self.save_settings();
         }
     }
@@ -1734,6 +1798,23 @@ fn unavailable(ui: &mut Ui, class: gc_screen::ScreenClass) {
         }
     };
     widgets::empty_state(ui, "Unavailable", body, None);
+}
+
+/// Input that means someone is using the app (not hovering, focus or
+/// window changes).
+fn is_user_input(e: &egui::Event) -> bool {
+    use egui::Event as E;
+    match e {
+        E::Key { pressed, .. } | E::PointerButton { pressed, .. } => *pressed,
+        E::Text(_)
+        | E::Paste(_)
+        | E::Copy
+        | E::Cut
+        | E::MouseWheel { .. }
+        | E::Zoom(_)
+        | E::Touch { .. } => true,
+        _ => false,
+    }
 }
 
 /// Only plain `https://` addresses with no spaces or control characters.
