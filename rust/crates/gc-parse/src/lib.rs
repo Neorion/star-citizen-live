@@ -14,6 +14,7 @@ use std::sync::LazyLock;
 use gc_model::ParsedLine;
 
 mod helpers;
+pub mod stability;
 pub use helpers::{
     is_npc, mission_faction, mission_type, rules, session_info, ship_name, RuleInfo,
 };

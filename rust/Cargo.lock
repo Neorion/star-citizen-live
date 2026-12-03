@@ -2072,6 +2072,7 @@ dependencies = [
  "gc-screens-social",
  "gc-screens-voice",
  "gc-server",
+ "gc-stability",
  "gc-store",
  "gc-tail",
  "gc-ui-kit",
@@ -2296,7 +2297,9 @@ dependencies = [
  "gc-capture",
  "gc-core",
  "gc-model",
+ "gc-parse",
  "gc-screen",
+ "gc-stability",
  "gc-ui-kit",
  "image",
  "regex",
@@ -2355,6 +2358,20 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "gc-stability"
+version = "0.1.0"
+dependencies = [
+ "gc-core",
+ "gc-model",
+ "gc-parse",
+ "gc-perf",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

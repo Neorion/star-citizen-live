@@ -29,6 +29,7 @@ gc-screens-social = { path = "../gc-screens-social" }
 gc-screens-places = { path = "../gc-screens-places" }
 gc-insights = { path = "../gc-insights" }
 gc-ledger = { path = "../gc-ledger" }
+gc-stability = { path = "../gc-stability" }
 gc-screens-fleets = { path = "../gc-screens-fleets" }
 gc-screens-files = { path = "../gc-screens-files" }
 gc-update = { path = "../gc-update" }

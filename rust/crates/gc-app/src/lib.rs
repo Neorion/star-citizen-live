@@ -35,7 +35,7 @@ pub fn registry(data_dir: &std::path::Path) -> Registry {
     assemble(data_dir).0
 }
 
-/// The registry plus the line observers (deaths, shards, ledger) that the
+/// The registry plus the line observers (deaths, shards, ledger, stability) that the
 /// screens crates read from, and the feature state gc-server's owner routes
 /// read. The observers go into gc-core's config before it starts, so they
 /// see every stored line; the feeds go into [`runtime::RuntimeConfig`].
@@ -51,6 +51,8 @@ pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers, ServerFeeds
     gc_screens_places::install(data_dir, &mut obs, &mut r);
     let insights = gc_insights::install(data_dir, &mut obs, &mut r);
     let ledger = gc_ledger::install(data_dir, &mut obs, &mut r);
+    let stability = gc_stability::install(data_dir, &data_dir.join(runtime::ENGINE_DIR), &mut obs);
+    gc_screens_local::register_stability(&mut r, stability);
     gc_screens_fleets::install(data_dir, &mut obs, &mut r);
     gc_screens_files::install(data_dir, &mut obs, &mut r);
     let feeds = ServerFeeds {
