@@ -320,19 +320,41 @@ audio, voice activity detection and push-to-talk. Signal shapes and the
 
 Where a user finds it: Groups tab, open a group, "Join voice" above the
 group page; while joined, a voice panel on the right; Settings > Voice for
-talk mode, push-to-talk key, sensitivity with a live meter, and devices;
+talk mode, push-to-talk key, sensitivity with a live meter (and a
+microphone test out of voice), and devices;
 the overlay's voice line follows the call.
 
+Fixed on 2026-12-03 (branch `voice/gaps`, verified by tests; real devices
+not tried, inferred):
+- A microphone or speaker change in Settings > Voice applies at once in a
+  call: only the audio restarts, the WebRTC links stay
+  (`a_device_change_in_a_call_restarts_only_the_audio`).
+- "Test microphone" in Settings > Voice while out of voice opens only the
+  microphone and shows the live level; it closes when toggled off, when
+  the section closes or on join, and nothing runs while it is off
+  (`the_microphone_test_runs_only_while_on_and_the_section_is_open`,
+  `the_microphone_test_opens_only_the_mic_and_shows_its_level`,
+  `joining_voice_closes_the_microphone_test`).
+- Per-peer volume is saved in `app-settings.json` (`voice.peerVolumes`),
+  keyed by the member's x-only pubkey, not sent to the sidecar
+  (`per_peer_volume_is_saved_by_pubkey_and_comes_back_next_session`).
+- A group page opened by its slug shows Leave for the room you are in; the
+  button compares by group id (`Screen::record_id`)
+  (`a_group_page_opened_by_slug_shows_leave_for_the_room_we_are_in`).
+- One push-to-talk bind type, `gc_ptt::PttBind`, re-exported by
+  `gc_voice::settings`; no JSON conversion
+  (`the_stored_bind_is_the_push_to_talk_crates_bind`).
+- Audio that cannot start no longer leaves the room: the call stays joined
+  (listen-only when only the microphone fails) and the voice panel shows
+  why, as Electron does
+  (`audio_that_cannot_start_stays_joined_and_says_why`,
+  `a_listen_only_start_keeps_the_call_and_shows_the_warning`).
+
 Known gaps for the next agent:
-- Changing a device applies on the next join, not mid-call.
-- No microphone test while out of voice.
-- Per-peer volume is not saved between sessions.
-- A group opened by its slug can show "Join" for a room you are already in.
-- `gc_voice::settings::PttBind` and `gc_ptt::PttBind` are two types for the
-  same Electron shape, converted through JSON; unify them.
 - Speaking is re-published every 600 ms while talking (Electron publishes
-  once per press); the session leaves the room if the microphone or mesh
-  can't start (Electron stays joined, silent).
+  once per press).
+- Real microphones and speakers have not been opened by these fixes (the
+  device restart and the microphone test ran on fake devices only).
 
 ## Open decisions (need Neo)
 

@@ -988,8 +988,7 @@ Newest first. "Open" items wait for Neo.
     `the_microphone_test_runs_only_while_on_and_the_section_is_open`,
     widgets `settings_microphone_test_toggle_out_of_voice` and
     `the_microphone_test_meter_asks_for_frames_only_while_on`.
-    Screenshot 15f was not re-rendered (inferred: it lacks the new toggle
-    row).
+    Screenshot 15f re-rendered with the toggle (only 15f changed).
   - Per-peer volume is saved between sessions in `app-settings.json`
     (`voice.peerVolumes`, `gc_app::settings::VoiceLocalSettings`), keyed by
     the member's x-only pubkey (64 lower-case hex, from the roster pubkey,
