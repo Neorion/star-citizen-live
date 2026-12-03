@@ -546,12 +546,9 @@ impl AccountPage {
                 },
                 KeyJob::Import(mut t) => match t.poll() {
                     None => Some(KeyJob::Import(t)),
-                    Some(Ok(Ok(xprv))) => {
+                    Some(Ok(Ok(key))) => {
                         self.pw = Zeroizing::default();
-                        cx.actions.push(Action::Unlock {
-                            xprv,
-                            nickname: None,
-                        });
+                        cx.actions.push(key.into_action());
                         self.note = Some("Backup imported and unlocked.".into());
                         None
                     }

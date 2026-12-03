@@ -249,6 +249,55 @@ fn onboarding_unlock_pushes_the_key_and_wrong_password_fails() {
     assert!(fake.requests().is_empty());
 }
 
+#[test]
+fn unlock_carries_the_files_account_and_network() {
+    // Passport v2: the key file names the account and network under the
+    // master key; the shell must pass both to the sidecar's unlock.
+    let d = tempfile::tempdir().unwrap();
+    let e = expected();
+    let fake = FakeTransport::new();
+    fake.on(
+        &format!("POST {P}/identity/derive"),
+        200,
+        json!({ "type": "IdentityKeys", "data": {
+            "mnemonic": e["mnemonic"], "xprv": e["xprv"], "pubkey": e["pubkey"],
+            "id": e["pubkey"], "account": 2, "network": "testnet" } }),
+    );
+    let mut h = harness(Onboarding::new(keys_in(d.path())), &fake, up());
+    click(&mut h, "Create new identity");
+    type_into(&mut h, "Password (min 8 characters)", "test-password-only");
+    type_into(&mut h, "Confirm password", "test-password-only");
+    click(&mut h, "Create identity");
+    settle(&mut h, "unlock after create", |st| {
+        unlocked_xprv(st).is_some()
+    });
+    assert_eq!(
+        unlocked_account(h.state()),
+        Some((Some(2), Some("testnet".to_string())))
+    );
+
+    // The next start unlocks the stored file with the same account.
+    let fake = FakeTransport::new();
+    let mut h = harness(Onboarding::new(keys_in(d.path())), &fake, Gates::default());
+    assert_eq!(h.state().screen.step(), Some(Step::Unlock));
+    type_into(&mut h, "Password", "test-password-only");
+    click(&mut h, "Unlock");
+    settle(&mut h, "unlock", |st| unlocked_xprv(st).is_some());
+    assert_eq!(
+        unlocked_account(h.state()),
+        Some((Some(2), Some("testnet".to_string())))
+    );
+}
+
+fn unlocked_account<S>(st: &St<S>) -> Option<(Option<u32>, Option<String>)> {
+    st.env.actions.iter().find_map(|a| match a {
+        Action::Unlock {
+            account, network, ..
+        } => Some((*account, network.clone())),
+        _ => None,
+    })
+}
+
 // ------------------------------------------------------------ wallet
 
 #[test]

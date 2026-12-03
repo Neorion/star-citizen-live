@@ -402,10 +402,8 @@ taken on 2026-12-03: yes.)
 ## Known gaps and next steps
 
 - Passport follow-ups (2026-12-03, not done):
-  - `Action::Unlock` carries only the xprv; account and network do not yet
-    reach the sidecar unlock (gc-bridge is ready; gc-screen and gc-app need
-    a small change). No effect today: the app only makes account 0 keys
-    (inferred).
+  - Done 2026-12-03 (round 5): `Action::Unlock` and `HostCmd::Unlock`
+    carry the key file's account and network to the sidecar unlock.
   - Upstream Electron's new `FabricAccountVault` identity files cannot be
     imported; the import says to restore from the seed phrase. Reading
     them needs a sidecar route, since Rust must not reimplement Fabric.

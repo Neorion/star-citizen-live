@@ -1103,3 +1103,11 @@ Newest first. "Open" items wait for Neo.
     same function. Verified by gc-bridge
     `an_installed_build_accepts_only_its_own_app_folder` (it found the
     planted root `app` before the fix).
+  - 2026-12-03, Passport leftover: `gc_screen::Action::Unlock` and
+    `HostCmd::Unlock` gained `account` and `network`; the identity screens
+    take them from the same key file they decrypt (`UnlockedKey`), and the
+    runtime builds the bridge's `IdentityKey` with them. `None` keeps the
+    sidecar's defaults, as before. Verified by gc-screens-identity
+    `unlock_carries_the_files_account_and_network` (did not compile
+    before) and gc-app `fake_sidecar_gates_unlock_ingest_proxy_and_stop`,
+    whose fake sidecar now records the unlock body's account and network.

@@ -94,8 +94,12 @@ pub enum Action {
     Toast(Toast),
     /// Hand a decrypted extended private key to the shell, which keeps it
     /// and unlocks the sidecar with it. The string is wiped on drop.
+    /// `account` and `network` pick the identity under the master key
+    /// (Fabric Passport v2; `None` for the sidecar's defaults, account 0).
     Unlock {
         xprv: Zeroizing<String>,
+        account: Option<u32>,
+        network: Option<String>,
         nickname: Option<String>,
     },
     /// Forget the key and lock the sidecar.
