@@ -1093,3 +1093,16 @@ Newest first. "Open" items wait for Neo.
     identity), Messages filters, Discord refresh. Verified by
     `poller_ignores_an_answer_for_the_old_path` (failed before: the old
     address was shown under the new path).
+  - Large uploads stalling sidecar screens (2026-12-03): the cause was the
+    main `Remote` (two worker threads shared by every screen,
+    `runtime.rs`): two file uploads, each allowed minutes by gc-bridge,
+    took both, so Chat, presence and the rest waited. Now a request whose
+    body is 256 KiB or more (`UPLOAD_LANE_BYTES`, the same line gc-bridge
+    uses for its longer upload timeout) goes on its own upload lane, one at
+    a time (`UPLOAD_LANES = 1`, a bounded lane: a second upload waits for
+    the first, never for the small-request workers). The lane's thread
+    starts with the first upload, so idle cost is unchanged. Verified by
+    `two_large_uploads_do_not_stall_other_requests` (failed before: the
+    small request waited behind both uploads) and
+    `uploads_go_one_at_a_time_on_their_own_lane`, on a fake transport whose
+    uploads hang until released.

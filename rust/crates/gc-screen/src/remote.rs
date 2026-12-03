@@ -2,14 +2,14 @@
 //!
 //! The shell builds one [`Remote`] over a [`Transport`] (in the app: the
 //! gc-bridge `SidecarClient`, which adds the per-launch token). Two worker
-//! threads send the requests; each answer wakes the UI through the repaint
-//! callback. With no sidecar, [`Remote::offline`] answers every request
+//! threads send the requests, and large uploads go on a lane of their own;
+//! each answer wakes the UI through the repaint callback. With no sidecar, [`Remote::offline`] answers every request
 //! with a 503 at once.
 
 use gc_model::{ApiError, ApiResult};
 use serde_json::Value;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,11 +53,79 @@ struct Job {
 
 type Repaint = Arc<dyn Fn() + Send + Sync>;
 
+/// A request body at least this big is an upload (the same line gc-bridge
+/// draws for its longer upload timeout).
+pub const UPLOAD_LANE_BYTES: usize = 256 * 1024;
+/// Uploads sent at once, on their own lane.
+pub const UPLOAD_LANES: usize = 1;
+
 /// Cheap to clone; all clones share the worker threads.
+///
+/// Uploads (a body of [`UPLOAD_LANE_BYTES`] or more) go on a lane of their
+/// own, [`UPLOAD_LANES`] at a time, so a few large file uploads that take
+/// minutes never hold up the small requests every other screen makes. The
+/// lane's thread starts with the first upload, so a Remote that never
+/// uploads costs nothing more.
 #[derive(Clone)]
 pub struct Remote {
     jobs: Option<Sender<Job>>,
+    uploads: Option<Arc<UploadLane>>,
     repaint: Arc<Mutex<Option<Repaint>>>,
+}
+
+struct UploadLane {
+    transport: Arc<dyn Transport>,
+    repaint: Arc<Mutex<Option<Repaint>>>,
+    jobs: OnceLock<Sender<Job>>,
+}
+
+impl UploadLane {
+    fn sender(&self) -> &Sender<Job> {
+        self.jobs.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Job>();
+            spawn_workers(
+                "gc-remote-upload",
+                UPLOAD_LANES,
+                rx,
+                &self.transport,
+                &self.repaint,
+            );
+            tx
+        })
+    }
+}
+
+/// Start `n` threads (at least 1) sending the jobs from `rx`.
+fn spawn_workers(
+    name: &str,
+    n: usize,
+    rx: Receiver<Job>,
+    transport: &Arc<dyn Transport>,
+    repaint: &Arc<Mutex<Option<Repaint>>>,
+) {
+    let rx = Arc::new(Mutex::new(rx));
+    for i in 0..n.max(1) {
+        let rx = Arc::clone(&rx);
+        let t = Arc::clone(transport);
+        let rp = Arc::clone(repaint);
+        std::thread::Builder::new()
+            .name(format!("{name}-{i}"))
+            .spawn(move || loop {
+                let job = match rx.lock() {
+                    Ok(r) => match r.recv() {
+                        Ok(j) => j,
+                        Err(_) => return,
+                    },
+                    Err(_) => return,
+                };
+                let res = decode(t.send(job.method, &job.path, job.body.as_deref()));
+                let _ = job.reply.send(res);
+                if let Some(f) = rp.lock().ok().and_then(|g| g.clone()) {
+                    f();
+                }
+            })
+            .expect("spawn remote worker");
+    }
 }
 
 impl Remote {
@@ -65,39 +133,24 @@ impl Remote {
     pub fn offline() -> Self {
         Remote {
             jobs: None,
+            uploads: None,
             repaint: Arc::new(Mutex::new(None)),
         }
     }
 
-    /// Start `workers` threads (at least 1) sending over `transport`.
+    /// Start `workers` threads (at least 1) sending over `transport`;
+    /// uploads get their own lane (see [`Remote`]).
     pub fn new(transport: Arc<dyn Transport>, workers: usize) -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
-        let rx = Arc::new(Mutex::new(rx));
         let repaint: Arc<Mutex<Option<Repaint>>> = Arc::new(Mutex::new(None));
-        for i in 0..workers.max(1) {
-            let rx = Arc::clone(&rx);
-            let t = Arc::clone(&transport);
-            let rp = Arc::clone(&repaint);
-            std::thread::Builder::new()
-                .name(format!("gc-remote-{i}"))
-                .spawn(move || loop {
-                    let job = match rx.lock() {
-                        Ok(r) => match r.recv() {
-                            Ok(j) => j,
-                            Err(_) => return,
-                        },
-                        Err(_) => return,
-                    };
-                    let res = decode(t.send(job.method, &job.path, job.body.as_deref()));
-                    let _ = job.reply.send(res);
-                    if let Some(f) = rp.lock().ok().and_then(|g| g.clone()) {
-                        f();
-                    }
-                })
-                .expect("spawn remote worker");
-        }
+        spawn_workers("gc-remote", workers, rx, &transport, &repaint);
         Remote {
             jobs: Some(tx),
+            uploads: Some(Arc::new(UploadLane {
+                transport,
+                repaint: Arc::clone(&repaint),
+                jobs: OnceLock::new(),
+            })),
             repaint,
         }
     }
@@ -123,13 +176,17 @@ impl Remote {
             }
             Some(jobs) => {
                 let body = body.map(|b| serde_json::to_vec(b).unwrap_or_default());
+                let lane = match (&self.uploads, &body) {
+                    (Some(u), Some(b)) if b.len() >= UPLOAD_LANE_BYTES => u.sender(),
+                    _ => jobs,
+                };
                 let job = Job {
                     method,
                     path: path.to_string(),
                     body,
                     reply: tx.clone(),
                 };
-                if jobs.send(job).is_err() {
+                if lane.send(job).is_err() {
                     let _ = tx.send(Err(ApiError::new(503, "sidecar client stopped")));
                 }
             }
@@ -331,5 +388,85 @@ impl Poller {
     }
     pub fn path(&self) -> &str {
         &self.path
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Condvar, Mutex};
+
+    /// A sidecar whose large uploads hang until released; anything else
+    /// answers at once.
+    #[derive(Default)]
+    struct SlowUploads {
+        released: Mutex<bool>,
+        cv: Condvar,
+        uploads_started: Mutex<usize>,
+    }
+
+    impl SlowUploads {
+        fn release(&self) {
+            *self.released.lock().unwrap() = true;
+            self.cv.notify_all();
+        }
+    }
+
+    impl Transport for SlowUploads {
+        fn send(
+            &self,
+            _m: Method,
+            _path: &str,
+            body: Option<&[u8]>,
+        ) -> Result<(u16, Vec<u8>), String> {
+            if body.is_some_and(|b| b.len() >= 1024 * 1024) {
+                *self.uploads_started.lock().unwrap() += 1;
+                let mut done = self.released.lock().unwrap();
+                while !*done {
+                    done = self.cv.wait(done).unwrap();
+                }
+            }
+            Ok((200, b"{}".to_vec()))
+        }
+    }
+
+    /// Review finding 17 (screens report item 8): two large uploads in
+    /// flight do not hold up the small requests every other screen makes.
+    #[test]
+    fn two_large_uploads_do_not_stall_other_requests() {
+        let t = Arc::new(SlowUploads::default());
+        // The app's main Remote has two workers.
+        let r = Remote::new(Arc::clone(&t) as Arc<dyn Transport>, 2);
+        let big = Value::String("x".repeat(2 * 1024 * 1024));
+        let mut up1 = r.post("/documents", &big);
+        let mut up2 = r.post("/documents", &big);
+        let mut small = r.get("/settings");
+        let got = small.wait(Duration::from_secs(3)).cloned();
+        let started = *t.uploads_started.lock().unwrap();
+        t.release();
+        assert!(got.is_some(), "a small request waited behind two uploads");
+        assert!(got.unwrap().is_ok());
+        assert!(started >= 1, "an upload was being sent meanwhile");
+        // Both uploads still finish.
+        assert!(up1.wait(Duration::from_secs(5)).is_some_and(|r| r.is_ok()));
+        assert!(up2.wait(Duration::from_secs(5)).is_some_and(|r| r.is_ok()));
+    }
+
+    /// Uploads share their own lane, one at a time: a third upload waits
+    /// for the lane, not for the small-request workers.
+    #[test]
+    fn uploads_go_one_at_a_time_on_their_own_lane() {
+        let t = Arc::new(SlowUploads::default());
+        let r = Remote::new(Arc::clone(&t) as Arc<dyn Transport>, 2);
+        let big = Value::String("x".repeat(2 * 1024 * 1024));
+        let mut ups: Vec<Pending> = (0..3).map(|_| r.post("/documents", &big)).collect();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(*t.uploads_started.lock().unwrap(), UPLOAD_LANES);
+        let mut small = r.get("/settings");
+        assert!(small.wait(Duration::from_secs(3)).is_some());
+        t.release();
+        for u in &mut ups {
+            assert!(u.wait(Duration::from_secs(5)).is_some_and(|r| r.is_ok()));
+        }
     }
 }
