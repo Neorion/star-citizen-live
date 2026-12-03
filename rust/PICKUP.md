@@ -57,7 +57,7 @@ These rules are not optional:
 | Fixes | Review findings 1 to 8 | Done 2026-12-03, merged at `3f1bc27`: every fix has a test that failed before it (verified); CI run 47037113073 passed every job on Windows, Linux and macOS, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 628 and 522 ms, 57 MB, idle CPU 0.03 %) (verified). See "Review fix round" below |
 | Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
 | Voice | Group voice and push-to-talk | Built 2026-12-03, final merge `0c29aeb`: two app copies talk over a real WebRTC mesh with fake audio devices and push-to-talk gates the sound; the mesh links with a real headless Chrome both ways, including Chrome's hidden (mDNS) addresses, here and on the Linux CI machine (verified). CI run 47089648029 passed the Windows and Linux tests and both speed tests (Windows 4 GiB: launch to live feed 675 and 633 ms, 55 to 59 MB, idle CPU 0.01 to 0.03 %) (verified); the MSI installed, passed its self-check with the bundled Node sidecar healthy, and uninstalled cleanly (verified). macOS was not tested: GitHub had no macOS machine free on three runs (jobs cancelled with "not acquired by Runner"); run `cargo test --workspace` on the MacBook first. Real microphones, speakers, an Electron peer and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
-| Next | Try voice on SNOWFLAKE with a second machine or an Electron user; the review's low findings 9 to 17; features from other branches (stability tracking first) | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
+| Next | Try voice on SNOWFLAKE with a second machine or an Electron user; the review's low findings 9 to 17; features from other branches (stability tracking first); new features in "Feature backlog" below | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
 and macOS on every push under `rust/`, plus the speed test, the Windows
@@ -357,6 +357,19 @@ Known gaps for the next agent:
   once per press).
 - Real microphones and speakers have not been opened by these fixes (the
   device restart and the microphone test ran on fake devices only).
+
+## Feature backlog (Neo's requests)
+
+New features Neo asked for, not started. Neither exists in the Electron
+app today (verified: no keycard or door timer code at the repo root), so
+these are new work, not ports. What each timer tracks and where its
+start time comes from (game log events, or the player starting it by
+hand) is not yet decided; ask Neo before building.
+
+| Added | Item | Notes |
+|---|---|---|
+| 2026-12-03 | CZ (Contested Zone) card timer | Neo's words: "CZ card timer". Not started |
+| 2026-12-03 | Ruin door timer | Neo's words: "ruin door timer" (Ruin Station is in the location catalog). Not started |
 
 ## Open decisions (need Neo)
 
