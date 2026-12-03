@@ -9,7 +9,7 @@ use egui_kittest::Harness;
 use gc_app::settings::AppSettings;
 use gc_app::voice::runtime::{PttHandle, PttStarter};
 use gc_app::voice::{VoiceRuntime, VoiceUi};
-use gc_app::{AppEvent, Shell, ShellParts, SidecarPhase, TrayCmd};
+use gc_app::{AppEvent, HostCmd, Shell, ShellParts, SidecarPhase, TrayCmd};
 use gc_screen::testing::{FakeLocal, FakeTransport};
 use gc_screen::{Action, Cx, PageFactory, Prefs, Registry, Screen};
 use gc_voice::client::{RequestKind, VoiceRequest};
@@ -17,7 +17,7 @@ use gc_voice::session::{AudioStart, AudioUse, LocalVoice, MediaFactory};
 use gc_voice::settings::{TalkMode, VoiceSettings};
 use gc_voice::testing::{FakeAudio, FakeMesh, FakeVoiceApi};
 use serde_json::{json, Value};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -94,21 +94,27 @@ struct Env {
     tray: Sender<TrayCmd>,
     /// Every audio the session opened, with what for.
     audios: Arc<Mutex<Vec<(AudioUse, FakeAudio)>>>,
+    mesh: FakeMesh,
+    host: Receiver<HostCmd>,
 }
 
 impl Env {
     fn new() -> Env {
+        Env::with(AppSettings::default())
+    }
+
+    fn with(settings: AppSettings) -> Env {
         let mut r = Registry::default();
         r.tab(0, Groups { opened: false });
         r.page(GroupPages);
         let (ev_tx, ev_rx) = mpsc::channel();
-        let (host_tx, _host_rx) = mpsc::channel();
+        let (host_tx, host_rx) = mpsc::channel();
         let mut shell = Shell::new(ShellParts {
             registry: r,
             local: FakeLocal::new(),
             remote: FakeTransport::new().remote(),
             prefs: Prefs::default(),
-            settings: AppSettings::default(),
+            settings,
             data_dir: std::env::temp_dir().join("gc-app-voice-test"),
             events: ev_rx,
             host: host_tx,
@@ -117,7 +123,8 @@ impl Env {
         });
         let api = FakeVoiceApi::new();
         let audios: Arc<Mutex<Vec<(AudioUse, FakeAudio)>>> = Arc::default();
-        let (m, a, au) = (FakeMesh::new(), FakeAudio::new(), Arc::clone(&audios));
+        let mesh = FakeMesh::new();
+        let (m, a, au) = (mesh.clone(), FakeAudio::new(), Arc::clone(&audios));
         let starter: PttStarter = Box::new(|_b, _cb| Ok(Box::new(NoWatch) as Box<dyn PttHandle>));
         let rt = VoiceRuntime::start(
             Box::new(api.clone()),
@@ -166,6 +173,8 @@ impl Env {
             api,
             tray: tray_tx,
             audios,
+            mesh,
+            host: host_rx,
         }
     }
 
@@ -296,4 +305,42 @@ fn the_microphone_test_runs_only_while_on_and_the_section_is_open() {
     assert!(mic2.with(|a| a.stopped));
     assert_eq!(e.audios.lock().unwrap().len(), 2);
     assert!(e.api.of(RequestKind::Join).is_empty());
+}
+
+#[test]
+fn per_peer_volume_is_saved_by_pubkey_and_comes_back_next_session() {
+    // Saved last session for TestPilotTwo (keyed by the x-only pubkey).
+    let aa = "aa".repeat(32);
+    let mut settings = AppSettings::default();
+    settings.voice.peer_volumes.insert(aa.clone(), 0.5);
+    let mut e = Env::with(settings);
+    e.join();
+    // The saved volume reaches the call's audio for that member's peer.
+    let call = e.audios.lock().unwrap()[0].1.clone();
+    assert!(e.step_until(|_| call.with(|a| a.volumes.get(&pid("aa")).copied()) == Some(0.5)));
+    // Changing it saves it, still keyed by pubkey (not the peer id), and
+    // not to the sidecar.
+    e.mesh
+        .with(|m| m.links.insert(pid("aa"), gc_voice::PeerLink::Connected));
+    assert!(e.step_until(|e| e.h.query_by_label("Volume TestPilotTwo").is_some()));
+    while e.host.try_recv().is_ok() {}
+    e.h.get_by_label("Volume TestPilotTwo").focus();
+    e.h.run();
+    e.h.key_press(egui::Key::ArrowRight);
+    assert!(e.step_until(|_| call
+        .with(|a| a.volumes.get(&pid("aa")).copied())
+        .is_some_and(|v| v > 0.5)));
+    let saved = e
+        .host
+        .try_iter()
+        .filter_map(|c| match c {
+            HostCmd::SaveSettings(s) => Some(s.voice.peer_volumes.clone()),
+            _ => None,
+        })
+        .last()
+        .expect("app settings saved");
+    let v = saved[&aa];
+    assert!(v > 0.5 && v <= 2.0, "{v}");
+    assert_eq!(saved.len(), 1);
+    assert_eq!(e.api.count(RequestKind::SaveSettings), 0);
 }

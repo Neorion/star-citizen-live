@@ -919,9 +919,11 @@ Newest first. "Open" items wait for Neo.
     ::default())` (Electron's STUN) and `AudioEngine::start` on the saved
     devices (by name; gone means default), gain 1, threshold 0.03.
     Device changes apply on the next join (the running call keeps its
-    devices; superseded the same day, see "Voice gaps" below). Devices are listed on a short-lived thread each time the
+    devices). Devices are listed on a short-lived thread each time the
     Voice settings open. The meter is live only while joined; out of
-    voice nothing opens the microphone (no test-mic engine).
+    voice nothing opens the microphone (no test-mic engine). (Device
+    changes and the test microphone: superseded the same day, see "Voice
+    gaps" below.)
   - Late signals: a peer that left and then signals gets a link that the
     session removes after its 5 s grace window; already the case, pinned
     by `gc-voice` `a_late_signal_from_a_peer_that_left_leaves_no_dead_link`.
@@ -933,8 +935,9 @@ Newest first. "Open" items wait for Neo.
     session while joined, else from the sidecar as before. Settings saves
     are immediate except the sensitivity slider (saved 400 ms after it
     rests). Per-peer volume is kept in the app for the session (not
-    persisted). Leave on quit: `Shell::logic` quits the runtime as soon as
-    the close is a real quit (tray Quit, quitting close, update install),
+    persisted; superseded the same day, see "Voice gaps" below). Leave
+    on quit: `Shell::logic` quits the runtime as soon as the close is a
+    real quit (tray Quit, quitting close, update install),
     before the services stop. Verified by `tests/voice_shell.rs` and the
     end-to-end `tests/voice_e2e.rs`
     (`two_sessions_talk_over_a_loopback_mesh_with_push_to_talk`).
@@ -987,3 +990,15 @@ Newest first. "Open" items wait for Neo.
     `the_microphone_test_meter_asks_for_frames_only_while_on`.
     Screenshot 15f was not re-rendered (inferred: it lacks the new toggle
     row).
+  - Per-peer volume is saved between sessions in `app-settings.json`
+    (`voice.peerVolumes`, `gc_app::settings::VoiceLocalSettings`), keyed by
+    the member's x-only pubkey (64 lower-case hex, from the roster pubkey,
+    else from the `gv-` peer id), so `02`/`03` and x-only forms share one
+    entry; volume 1 removes the entry. Not sent to the sidecar (Electron
+    has no per-peer volume to share it with). `VoiceUi` applies a saved
+    volume when the member shows up in a call; the shell saves on change
+    through the settings writer (which coalesces a slider drag). Verified
+    by `per_peer_volume_is_saved_by_pubkey_and_comes_back_next_session`
+    (voice_shell), `peer_volumes_round_trip_and_old_files_load`,
+    `volume_keys_are_the_x_only_pubkey`, and gc-voice
+    `a_peer_volume_holds_when_the_peer_leaves_and_comes_back_and_across_calls`.

@@ -998,3 +998,38 @@ fn a_microphone_test_that_cannot_open_says_why() {
     s.command(VoiceCommand::SetMicTest(false));
     assert_eq!(s.snapshot().media_error, None);
 }
+
+#[test]
+fn a_peer_volume_holds_when_the_peer_leaves_and_comes_back_and_across_calls() {
+    let mut r = restarts_rig();
+    r.api.push(RequestKind::Join, Ok(me_only()));
+    r.api.set_default(RequestKind::Fetch, Ok(room_of_three()));
+    r.s.command(join_cmd());
+    r.s.tick(0);
+    run(&mut r.s, 20, ROSTER_POLL_MS + 40);
+    r.s.command(VoiceCommand::SetPeerVolume {
+        peer_id: id("aa"),
+        volume: 0.4,
+    });
+    let call = r.audio(0);
+    // TestPilotTwo leaves (the audio forgets them) and comes back.
+    r.api.set_default(RequestKind::Fetch, Ok(me_only()));
+    run(&mut r.s, ROSTER_POLL_MS + 60, 2 * ROSTER_POLL_MS + 100);
+    assert!(call.with(|a| a.removed.contains(&id("aa"))));
+    call.with(|a| a.volumes.clear());
+    r.api.set_default(RequestKind::Fetch, Ok(room_of_three()));
+    run(&mut r.s, 2 * ROSTER_POLL_MS + 120, 3 * ROSTER_POLL_MS + 160);
+    assert_eq!(call.with(|a| a.volumes.get(&id("aa")).copied()), Some(0.4));
+    // Leave and join again: the new call's audio gets it at once.
+    r.s.command(VoiceCommand::Leave);
+    run(&mut r.s, 3 * ROSTER_POLL_MS + 180, 3 * ROSTER_POLL_MS + 220);
+    r.api.push(RequestKind::Join, Ok(me_only()));
+    r.s.command(join_cmd());
+    r.s.tick(3 * ROSTER_POLL_MS + 240);
+    assert!(r.s.snapshot().joined);
+    let second = r.audio(r.starts() - 1);
+    assert_eq!(
+        second.with(|a| a.volumes.get(&id("aa")).copied()),
+        Some(0.4)
+    );
+}

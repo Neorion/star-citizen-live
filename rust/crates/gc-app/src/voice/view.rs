@@ -124,6 +124,15 @@ pub fn voice_view(state: &VoiceState, local: &Local) -> VoiceView {
     }
 }
 
+/// The key a member's saved volume is kept under: their x-only pubkey (64
+/// lower-case hex), so `02`/`03`-prefixed and x-only forms of one key share
+/// a volume. From the member's pubkey, else from their WebRTC peer id
+/// (`gv-` + x-only pubkey, Electron `webrtcPeerIdFor`).
+pub fn volume_key(pubkey: &str, webrtc_peer_id: &str) -> Option<String> {
+    let x_only = |k: &str| gc_voice::webrtc_peer_id_for(k).map(|id| id["gv-".len()..].to_string());
+    x_only(pubkey).or_else(|| x_only(webrtc_peer_id.strip_prefix("gv-")?))
+}
+
 /// The group key of a group page route (`/groups/<id or slug>[/...]`),
 /// percent-decoded.
 pub fn group_from_route(route: &str) -> Option<String> {
@@ -211,6 +220,10 @@ pub struct VoiceUi {
     join_key: Option<String>,
     /// The microphone test was asked for (closed when the section closes).
     mic_test_asked: bool,
+    /// Per-member volume kept between sessions, by x-only pubkey (the
+    /// app settings' `voice.peerVolumes`).
+    saved_volumes: BTreeMap<String, f32>,
+    saved_volumes_changed: bool,
 }
 
 impl VoiceUi {
@@ -228,6 +241,42 @@ impl VoiceUi {
             meter: false,
             join_key: None,
             mic_test_asked: false,
+            saved_volumes: BTreeMap::new(),
+            saved_volumes_changed: false,
+        }
+    }
+
+    /// The per-member volumes saved last time (by x-only pubkey).
+    pub fn set_saved_volumes(&mut self, volumes: BTreeMap<String, f32>) {
+        self.saved_volumes = volumes;
+    }
+
+    /// The saved volumes, once after each change (for the app settings).
+    pub fn take_saved_volumes_change(&mut self) -> Option<BTreeMap<String, f32>> {
+        std::mem::take(&mut self.saved_volumes_changed).then(|| self.saved_volumes.clone())
+    }
+
+    /// Give members in the call the volume saved for their pubkey.
+    fn apply_saved_volumes(&mut self) {
+        if !self.state.session.joined {
+            return;
+        }
+        for m in &self.state.session.members {
+            if m.is_local {
+                continue;
+            }
+            let Some(v) =
+                volume_key(&m.pubkey, &m.webrtc_peer_id).and_then(|k| self.saved_volumes.get(&k))
+            else {
+                continue;
+            };
+            if self.local.volumes.get(&m.webrtc_peer_id) != Some(v) {
+                self.local.volumes.insert(m.webrtc_peer_id.clone(), *v);
+                self.runtime.command(VoiceCommand::SetPeerVolume {
+                    peer_id: m.webrtc_peer_id.clone(),
+                    volume: *v,
+                });
+            }
         }
     }
 
@@ -278,6 +327,7 @@ impl VoiceUi {
     /// meter live only while the Voice settings are on screen.
     pub fn frame(&mut self, ctx: &egui::Context, now: Instant, voice_settings_open: bool) {
         self.state = self.runtime.state();
+        self.apply_saved_volumes();
         if let Some(t) = self.pending_since {
             let rest = now.saturating_duration_since(t);
             if rest >= SAVE_DEBOUNCE {
@@ -408,6 +458,20 @@ impl VoiceUi {
             VoiceAction::SetPeerVolume { peer_id, volume } => {
                 let volume = volume.clamp(0.0, gc_screens_voice::model::VOLUME_MAX);
                 self.local.volumes.insert(peer_id.clone(), volume);
+                let pubkey = s
+                    .members
+                    .iter()
+                    .find(|m| m.webrtc_peer_id == peer_id)
+                    .map(|m| m.pubkey.as_str())
+                    .unwrap_or("");
+                if let Some(key) = volume_key(pubkey, &peer_id) {
+                    if (volume - 1.0).abs() < 1e-3 {
+                        self.saved_volumes.remove(&key);
+                    } else {
+                        self.saved_volumes.insert(key, volume);
+                    }
+                    self.saved_volumes_changed = true;
+                }
                 self.runtime
                     .command(VoiceCommand::SetPeerVolume { peer_id, volume });
             }
@@ -512,6 +576,22 @@ mod tests {
             media_error: None,
             mic_test: false,
         }
+    }
+
+    #[test]
+    fn volume_keys_are_the_x_only_pubkey() {
+        let x = "ab".repeat(32);
+        let y = "cd".repeat(32);
+        // The pubkey wins, in either form.
+        assert_eq!(volume_key(&format!("02{x}"), "gv-other"), Some(x.clone()));
+        assert_eq!(
+            volume_key(&x.to_uppercase(), &format!("gv-{y}")),
+            Some(x.clone())
+        );
+        // No pubkey: from the peer id.
+        assert_eq!(volume_key("", &format!("gv-{y}")), Some(y.clone()));
+        assert_eq!(volume_key("", "gv-short"), None);
+        assert_eq!(volume_key("", &y), None);
     }
 
     #[test]
