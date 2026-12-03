@@ -1240,3 +1240,93 @@ Newest first. "Open" items wait for Neo.
     `mergeDeviceRows` and `chipsFor` (about 250 lines of merge and stage
     logic), more than a small change; the Account page keeps its summary.
     `FabricAccountVault` import stays open (needs a sidecar route).
+- Finding 17, smaller screen issues (branch `round5/ui`):
+  - Overlay position (2026-12-03): leaving the overlay's edit mode by any
+    route (its own Done or Close, the Settings checkbox, turning the
+    overlay off in Settings or the tray, or quitting while still in edit
+    mode) now saves the position the overlay was moved to. Before, only
+    Done saved it. Verified by `leaving_overlay_edit_mode_from_settings_saves_the_moved_position`,
+    `hiding_the_overlay_in_edit_mode_saves_the_moved_position` and
+    `quitting_in_overlay_edit_mode_saves_the_moved_position` (all three
+    failed before), and `a_moved_overlay_position_comes_back_after_a_restart`
+    (written, read back, placed). Not done: the overlay is not resizable
+    (`with_resizable(false)`), so there is no size to save; a position on a
+    monitor that is gone is not moved back on screen, because egui reports
+    only the size of the monitor a window is on, not the monitor layout
+    (Settings > Overlay > Reset position is the way back); a move is not
+    saved if the app crashes while still in edit mode (saving during a drag
+    could fight the drag). That the real window lands there is inferred
+    (needs a real second window).
+  - Stale answer after a filter change (2026-12-03): `gc_screen::Poller`
+    now counts path changes (a generation number). A request remembers
+    the generation it was sent for; one sent for an older path is dropped
+    when it comes back, the new path is asked for at once, and the old
+    path's answer is no longer shown under the new one (the screen shows
+    "loading" for one round trip instead, as on first load). Applies to
+    every `set_path` user: Wallet (new receive address, another
+    identity), Messages filters, Discord refresh. Verified by
+    `poller_ignores_an_answer_for_the_old_path` (failed before: the old
+    address was shown under the new path).
+  - Large uploads stalling sidecar screens (2026-12-03): the cause was the
+    main `Remote` (two worker threads shared by every screen,
+    `runtime.rs`): two file uploads, each allowed minutes by gc-bridge,
+    took both, so Chat, presence and the rest waited. Now a request whose
+    body is 256 KiB or more (`UPLOAD_LANE_BYTES`, the same line gc-bridge
+    uses for its longer upload timeout) goes on its own upload lane, one at
+    a time (`UPLOAD_LANES = 1`, a bounded lane: a second upload waits for
+    the first, never for the small-request workers). The lane's thread
+    starts with the first upload, so idle cost is unchanged. Verified by
+    `two_large_uploads_do_not_stall_other_requests` (failed before: the
+    small request waited behind both uploads) and
+    `uploads_go_one_at_a_time_on_their_own_lane`, on a fake transport whose
+    uploads hang until released.
+  - Changed game log path (2026-12-03): kept "applies after a restart"
+    rather than switching the log follower live. Decision: switching live
+    means stopping gc-core's live thread alone, settling the old live
+    file's session row and cursor, resetting the monitor and making the
+    engine's log path changeable; that is the history-saving code findings
+    1, 5 and 6 just fixed, so it is not worth the risk for a rare setting.
+    Instead Settings > Game log now says, in place and for as long as it
+    holds, "Saved. The app reads the new game log after a restart." with a
+    "Restart now" button (a toast says it once too). The button closes the
+    window for real (not to the tray); once the services have stopped,
+    `main` starts the same program again with the same arguments
+    (`gc_app::restart_command`). Putting the path back to the one in use
+    removes the prompt. Verified by
+    `a_new_log_path_says_a_restart_is_needed_and_offers_one` (did not
+    compile before: no restart existed), `the_log_path_in_use_needs_no_restart`
+    and `restart_runs_this_program_with_its_own_arguments`. That the new
+    copy starts on a real desktop is inferred (not run here); if the
+    services take longer than the 2.6 s shutdown budget the new copy starts
+    anyway, as the old one is about to exit.
+  - Keyboard and screen-reader gaps (2026-12-03): tests now walk the
+    accessibility tree (AccessKit, through egui_kittest) for controls a
+    screen reader would announce with no name or only a symbol; static
+    text is left out. Fixed: table rows are named after their cells and
+    report selected or not; tabs and table rows draw the kit's focus ring
+    (`widgets::focus_ring`, the one buttons already drew) when Tab reaches
+    them; Back works from the keyboard with Alt+Left, and with Escape when
+    no text box, popup or the Settings window wants the key; the Game.log
+    path, release feed, snapshot interval and limit fields are labelled by
+    their visible labels; the overlay opacity and mining safety margin
+    sliders now carry their own text (shown to the right of the slider,
+    the usual egui layout, so the number box is named too); the mining
+    laser and module pickers, the new fleet name field (named even once it
+    holds text) and the fleet "+" and "−" buttons ("One more <ship>",
+    "One fewer <ship>") have names. Verified by gc-ui-kit
+    `every_gallery_control_has_a_name`, `tabs_take_keyboard_focus_and_show_it`,
+    `table_rows_have_a_name_and_show_keyboard_focus`; gc-app
+    `escape_and_alt_left_go_back_from_a_page`,
+    `escape_in_settings_does_not_leave_the_page`,
+    `shell_and_settings_controls_have_names`, `every_app_tab_names_its_controls`;
+    gc-screens-fleets `create_then_add_bump_and_remove_ships`; and
+    gc-screens-local `home_with_data_names_its_controls` (passed before
+    too: Home was already named). Each of the others failed before.
+    Not done: egui has no tab index, so the chat dock (a side panel, which
+    egui must lay out before the page) comes before the page in Tab order;
+    `FAINT` text contrast (about 3.5 to 1) is left for the look-and-feel
+    decision; the voice sensitivity slider's number box is still unnamed
+    (only the slider is). The tab audit covers every tab with no data;
+    screens full of data were checked only for Home and the fleet page.
+    The focus ring's look on a real screen is inferred (the tests check
+    that it is painted around the focused control).

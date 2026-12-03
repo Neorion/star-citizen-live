@@ -63,12 +63,7 @@ pub fn button(ui: &mut Ui, text: &str, kind: ButtonKind) -> Response {
         StrokeKind::Inside,
     );
     if resp.has_focus() {
-        p.rect_stroke(
-            rect.expand(2.0),
-            theme::RADIUS,
-            Stroke::new(1.5, theme::ACCENT_INK),
-            StrokeKind::Outside,
-        );
+        focus_ring(p, rect);
     }
     let pos = Rect::from_center_size(rect.center(), galley.size()).min;
     p.galley_with_override_text_color(pos, galley, dim(ink));
@@ -78,6 +73,17 @@ pub fn button(ui: &mut Ui, text: &str, kind: ButtonKind) -> Response {
     } else {
         resp
     }
+}
+
+/// The keyboard focus ring every kit control draws around `rect` while it
+/// has focus, so a keyboard user can see where Tab took them.
+pub fn focus_ring(p: &egui::Painter, rect: Rect) {
+    p.rect_stroke(
+        rect.expand(2.0),
+        theme::RADIUS,
+        Stroke::new(1.5, theme::ACCENT_INK),
+        StrokeKind::Outside,
+    );
 }
 
 /// A [`ButtonKind::Primary`] button.

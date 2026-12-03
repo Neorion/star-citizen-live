@@ -13,7 +13,7 @@ pub mod text;
 pub mod toast;
 
 pub use badge::{badge, pill};
-pub use button::{button, ghost_button, primary_button, secondary_button, ButtonKind};
+pub use button::{button, focus_ring, ghost_button, primary_button, secondary_button, ButtonKind};
 pub use empty::empty_state;
 pub use log_view::{LogLevel, LogLine, LogView, LogViewState};
 pub use panel::{panel, panel_frame};

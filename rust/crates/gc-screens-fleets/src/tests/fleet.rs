@@ -193,7 +193,11 @@ fn create_then_add_bump_and_remove_ships() {
     assert_eq!(add["count"], 1);
     assert_eq!(add["type"], "Exploration");
 
-    h.get_by_label("+").click();
+    // The +/- buttons are named for screen readers, not just "+" (review
+    // finding 17, item 6).
+    assert!(h.query_by_label("+").is_none());
+    h.get_by_label("One fewer Test Scout");
+    h.get_by_label("One more Test Scout").click();
     settle(&mut h, "bump sent", |_| {
         sent(&fake, "POST", &format!("{P}/fleets/f2/ships")).len() == 2
     });

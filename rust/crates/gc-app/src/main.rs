@@ -16,6 +16,7 @@ use gc_app::self_check::{self, CliCommand};
 use gc_app::settings::{self, AppSettings};
 use gc_app::{overlay_view, App, Shell, ShellParts};
 use gc_screen::Prefs;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -52,6 +53,9 @@ fn main() -> eframe::Result {
     let prefs = Prefs::from_map(settings::load_prefs(&data_dir));
     let slot: Arc<Mutex<Option<Runtime>>> = Arc::new(Mutex::new(None));
     let slot_in = Arc::clone(&slot);
+    // Set by Settings > Game log > "Restart now".
+    let restart = Arc::new(AtomicBool::new(false));
+    let restart_in = Arc::clone(&restart);
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -99,6 +103,7 @@ fn main() -> eframe::Result {
                 overlay: Some(started.overlay),
             });
             shell.attach_voice(voice);
+            shell.attach_restart(restart_in);
             // Hide to tray where there is one; without it closing quits.
             let tray = if gc_app::tray::SUPPORTED {
                 let (tx, rx) = mpsc::channel();
@@ -139,6 +144,13 @@ fn main() -> eframe::Result {
         // The installer replaces this app's files; we exit right after.
         if let Err(e) = gc_update::launch_installer(&msi) {
             eprintln!("gc-app: {e}");
+        }
+    } else if restart.load(Ordering::Acquire) {
+        // After the services stopped, so the new copy finds the database
+        // and the ports free.
+        match gc_app::restart_command().and_then(|mut c| c.spawn()) {
+            Ok(_) => {}
+            Err(e) => eprintln!("gc-app: restart failed: {e}"),
         }
     }
     result

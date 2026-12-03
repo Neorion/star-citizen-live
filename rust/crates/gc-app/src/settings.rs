@@ -357,6 +357,22 @@ mod tests {
         assert_eq!(load_prefs(dir.path()), p);
     }
 
+    /// A saved overlay position survives a quit and a restart: it is
+    /// written, read back, and placed as the overlay window's position.
+    #[test]
+    fn a_moved_overlay_position_comes_back_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = AppSettings::default();
+        s.overlay.placement.pos = Some([640.0, 120.0]);
+        let w = Writer::spawn(dir.path().to_path_buf());
+        w.save_settings(&s);
+        drop(w);
+        let back = AppSettings::load(dir.path());
+        assert_eq!(back.overlay.placement.pos, Some([640.0, 120.0]));
+        let b = gc_overlay::viewport_builder(&back.overlay.placement);
+        assert_eq!(b.position, Some(egui::pos2(640.0, 120.0)));
+    }
+
     #[test]
     fn snapshot_interval_and_cap() {
         let s = SnapshotSettings {

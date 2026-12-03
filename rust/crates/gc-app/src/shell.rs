@@ -23,6 +23,7 @@ use gc_ui_kit::widgets::{self, Toasts};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
@@ -200,6 +201,10 @@ const VOICE_PANEL_WIDTH: f32 = 260.0;
 /// adds the auto-lock choice under it.
 const IDENTITY_SETTINGS: &str = "settings/identity";
 
+/// Said in Settings > Game log (and once as a toast) while a changed path
+/// waits for a restart.
+pub const LOG_PATH_RESTART: &str = "Saved. The app reads the new game log after a restart.";
+
 /// Toast shown once per version when an update is downloaded and verified.
 pub const UPDATE_READY_TOAST: &str = "Update ready, restart to install";
 
@@ -334,6 +339,11 @@ pub struct Shell {
     /// The window is closing for real (tray Quit, a quitting close, an
     /// update install): a close request is no longer turned into a hide.
     quitting: bool,
+    /// The game log path the running engine was started with; a different
+    /// saved path is used only after a restart.
+    log_path_in_use: Option<String>,
+    /// Set by "Restart now": the app starts itself again after it quits.
+    restart: Arc<AtomicBool>,
     /// When input last restarted the auto-lock countdown (`None`: not
     /// since the last unlock or lock).
     activity_sent: Option<Instant>,
@@ -362,6 +372,7 @@ impl Shell {
             .to_string();
         prefs.set("snapshotsDir", Value::String(snaps));
         let log_path_edit = p.settings.log_path.clone().unwrap_or_default();
+        let log_path_in_use = p.settings.log_path.clone();
         let update_feed_edit = p.settings.updates.feed_url.clone();
         let update_status = if p.settings.updates.enabled {
             gc_update::Status::Idle
@@ -424,6 +435,8 @@ impl Shell {
             tray: None,
             hidden: false,
             quitting: false,
+            log_path_in_use,
+            restart: Arc::new(AtomicBool::new(false)),
             activity_sent: None,
             voice: None,
             voice_refreshed: None,
@@ -457,6 +470,28 @@ impl Shell {
     pub fn quitting(&self) -> bool {
         self.quitting
     }
+    /// Share the flag "Restart now" sets, so the program can start itself
+    /// again once its services have stopped.
+    pub fn attach_restart(&mut self, flag: Arc<AtomicBool>) {
+        self.restart = flag;
+    }
+    /// The player asked for a restart (Settings > Game log).
+    pub fn restart_requested(&self) -> bool {
+        self.restart.load(Ordering::Acquire)
+    }
+    /// A saved game log path differs from the one in use, so it waits for
+    /// a restart.
+    pub fn log_path_needs_restart(&self) -> bool {
+        self.settings.log_path != self.log_path_in_use
+    }
+
+    /// Quit and start again (a changed game log path needs it).
+    fn restart_app(&mut self, ctx: &egui::Context) {
+        self.restart.store(true, Ordering::Release);
+        self.quitting = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.request_repaint();
+    }
     /// The in-game overlay setting (the tray's check item follows it).
     pub fn overlay_enabled(&self) -> bool {
         self.settings.overlay.enabled
@@ -485,6 +520,10 @@ impl Shell {
         }
         if self.hidden {
             self.drain_events();
+        }
+        if self.quitting && self.overlay_interactive {
+            // Quitting in edit mode keeps where the overlay was moved.
+            self.set_overlay_interactive(ctx, false);
         }
         if self.quitting {
             // Leave the voice room before the services stop.
@@ -1064,7 +1103,9 @@ impl Shell {
                 self.log_path_edit = paths[0].clone();
                 self.settings.log_path = Some(paths[0].clone());
                 self.save_settings();
-                self.toasts.info("Game log path applies at the next start");
+                if self.log_path_needs_restart() {
+                    self.toasts.info(LOG_PATH_RESTART);
+                }
             }
             ShellPick::CorpusDirs | ShellPick::CorpusFiles => {
                 let list = if which == ShellPick::CorpusDirs {
@@ -1088,12 +1129,30 @@ impl Shell {
         }
     }
 
+    /// Turn the overlay's edit mode on or off. Leaving edit mode, by any
+    /// route (the overlay's Done or Close, Settings, the tray, quitting),
+    /// saves where the overlay was moved to, so the next launch puts it
+    /// back there.
     fn set_overlay_interactive(&mut self, ctx: &egui::Context, on: bool) {
+        let leaving = self.overlay_interactive && !on;
         self.overlay_interactive = on;
-        if let Some(o) = &self.overlay {
-            o.lock().interactive = on;
-            ctx.send_viewport_cmd_to(overlay_id(), gc_overlay::passthrough_command(on));
-            ctx.request_repaint_of(overlay_id());
+        let Some(o) = &self.overlay else {
+            return;
+        };
+        let moved_to = {
+            let mut g = o.lock();
+            g.interactive = on;
+            g.outer_pos
+        };
+        ctx.send_viewport_cmd_to(overlay_id(), gc_overlay::passthrough_command(on));
+        ctx.request_repaint_of(overlay_id());
+        if leaving {
+            if let Some(p) = moved_to.filter(|p| p.iter().all(|n| n.is_finite())) {
+                if self.settings.overlay.placement.pos != Some(p) {
+                    self.settings.overlay.placement.pos = Some(p);
+                    self.save_settings();
+                }
+            }
         }
     }
 
@@ -1120,7 +1179,7 @@ impl Shell {
             return;
         };
         let gate = self.group_gate();
-        let (acts, pos) = {
+        let acts = {
             let mut g = o.lock();
             g.visible = self.settings.overlay.enabled;
             g.opacity = self.settings.overlay.opacity;
@@ -1139,17 +1198,11 @@ impl Shell {
             if redraw && g.visible {
                 ctx.request_repaint_of(overlay_id());
             }
-            (std::mem::take(&mut g.actions), g.outer_pos)
+            std::mem::take(&mut g.actions)
         };
         for a in acts {
             match a {
-                OverlayAction::Done => {
-                    self.set_overlay_interactive(ctx, false);
-                    if let Some(p) = pos {
-                        self.settings.overlay.placement.pos = Some(p);
-                        self.save_settings();
-                    }
-                }
+                OverlayAction::Done => self.set_overlay_interactive(ctx, false),
                 OverlayAction::Close => {
                     self.set_overlay_interactive(ctx, false);
                     self.settings.overlay.enabled = false;
@@ -1419,14 +1472,31 @@ impl Shell {
         let mut voice_action = None;
         let (screens, st) = (&mut self.screens, &mut self.st);
         let selected = self.selected.clone();
-        let mut back = false;
+        // Back from the keyboard: Alt+Left, or Escape when no text box,
+        // popup or the settings window wants it.
+        let mut back = !screens.stack.is_empty()
+            && !self.settings_open
+            && ui
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft));
+        if !back && !screens.stack.is_empty() && !self.settings_open {
+            let ctx = ui.ctx();
+            let free = ctx.memory(|m| m.focused().is_none()) && !ctx.any_popup_open();
+            back = free
+                && ui
+                    .ctx()
+                    .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        }
         let mut network_sub = self.network_sub.clone();
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((route, page)) = screens.stack.last_mut() {
                 let visible = shows(page.as_ref(), &st.gates);
                 // One Back per page: the page's own when it draws one.
                 if !(visible && page.draws_back()) {
-                    if widgets::ghost_button(ui, "Back").clicked() {
+                    if widgets::ghost_button(ui, "Back")
+                        .on_hover_text("Back (Esc or Alt+Left)")
+                        .clicked()
+                    {
                         back = true;
                     }
                     ui.add_space(4.0);
@@ -1805,9 +1875,11 @@ impl Shell {
             .color(theme::DIM),
         );
         ui.add_space(6.0);
-        ui.label("Release feed");
+        let feed_label = ui.label("Release feed");
         ui.horizontal(|ui| {
-            let r = ui.text_edit_singleline(&mut self.update_feed_edit);
+            let r = ui
+                .text_edit_singleline(&mut self.update_feed_edit)
+                .labelled_by(feed_label.id);
             if r.lost_focus() {
                 let v = self.update_feed_edit.trim().to_string();
                 if v == self.settings.updates.feed_url {
@@ -1884,22 +1956,38 @@ impl Shell {
 
     fn log_settings(&mut self, ui: &mut Ui) {
         widgets::section_label(ui, "Game log");
-        ui.label("Game.log path (empty: find it automatically)");
+        let path_label = ui.label("Game.log path (empty: find it automatically)");
         ui.horizontal(|ui| {
-            let r = ui.text_edit_singleline(&mut self.log_path_edit);
+            let r = ui
+                .text_edit_singleline(&mut self.log_path_edit)
+                .labelled_by(path_label.id);
             if r.lost_focus() {
                 let v = self.log_path_edit.trim();
                 let new = (!v.is_empty()).then(|| v.to_string());
                 if new != self.settings.log_path {
                     self.settings.log_path = new;
                     self.save_settings();
-                    self.toasts.info("Game log path applies at the next start");
+                    if self.log_path_needs_restart() {
+                        self.toasts.info(LOG_PATH_RESTART);
+                    }
                 }
             }
             if widgets::secondary_button(ui, "Choose file").clicked() {
                 self.shell_pick(ShellPick::LogPath, PickKind::File);
             }
         });
+        if self.log_path_needs_restart() {
+            // The engine follows one log for its lifetime; switching it
+            // live would touch history saving, so the change waits for a
+            // restart, and says so until then.
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(LOG_PATH_RESTART).color(theme::WARNING));
+                if widgets::primary_button(ui, "Restart now").clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.restart_app(&ctx);
+                }
+            });
+        }
         ui.add_space(8.0);
         widgets::section_label(ui, "Imported archives");
         let mut remove: Option<(bool, String)> = None;
@@ -1948,13 +2036,14 @@ impl Shell {
             .checkbox(&mut s.enabled, "Take snapshots automatically")
             .changed();
         ui.horizontal(|ui| {
-            ui.label("Every");
+            let l = ui.label("Every");
             changed |= ui
                 .add(
                     egui::DragValue::new(&mut s.interval_secs)
                         .range(2..=3600)
                         .suffix(" s"),
                 )
+                .labelled_by(l.id)
                 .changed();
         });
         changed |= ui
@@ -1962,13 +2051,14 @@ impl Shell {
             .changed();
         ui.add_enabled_ui(s.auto_purge, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Limit");
+                let l = ui.label("Limit");
                 changed |= ui
                     .add(
                         egui::DragValue::new(&mut s.max_mb)
                             .range(16..=65536)
                             .suffix(" MB"),
                     )
+                    .labelled_by(l.id)
                     .changed();
             });
         });
@@ -2025,15 +2115,11 @@ impl Shell {
             .small()
             .color(theme::DIM),
         );
-        ui.horizontal(|ui| {
-            ui.label("Opacity");
-            changed |= ui
-                .add(egui::Slider::new(
-                    &mut self.settings.overlay.opacity,
-                    0.2..=1.0,
-                ))
-                .changed();
-        });
+        // The slider's own text names both the slider and its number box
+        // for screen readers.
+        changed |= ui
+            .add(egui::Slider::new(&mut self.settings.overlay.opacity, 0.2..=1.0).text("Opacity"))
+            .changed();
         if widgets::secondary_button(ui, "Reset position").clicked() {
             let monitor = ctx.input(|i| i.viewport().monitor_size);
             let p = match monitor {

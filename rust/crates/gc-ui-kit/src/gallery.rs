@@ -170,8 +170,8 @@ fn overview(ui: &mut Ui, s: &mut GalleryState) {
             ui.add_space(8.0);
             widgets::panel(ui, "Settings form", |ui| {
                 ui.horizontal(|ui| {
-                    widgets::section_label(ui, "Handle");
-                    ui.text_edit_singleline(&mut s.name);
+                    let label = widgets::section_label(ui, "Handle");
+                    ui.text_edit_singleline(&mut s.name).labelled_by(label.id);
                 });
                 ui.checkbox(&mut s.notify, "Desktop notifications");
             });

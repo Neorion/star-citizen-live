@@ -353,6 +353,27 @@ impl<'a, R> DataTable<'a, R> {
                                 },
                             );
                         }
+                        // Screen readers announce the row by its cells;
+                        // Tab reaches it and Enter or Space selects it.
+                        // Built only when a screen reader is listening.
+                        resp.widget_info(|| {
+                            let name = self
+                                .columns
+                                .iter()
+                                .map(|c| (c.text)(row))
+                                .filter(|t| !t.trim().is_empty())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::Button,
+                                true,
+                                selected,
+                                &name,
+                            )
+                        });
+                        if resp.has_focus() {
+                            crate::widgets::focus_ring(ui.painter(), rect.shrink(2.0));
+                        }
                         if resp.clicked() {
                             state.selected = Some(data_idx);
                             out.clicked = Some(data_idx);

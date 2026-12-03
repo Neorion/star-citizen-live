@@ -62,6 +62,15 @@ pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers, ServerFeeds
     (r, obs, feeds)
 }
 
+/// The command that starts this program again with the arguments it was
+/// started with (Settings > Game log > "Restart now").
+pub fn restart_command() -> std::io::Result<std::process::Command> {
+    let exe = std::env::current_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(std::env::args_os().skip(1));
+    Ok(cmd)
+}
+
 /// The eframe app: one shell, drawn into the root viewport, and the tray
 /// icon where there is one.
 pub struct App {
@@ -87,5 +96,20 @@ impl eframe::App for App {
     /// window's panels paint over it.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn restart_runs_this_program_with_its_own_arguments() {
+        let cmd = super::restart_command().unwrap();
+        assert_eq!(
+            std::path::Path::new(cmd.get_program()),
+            std::env::current_exe().unwrap()
+        );
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_os_string()).collect();
+        let ours: Vec<_> = std::env::args_os().skip(1).collect();
+        assert_eq!(args, ours);
     }
 }

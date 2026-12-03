@@ -263,14 +263,14 @@ impl MiningScreen {
                     ui.end_row();
                 }
             });
-        ui.horizontal(|ui| {
-            ui.label("Safety margin");
-            ui.add(
-                egui::Slider::new(&mut self.state.margin, 0..=30)
-                    .step_by(5.0)
-                    .suffix(" %"),
-            );
-        });
+        // The slider's own text names the slider and its number box for
+        // screen readers.
+        ui.add(
+            egui::Slider::new(&mut self.state.margin, 0..=30)
+                .step_by(5.0)
+                .suffix(" %")
+                .text("Safety margin"),
+        );
         ui.horizontal(|ui| {
             ui.label("Several lasers");
             if chip(ui, "per-head", self.state.combine == Combine::PerHead)
@@ -341,13 +341,13 @@ impl MiningScreen {
                 .corner_radius(theme::RADIUS)
                 .inner_margin(8)
                 .show(ui, |ui| {
+                    let title = if many {
+                        format!("Laser {}", i + 1)
+                    } else {
+                        "Laser".to_string()
+                    };
                     ui.horizontal(|ui| {
-                        let title = if many {
-                            format!("Laser {}", i + 1)
-                        } else {
-                            "Laser".into()
-                        };
-                        ui.label(RichText::new(title).strong());
+                        let title_label = ui.label(RichText::new(&title).strong());
                         ui.label(RichText::new(format!("S{size}")).color(theme::MUTED));
                         let cur = r.laser(&m.head).map_or(m.head.as_str(), |h| short(&h.name));
                         egui::ComboBox::from_id_salt(("mining-head", i))
@@ -367,7 +367,9 @@ impl MiningScreen {
                                         changed = true;
                                     }
                                 }
-                            });
+                            })
+                            .response
+                            .labelled_by(title_label.id);
                     });
                     let Some(head) = r.laser(&m.head) else {
                         return;
@@ -420,6 +422,14 @@ impl MiningScreen {
                                             changed = true;
                                         }
                                     }
+                                })
+                                .response
+                                .widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::WidgetType::ComboBox,
+                                        true,
+                                        format!("{title} module slot {}", k + 1),
+                                    )
                                 });
                             if let Some(s) = slot.as_mut() {
                                 if let Some(x) = r.module(&s.id).filter(|x| x.active) {
