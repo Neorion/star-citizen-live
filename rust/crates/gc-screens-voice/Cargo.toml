@@ -1,0 +1,21 @@
+[package]
+name = "gc-screens-voice"
+description = "Group voice widgets: join button, active voice panel and voice settings, over a self-contained view model."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Renders the voice widgets to rust/docs/screenshots (needs a wgpu adapter;
+# off by default so `cargo test` stays headless-safe).
+snapshots = ["egui_kittest/wgpu", "egui_kittest/snapshot"]
+
+[dependencies]
+gc-ptt = { path = "../gc-ptt", features = ["egui"] }
+gc-ui-kit = { path = "../gc-ui-kit" }
+egui = "0.36"
+
+[dev-dependencies]
+egui_kittest = "0.36"

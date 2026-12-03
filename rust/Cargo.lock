@@ -1810,6 +1810,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gc-screens-voice"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "gc-ptt",
+ "gc-ui-kit",
+]
+
+[[package]]
 name = "gc-server"
 version = "0.1.0"
 dependencies = [
