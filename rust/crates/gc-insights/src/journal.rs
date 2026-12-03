@@ -4,17 +4,25 @@
 
 use serde::{de::DeserializeOwned, Serialize};
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct Journal {
     path: PathBuf,
+    /// The file is known to end with a newline (checked on the first
+    /// append; review finding 11).
+    tail_ok: Arc<AtomicBool>,
 }
 
 impl Journal {
     pub fn new(path: PathBuf) -> Self {
-        Journal { path }
+        Journal {
+            path,
+            tail_ok: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     pub fn exists(&self) -> bool {
@@ -59,9 +67,24 @@ impl Journal {
         line.push(b'\n');
         let mut f = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(&self.path)?;
-        f.write_all(&line)
+        if !self.tail_ok.load(Ordering::Acquire) {
+            // A crash mid-append leaves a line without its newline: start
+            // a new line so this entry is not glued to the broken one.
+            if f.seek(SeekFrom::End(0))? > 0 {
+                f.seek(SeekFrom::End(-1))?;
+                let mut last = [0u8; 1];
+                f.read_exact(&mut last)?;
+                if last[0] != b'\n' {
+                    line.insert(0, b'\n');
+                }
+            }
+        }
+        f.write_all(&line)?;
+        self.tail_ok.store(true, Ordering::Release);
+        Ok(())
     }
 
     /// Replace the file with exactly these entries (temp file + rename).
@@ -81,6 +104,39 @@ impl Journal {
             }
             f.flush()?;
         }
-        fs::rename(&tmp, &self.path)
+        fs::rename(&tmp, &self.path)?;
+        self.tail_ok.store(true, Ordering::Release);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Journal;
+    use serde_json::{json, Value};
+
+    /// Review finding 11: a crash mid-append leaves a line without its
+    /// newline. The next append must start a new line, or the next good
+    /// entry is glued to the broken one and lost on load.
+    #[test]
+    fn an_append_after_a_crash_mid_line_starts_on_a_new_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("j.jsonl");
+        std::fs::write(&path, "{\"n\":1}\n{\"n\":2,\"half").unwrap();
+        let j = Journal::new(path.clone());
+        j.append(&json!({"n": 3})).unwrap();
+        j.append(&json!({"n": 4})).unwrap();
+        let (got, _) = j.read::<Value>();
+        let ns: Vec<i64> = got.iter().filter_map(|v| v["n"].as_i64()).collect();
+        assert_eq!(ns, [1, 3, 4], "the broken line alone is dropped");
+        // A clean file gets no blank lines.
+        let clean = dir.path().join("c.jsonl");
+        let j = Journal::new(clean.clone());
+        j.append(&json!({"n": 1})).unwrap();
+        j.append(&json!({"n": 2})).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&clean).unwrap(),
+            "{\"n\":1}\n{\"n\":2}\n"
+        );
     }
 }
