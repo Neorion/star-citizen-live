@@ -183,12 +183,8 @@ impl Screen for GlobalChatDock {
         }
         let open = *self.open.get_or_insert_with(|| cx.prefs.bool(PREF_OPEN));
         let now = cx.now;
-        let (poller, every) = if open {
-            (&mut self.fast, DOCK_OPEN_EVERY)
-        } else {
-            (&mut self.slow, DOCK_COLLAPSED_EVERY)
-        };
-        let changed = util::tick(ui, poller, cx.remote, now, every);
+        let poller = if open { &mut self.fast } else { &mut self.slow };
+        let changed = util::tick(ui, poller, cx.remote, now);
         let answer = if changed {
             poller.value().cloned().filter(|_| poller.error().is_none())
         } else {
@@ -199,7 +195,7 @@ impl Screen for GlobalChatDock {
             self.take(cx, &v, open);
         }
         if !open {
-            self.settings.tick(cx.remote, now);
+            self.settings.tick(ui.ctx(), cx.remote, now);
         }
         if let Some((_, r)) = self.busy.poll() {
             match r {
@@ -269,6 +265,10 @@ impl Screen for GlobalChatDock {
                         .desired_width(ui.available_width() - 100.0),
                 );
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                // egui drops focus on Enter; keep the cursor for the next message.
+                if enter {
+                    r.request_focus();
+                }
                 let can = !self.draft.trim().is_empty() && !self.busy.is_busy();
                 let clicked = ui
                     .add_enabled_ui(can, |ui| primary_button(ui, "Send"))

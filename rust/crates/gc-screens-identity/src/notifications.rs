@@ -139,7 +139,7 @@ impl Screen for Bell {
         !g.offline
     }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        self.inbox.tick(cx.remote, cx.now);
+        self.inbox.tick(ui.ctx(), cx.remote, cx.now);
         let n = self.inbox.value().map(pending_count).unwrap_or(0);
         let label = if n > 0 {
             format!("Notifications ({n})")
@@ -230,7 +230,7 @@ impl Screen for BroadcastBanner {
         !g.offline
     }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        if self.pending.tick(cx.remote, cx.now) {
+        if self.pending.tick(ui.ctx(), cx.remote, cx.now) {
             if let Some(v) = self.pending.value().cloned() {
                 self.announce(&v, cx.actions);
             }
@@ -523,7 +523,7 @@ impl Screen for NotificationsPage {
         !g.offline
     }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        self.inbox.tick(cx.remote, cx.now);
+        self.inbox.tick(ui.ctx(), cx.remote, cx.now);
         for (then, r) in self.writes.drain() {
             match r {
                 Ok(_) => {

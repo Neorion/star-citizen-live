@@ -431,6 +431,45 @@ fn bell_shows_count_and_opens_the_page() {
         .any(|a| matches!(a, Action::Navigate(r) if r == "/notifications")));
 }
 
+/// egui's next scheduled redraw after the last frame.
+fn next_redraw<S>(h: &Harness<'static, St<S>>) -> Duration {
+    h.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay
+}
+
+/// Review finding 7: the bell and Network > Peers keep a redraw scheduled
+/// at their interval, so they refresh while nobody touches the window.
+#[test]
+fn bell_and_peers_schedule_their_next_refresh() {
+    let fake = FakeTransport::new();
+    fake.on(
+        &format!("GET {P}/inbox?scope=notifications&pending=1"),
+        200,
+        json!({ "pending": 1, "data": [] }),
+    );
+    let mut h = harness(Bell::new(), &fake, signed_in());
+    wait_label(&mut h, "Notifications (1)");
+    let d = next_redraw(&h);
+    assert!(d <= Duration::from_secs(10), "bell: next redraw {d:?}");
+
+    let fake = FakeTransport::new();
+    fake.on(
+        "GET /peers",
+        200,
+        json!({ "data": [ { "id": "p1", "address": "02aa@peer.example:7777", "label": "Alpha",
+                             "enabled": true, "shareLogs": false } ] }),
+    );
+    fake.on(
+        "GET /settings",
+        200,
+        json!({ "settings": {}, "editable": true, "runtime": {} }),
+    );
+    let mut h = harness(PeersView::new(), &fake, signed_in());
+    wait_label(&mut h, "Share logs Alpha");
+    h.step();
+    let d = next_redraw(&h);
+    assert!(d <= Duration::from_secs(5), "peers: next redraw {d:?}");
+}
+
 #[test]
 fn notifications_page_actions_post_the_right_routes() {
     let fake = FakeTransport::new();

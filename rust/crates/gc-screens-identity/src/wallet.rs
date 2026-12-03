@@ -558,13 +558,13 @@ impl Screen for WalletTab {
             }
         }
         if self.query.is_some() {
-            self.status.tick(cx.remote, cx.now);
-            self.summary.tick(cx.remote, cx.now);
-            self.receive.tick(cx.remote, cx.now);
-            self.txs.tick(cx.remote, cx.now);
+            self.status.tick(ui.ctx(), cx.remote, cx.now);
+            self.summary.tick(ui.ctx(), cx.remote, cx.now);
+            self.receive.tick(ui.ctx(), cx.remote, cx.now);
+            self.txs.tick(ui.ctx(), cx.remote, cx.now);
         }
-        self.escrow.tick(cx.remote, cx.now);
-        if self.groups.tick(cx.remote, cx.now) {
+        self.escrow.tick(ui.ctx(), cx.remote, cx.now);
+        if self.groups.tick(ui.ctx(), cx.remote, cx.now) {
             if let Some(v) = self.groups.value() {
                 for g in arr(gc_screen::data(v))
                     .iter()

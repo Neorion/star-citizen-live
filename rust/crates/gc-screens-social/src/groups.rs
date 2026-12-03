@@ -372,8 +372,8 @@ impl Screen for GroupsScreen {
         if self.reopen.check(ui.ctx()) {
             self.list.refresh();
         }
-        util::tick(ui, &mut self.list, cx.remote, cx.now, GROUPS_EVERY);
-        self.settings.tick(cx.remote, cx.now);
+        util::tick(ui, &mut self.list, cx.remote, cx.now);
+        self.settings.tick(ui.ctx(), cx.remote, cx.now);
         self.finish(cx);
 
         let groups = list(self.list.value()).to_vec();

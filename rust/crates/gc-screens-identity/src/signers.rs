@@ -120,7 +120,7 @@ impl LinkedSigners {
     /// Draw the section. Polls only while shown.
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         self.collect();
-        self.view.tick(cx.remote, cx.now);
+        self.view.tick(ui.ctx(), cx.remote, cx.now);
         if let Some(e) = self.view.error() {
             panel(ui, "Linked signers", |ui| {
                 warn(ui, &err_text(e));

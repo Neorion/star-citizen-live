@@ -101,8 +101,8 @@ impl Screen for DiscordSettings {
             self.catalog.refresh();
             self.settings.refresh();
         }
-        self.catalog.tick(cx.remote, cx.now);
-        self.settings.tick(cx.remote, cx.now);
+        self.catalog.tick(ui.ctx(), cx.remote, cx.now);
+        self.settings.tick(ui.ctx(), cx.remote, cx.now);
         if let Some((op, r)) = self.busy.poll() {
             match r {
                 Err(e) => self.flash.err(err_text(&e)),

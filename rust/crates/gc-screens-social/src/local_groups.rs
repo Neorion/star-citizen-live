@@ -65,7 +65,7 @@ impl LocalGroups {
         if self.reopen.check(ui.ctx()) {
             self.list.refresh();
         }
-        util::tick(ui, &mut self.list, cx.remote, cx.now, EVERY);
+        util::tick(ui, &mut self.list, cx.remote, cx.now);
         if let Some((op, res)) = self.busy.poll() {
             match res {
                 Err(e) => self.flash.err(err_text(&e)),

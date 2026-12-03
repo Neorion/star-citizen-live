@@ -184,6 +184,7 @@ impl GroupWallet {
     /// when the wallet itself should be re-read (JS `onRefresh` after a post).
     pub fn tick(
         &mut self,
+        ctx: &egui::Context,
         cx: &mut Cx<'_>,
         group_id: &str,
         wallet: Option<&Value>,
@@ -199,7 +200,7 @@ impl GroupWallet {
             ));
         }
         if let Some(poller) = &mut self.withdrawals {
-            poller.tick(cx.remote, cx.now);
+            poller.tick(ctx, cx.remote, cx.now);
         }
         let Some((op, res)) = self.busy.poll() else {
             return false;

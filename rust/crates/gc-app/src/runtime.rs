@@ -4,7 +4,8 @@
 //! Threads (none on the UI thread):
 //! - `gc-app-bus`: core bus -> overlay model, sidecar ingest, UI events.
 //! - `gc-app-sidecar`: starts the sidecar (can take seconds), then
-//!   health-checks it every [`HEALTH_EVERY`] and reports only changes.
+//!   health-checks it every [`HEALTH_EVERY`] and reports only changes; it
+//!   reports "down" after [`HEALTH_MISSES_BEFORE_DOWN`] misses in a row.
 //! - `gc-app-host`: carries out the shell's [`HostCmd`]s; anything that may
 //!   block (HTTP, dialogs, notifications) gets its own short thread.
 //!
@@ -34,6 +35,10 @@ use std::time::{Duration, Instant};
 
 /// Least time between two sidecar health checks.
 pub const HEALTH_EVERY: Duration = Duration::from_secs(5);
+/// Health checks missed in a row before the window hears "down" (and hides
+/// the Fabric tabs). Matches gc-bridge's `health_failures_before_restart`.
+/// A real exit, which gc-bridge reports itself, counts at once.
+pub const HEALTH_MISSES_BEFORE_DOWN: u32 = 3;
 /// How long the sidecar gets to stop before it is killed.
 pub const SIDECAR_STOP: Duration = Duration::from_millis(1500);
 /// The game counts as being played while a live log line arrived within
@@ -474,12 +479,56 @@ fn bus_loop(inner: &Inner, rx: Receiver<BusMessage>, local: &dyn LocalApi) {
     }
 }
 
+/// Turns health-check results into the changes the window is told about:
+/// "up" on the first answer after "down", "down" only after
+/// [`HEALTH_MISSES_BEFORE_DOWN`] misses in a row.
+#[derive(Debug, Default)]
+pub(crate) struct HealthTracker {
+    /// What the window was last told (`false` before the first answer).
+    reported_up: bool,
+    misses: u32,
+}
+
+impl HealthTracker {
+    /// The change to report for one check result, if any.
+    pub(crate) fn observe(&mut self, ok: bool) -> Option<bool> {
+        if ok {
+            self.misses = 0;
+            if self.reported_up {
+                return None;
+            }
+            self.reported_up = true;
+            return Some(true);
+        }
+        self.misses = self.misses.saturating_add(1);
+        if self.reported_up && self.misses >= HEALTH_MISSES_BEFORE_DOWN {
+            self.reported_up = false;
+            return Some(false);
+        }
+        None
+    }
+
+    /// gc-bridge reported the sidecar not running; the shell already
+    /// treats that as down, so the next good answer is reported as "up".
+    pub(crate) fn exited(&mut self) {
+        self.reported_up = false;
+    }
+}
+
 fn sidecar_loop(inner: &Arc<Inner>, cfg: SidecarConfig, stop: Receiver<()>) {
+    // Shared with the status callback; events are sent while it is held so
+    // the window sees them in the order the tracker decided them.
+    let health = Arc::new(Mutex::new(HealthTracker::default()));
     let status = {
         let i = Arc::clone(inner);
+        let health = Arc::clone(&health);
         move |m: BusMessage| {
             if i.overlay.apply(&m) {
                 (i.waker.overlay)();
+            }
+            let mut h = lock(&health);
+            if matches!(m, BusMessage::SidecarStatus { running: false, .. }) {
+                h.exited();
             }
             i.send(AppEvent::Bus(m));
         }
@@ -507,11 +556,15 @@ fn sidecar_loop(inner: &Arc<Inner>, cfg: SidecarConfig, stop: Receiver<()>) {
     *lock(&inner.sidecar) = Some(Arc::clone(&sc));
     drop(sc);
     inner.send(AppEvent::Sidecar(SidecarPhase::Running));
-    inner.send(AppEvent::Health(true));
+    {
+        let mut h = lock(&health);
+        if let Some(ok) = h.observe(true) {
+            inner.send(AppEvent::Health(ok));
+        }
+    }
     if let Some((key, nickname)) = lock(&inner.pending_key).take() {
         unlock_now(inner, key, nickname);
     }
-    let mut healthy = true;
     let mut last = Instant::now();
     loop {
         match stop.recv_timeout(HEALTH_EVERY.saturating_sub(last.elapsed())) {
@@ -528,9 +581,11 @@ fn sidecar_loop(inner: &Arc<Inner>, cfg: SidecarConfig, stop: Receiver<()>) {
         let token = sc.token().to_string();
         drop(sc);
         let ok = client.health().map(|h| h.ok).unwrap_or(false);
-        if ok != healthy {
-            healthy = ok;
-            inner.send(AppEvent::Health(ok));
+        {
+            let mut h = lock(&health);
+            if let Some(change) = h.observe(ok) {
+                inner.send(AppEvent::Health(change));
+            }
         }
         if ok && now_url != url {
             url = now_url;
@@ -883,3 +938,37 @@ fn set_start_with_windows(on: bool) {
 
 #[cfg(not(windows))]
 fn set_start_with_windows(_on: bool) {}
+
+#[cfg(test)]
+mod tests {
+    use super::{HealthTracker, HEALTH_MISSES_BEFORE_DOWN};
+
+    /// Review finding 2: one or two slow health answers change nothing;
+    /// the window hears "down" only after the misses in a row.
+    #[test]
+    fn health_down_only_after_misses_in_a_row() {
+        assert_eq!(HEALTH_MISSES_BEFORE_DOWN, 3);
+        let mut t = HealthTracker::default();
+        assert_eq!(t.observe(true), Some(true), "first answer is reported");
+        assert_eq!(t.observe(false), None, "one miss keeps the tabs");
+        assert_eq!(t.observe(false), None, "two misses keep the tabs");
+        assert_eq!(t.observe(true), None, "an answer resets the count");
+        assert_eq!(t.observe(false), None);
+        assert_eq!(t.observe(false), None);
+        assert_eq!(t.observe(false), Some(false), "three misses: down");
+        assert_eq!(t.observe(false), None, "reported once");
+        assert_eq!(t.observe(true), Some(true), "back up");
+        assert_eq!(t.observe(true), None);
+    }
+
+    /// A real exit reported by gc-bridge counts at once (the shell already
+    /// hides the tabs then), so the next good answer must report "up".
+    #[test]
+    fn health_reports_up_after_a_reported_exit() {
+        let mut t = HealthTracker::default();
+        assert_eq!(t.observe(true), Some(true));
+        t.exited();
+        assert_eq!(t.observe(false), None, "already down, not repeated");
+        assert_eq!(t.observe(true), Some(true));
+    }
+}

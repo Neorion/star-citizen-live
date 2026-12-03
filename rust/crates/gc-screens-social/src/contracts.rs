@@ -922,10 +922,10 @@ impl Screen for ContractsScreen {
             self.refresh();
         }
         let now = cx.now;
-        util::tick(ui, &mut self.missions, cx.remote, now, CONTRACTS_EVERY);
-        self.groups.tick(cx.remote, now);
-        self.applications.tick(cx.remote, now);
-        self.claims.tick(cx.remote, now);
+        util::tick(ui, &mut self.missions, cx.remote, now);
+        self.groups.tick(ui.ctx(), cx.remote, now);
+        self.applications.tick(ui.ctx(), cx.remote, now);
+        self.claims.tick(ui.ctx(), cx.remote, now);
         if self.engine.finish(ui, cx) {
             if matches!(
                 self.engine.flash.notice.as_deref(),
@@ -1080,14 +1080,14 @@ impl Screen for ContractPage {
             self.refresh();
         }
         let now = cx.now;
-        util::tick(ui, &mut self.mission, cx.remote, now, CONTRACTS_EVERY);
+        util::tick(ui, &mut self.mission, cx.remote, now);
         for p in [
             &mut self.applications,
             &mut self.claims,
             &mut self.events,
             &mut self.groups,
         ] {
-            p.tick(cx.remote, now);
+            p.tick(ui.ctx(), cx.remote, now);
         }
         if self.engine.finish(ui, cx) {
             self.refresh();

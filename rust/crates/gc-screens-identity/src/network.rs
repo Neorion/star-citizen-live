@@ -90,8 +90,8 @@ impl Screen for PeersView {
         !g.offline
     }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        self.peers.tick(cx.remote, cx.now);
-        self.settings.tick(cx.remote, cx.now);
+        self.peers.tick(ui.ctx(), cx.remote, cx.now);
+        self.settings.tick(ui.ctx(), cx.remote, cx.now);
         for (tag, r) in self.writes.drain() {
             match r {
                 Ok(_) => {
@@ -296,7 +296,7 @@ impl Screen for MessagesView {
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let path = self.path();
         self.poll.set_path(path);
-        self.poll.tick(cx.remote, cx.now);
+        self.poll.tick(ui.ctx(), cx.remote, cx.now);
         for (_, r) in self.writes.drain() {
             match r {
                 Ok(_) => {

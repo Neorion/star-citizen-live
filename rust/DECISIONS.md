@@ -527,3 +527,28 @@ Newest first. "Open" items wait for Neo.
     `gc-store` test `finish_session_waits_for_the_pilot_and_writes_once`.
     Four existing gc-core tests now expect the live log's session only
     once it is finished (`live_reference_counts`).
+- Finding 2 (2026-12-03, fix-ui): the window now hears "sidecar down" only
+  after 3 missed health checks in a row (`HEALTH_MISSES_BEFORE_DOWN`, same
+  as gc-bridge's restart threshold), so one slow answer no longer hides the
+  Fabric tabs. An exit gc-bridge reports itself still counts at once. When a
+  gate hides the player's tab, the shell parks that tab with its open pages
+  and returns the player to it when it shows again, unless they navigated
+  meanwhile. Verified by `health_down_only_after_misses_in_a_row`,
+  `health_reports_up_after_a_reported_exit` and
+  `sidecar_outage_returns_player_to_their_tab_and_page`.
+- Finding 7 (2026-12-03, fix-ui): `Poller::tick` now takes the egui
+  context and schedules one redraw for when it is next due (one interval
+  on while a request is out, never under 250 ms), so every shown sidecar
+  screen refreshes while the window is untouched. Nothing is scheduled once
+  a screen is no longer drawn, so an idle window with no sidecar screens
+  stays asleep. The signature change makes every caller schedule; the
+  social helper `util::tick` no longer adds its own. Verified by
+  `poller_schedules_its_next_redraw` and
+  `bell_and_peers_schedule_their_next_refresh`; idle CPU impact inferred
+  (at most one frame per shown poller interval, the shortest being 2 s).
+- Finding 8 (2026-12-03, fix-ui): the Chat tab's message box (global and
+  group channels share it) and the global chat dock ask for keyboard focus
+  again after Enter, since egui drops it on Enter. The onboarding and ledger
+  fields that also submit on Enter are forms, not chat, and are unchanged.
+  Verified by `chat_box_keeps_focus_after_enter` (also sends a second
+  message with no click) and `dock_box_keeps_focus_after_enter`.

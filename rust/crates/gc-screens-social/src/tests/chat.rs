@@ -286,3 +286,71 @@ fn dock_draws_nothing_on_the_chat_tab() {
     assert!(!has_label(&h, "Global chat (2)"));
     assert!(!has_label(&h, "Global chat"));
 }
+
+/// Type into the one message box and press Enter, as a player would.
+fn type_and_enter<S>(h: &mut H<S>, text: &str) {
+    h.get_by_role(egui::accesskit::Role::TextInput)
+        .type_text(text);
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+}
+
+/// The message box holds keyboard focus.
+fn box_focused<S>(h: &H<S>) -> bool {
+    h.get_by_role(egui::accesskit::Role::TextInput).is_focused()
+}
+
+/// Review finding 8: after Enter sends a message the box keeps the cursor,
+/// so the next message can be typed straight away.
+#[test]
+fn chat_box_keeps_focus_after_enter() {
+    let fake = chat_fake();
+    let mut h = harness(ChatScreen::new(), &fake);
+    settle(&mut h, "messages", |h| has_label(h, "o7 pilots"));
+    h.get_by_role(egui::accesskit::Role::TextInput).focus();
+    h.run_steps(1);
+    type_and_enter(&mut h, "hello");
+    settle(&mut h, "first send", |_| {
+        sent(&fake, "POST", &format!("{P}/chat/messages")).len() == 1
+    });
+    settle(&mut h, "draft cleared", |h| {
+        h.state().screen.draft.is_empty()
+    });
+    assert!(box_focused(&h), "message box lost focus after Enter");
+
+    // No click in between: the second message goes out too.
+    type_and_enter(&mut h, "again");
+    settle(&mut h, "second send", |_| {
+        sent(&fake, "POST", &format!("{P}/chat/messages")).len() == 2
+    });
+    let posts = sent(&fake, "POST", &format!("{P}/chat/messages"));
+    assert_eq!(
+        posts[1].1,
+        Some(json!({"channel": "global", "body": "again"}))
+    );
+}
+
+/// The same for the global chat dock.
+#[test]
+fn dock_box_keeps_focus_after_enter() {
+    let fake = dock_fake(&[("g1", pk('b'))]);
+    fake.on(
+        &format!("POST {P}/chat/messages"),
+        200,
+        json!({"type": "ChatMessage", "data": {"id": "g2"}}),
+    );
+    let mut dock = GlobalChatDock::new();
+    dock.bootstrapped = true;
+    let mut h = harness(dock, &fake);
+    settle(&mut h, "dock button", |h| has_label(h, "Global chat (1)"));
+    h.get_by_label("Global chat (1)").click();
+    settle(&mut h, "dock open", |h| has_label(h, "msg g1"));
+    h.get_by_role(egui::accesskit::Role::TextInput).focus();
+    h.run_steps(1);
+    type_and_enter(&mut h, "hello");
+    settle(&mut h, "send", |_| {
+        sent(&fake, "POST", &format!("{P}/chat/messages")).len() == 1
+    });
+    assert!(box_focused(&h), "dock box lost focus after Enter");
+}

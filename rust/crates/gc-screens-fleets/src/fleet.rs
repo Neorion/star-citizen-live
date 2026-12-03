@@ -1247,8 +1247,8 @@ impl Screen for FleetScreen {
         let fabric = cx.gates.allows(ScreenClass::Fabric);
         if fabric {
             self.groups.ensure(cx.remote, &p("/groups"));
-            self.presence.tick(cx.remote, cx.now);
-            self.presence_roster.tick(cx.remote, cx.now);
+            self.presence.tick(ui.ctx(), cx.remote, cx.now);
+            self.presence_roster.tick(ui.ctx(), cx.remote, cx.now);
         }
         self.list.poll();
         self.samples.poll();

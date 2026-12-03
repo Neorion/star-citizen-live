@@ -325,7 +325,7 @@ impl FilesScreen {
 
     /// Collect answers that arrived since the last frame.
     fn pump(&mut self, ui: &Ui, cx: &mut Cx<'_>) {
-        if self.list.tick(cx.remote, cx.now) {
+        if self.list.tick(ui.ctx(), cx.remote, cx.now) {
             self.list_waiting = false;
             if let Some(e) = self.list.error() {
                 self.flash.err(err_text(e));

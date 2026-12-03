@@ -64,7 +64,7 @@ impl Screen for IdentityChip {
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let signed = cx.gates.identity.clone();
         if signed.is_some() && fabric_ok(cx.gates) {
-            self.presence.tick(cx.remote, cx.now);
+            self.presence.tick(ui.ctx(), cx.remote, cx.now);
         }
         let pres = self
             .presence
@@ -233,7 +233,7 @@ impl Screen for SyncPill {
         !g.offline
     }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        self.poll.tick(cx.remote, cx.now);
+        self.poll.tick(ui.ctx(), cx.remote, cx.now);
         for (_, r) in self.writes.drain() {
             match r {
                 Ok(_) => {
@@ -765,7 +765,7 @@ impl AccountPage {
         }
         self.signers.show(ui, cx);
         ui.add_space(8.0);
-        self.cluster.tick(cx.remote, cx.now);
+        self.cluster.tick(ui.ctx(), cx.remote, cx.now);
         let snap = self
             .cluster
             .value()
@@ -857,7 +857,7 @@ impl AccountPage {
             }
         }
         if cx.gates.signed_in() {
-            self.claim.tick(cx.remote, cx.now);
+            self.claim.tick(ui.ctx(), cx.remote, cx.now);
         }
         let busy = self.writes.busy();
         panel(ui, "Profile", |ui| {
@@ -924,7 +924,7 @@ impl AccountPage {
             }
         });
         ui.add_space(8.0);
-        self.presence.tick(cx.remote, cx.now);
+        self.presence.tick(ui.ctx(), cx.remote, cx.now);
         let pd = self
             .presence
             .value()
@@ -1045,7 +1045,7 @@ impl Screen for AccountPage {
             }
         }
         if cx.gates.sidecar_up {
-            self.settings.tick(cx.remote, cx.now);
+            self.settings.tick(ui.ctx(), cx.remote, cx.now);
         }
         let mut sel = self.section;
         tab_bar(
