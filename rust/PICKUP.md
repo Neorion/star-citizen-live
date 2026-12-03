@@ -55,7 +55,8 @@ These rules are not optional:
 | 3 | Windows installer, updater, speed test, UI polish | Done, with open decisions below. Installer passes install, upgrade and uninstall on a Windows runner (verified, CI run 46882270439). Speed targets met on a Windows runner with a 4 GiB (gibibyte) archive (verified). Updater built, off, refuses every update until a real key exists (verified by test) |
 | Sync | Upstream `feature/passport` (Passport v2, Node 26.13.0) | Done 2026-12-03: sidecar identity routes, linked signers, group wallet, sealed files, installer and CI on Node 26 (verified locally on macOS: 581 Rust tests, 13 sidecar tests, self-check; Windows CI and the MSI install test on Node 26 passed too, CI run 47008581836 on `c11ab59`, verified) |
 | Fixes | Review findings 1 to 8 | Done 2026-12-03, merged at `3f1bc27`: every fix has a test that failed before it (verified); CI run 47037113073 passed every job on Windows, Linux and macOS, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 628 and 522 ms, 57 MB, idle CPU 0.03 %) (verified). See "Review fix round" below |
-| Next | Measure on Neo's PC; the review's low findings 9 to 17; Electron gaps (voice, tray, group overlay, auto-lock) | See `docs/review-2026-12-03/README.md` and the open decisions below |
+| Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
+| Next | The review's low findings 9 to 17; group voice and push-to-talk; features from other branches (stability tracking first) | Neo tried the fixed build on SNOWFLAKE on 2026-12-03 and said performance is great (his words; the measurement scripts' numbers were not shared) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
 and macOS on every push under `rust/`, plus the speed test, the Windows
@@ -263,6 +264,34 @@ What the round changed that the next agent must know:
 - `sync.py check-patches` reports `0001-functions-androidRelaySettings.js.patch`
   stale since the passport merge; the only difference is the "commits that
   shaped it" header line, not the patch itself (verified). Left as is.
+
+## Parity round (2026-12-03)
+
+Neo asked for these three after trying the build on SNOWFLAKE. Notes per
+feature are in `DECISIONS.md` under "Parity round (2026-12-03)". CI run
+47053823052 on `43b80f7` passed every job on Windows, Linux and macOS
+(verified); the tray code compiles on Windows and macOS there.
+
+- **Group overlay:** Settings > Overlay > Shows: My stats (default), Primary
+  group, or Both. Group name, members online first with ship and location,
+  and a voice line. Polls `GET …/overlay/primary-group` every 2.5 s only
+  while the overlay is visible, the group view is chosen, the sidecar is up
+  and an identity is unlocked. Reaches the sidecar through gc-bridge, not
+  the web port. Tests verified; not yet run against a real group (inferred).
+  Screenshots 14b, 14c, 14d are headless renders. Not ported: the owner-only
+  composition summary and mini map.
+- **System tray:** Windows and macOS only (`tray-icon` 0.28 with `muda`,
+  and `image`). Closing the window hides to the tray by default; Settings >
+  General > "Closing the window quits the app" turns that off. Menu: Show
+  GoonCitizen, Overlay, Quit. Linux has no tray: closing quits. No
+  open-at-login entry. Tests verified; that a hidden window stays idle is
+  inferred from eframe's source, not measured. On macOS, toggling the
+  overlay from the tray while hidden applies when the window is shown again.
+- **Identity auto-lock:** Settings > Identity & presence > "Auto-lock after
+  idle", default 30 minutes, Off allowed. Differs from Electron: Electron
+  counts from unlock or the last signing use; Rust counts from unlock or the
+  last key, click, scroll or touch in the app (mouse movement doesn't
+  count) and may lock up to 10 s early. Tests verified.
 
 ## Open decisions (need Neo)
 
