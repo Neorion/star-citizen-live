@@ -5,8 +5,9 @@ You are picking up the Rust rebuild of the GoonCitizen desktop app on the
 [`README.md`](README.md) for the picture, then [`DECISIONS.md`](DECISIONS.md)
 before you change anything shared. State as of 2026-12-03: the
 `feature/passport` sync is merged (see "Bringing in upstream features"),
-and an independent review with options is in
-[`docs/review-2026-12-03/`](docs/review-2026-12-03/README.md).
+an independent review with options is in
+[`docs/review-2026-12-03/`](docs/review-2026-12-03/README.md), and the
+review's findings 1 to 8 are fixed (see "Review fix round" below).
 
 Labels used below: **verified** means a test or a run showed it;
 **inferred** means read from code or estimated, not run.
@@ -52,8 +53,9 @@ These rules are not optional:
 | 1 | Log parser, log follower, SQLite history, design kit | Done: reproduces the Electron app's history exactly on the golden files (verified) |
 | 2 | App window, every screen, overlay, capture, sidecar bridge, local web server, sidecar mode in the JS | Done: every screen ported including Passport, Fabric, map, deaths, ledger, fleets, files (verified by tests and 30 screenshots) |
 | 3 | Windows installer, updater, speed test, UI polish | Done, with open decisions below. Installer passes install, upgrade and uninstall on a Windows runner (verified, CI run 46882270439). Speed targets met on a Windows runner with a 4 GiB (gibibyte) archive (verified). Updater built, off, refuses every update until a real key exists (verified by test) |
-| Sync | Upstream `feature/passport` (Passport v2, Node 26.13.0) | Done 2026-12-03: sidecar identity routes, linked signers, group wallet, sealed files, installer and CI on Node 26 (verified locally on macOS: 581 Rust tests, 13 sidecar tests, self-check; Windows CI and the MSI test on Node 26 not yet seen) |
-| Next | Fix round from the review (findings 1 to 8); measure on Neo's PC | See `docs/review-2026-12-03/README.md` and the open decisions below |
+| Sync | Upstream `feature/passport` (Passport v2, Node 26.13.0) | Done 2026-12-03: sidecar identity routes, linked signers, group wallet, sealed files, installer and CI on Node 26 (verified locally on macOS: 581 Rust tests, 13 sidecar tests, self-check; Windows CI and the MSI install test on Node 26 passed too, CI run 47008581836 on `c11ab59`, verified) |
+| Fixes | Review findings 1 to 8 | Done 2026-12-03, merged at `3f1bc27`: every fix has a test that failed before it (verified); CI run 47037113073 passed every job on Windows, Linux and macOS, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 628 and 522 ms, 57 MB, idle CPU 0.03 %) (verified). See "Review fix round" below |
+| Next | Measure on Neo's PC; the review's low findings 9 to 17; Electron gaps (voice, tray, group overlay, auto-lock) | See `docs/review-2026-12-03/README.md` and the open decisions below |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
 and macOS on every push under `rust/`, plus the speed test, the Windows
@@ -68,6 +70,9 @@ Last CI results (verified, re-checked 2026-12-02 by the next agent):
   Windows tests have passed on every run since.
 - `4edd6b1` and `0921935`: everything passed on Windows and Linux, including
   the MSI install test and both speed tests.
+- `c11ab59` (after the passport sync, Node 26.13.0): every job passed on
+  Windows, Linux and macOS, including the MSI install test, which ran the
+  bundled Node 26.13.0 and the sidecar (verified, run 47008581836).
 - macOS was **cancelled on the last four runs** because GitHub had no macOS
   runner free ("job was not acquired by Runner"), not because of a code
   failure. The last macOS pass is older. Agents cannot re-run a job from
@@ -224,6 +229,41 @@ What the runs found:
   with `npm ci` (verified with npm 11.20 on Node 26).
   - The parser is unchanged (verified: golden files identical).
 
+## Review fix round (2026-12-03)
+
+Three agents fixed findings 1 to 8 in parallel, each on its own branch,
+merged into `rust-rebuild` at `3f1bc27`. Details per finding are in
+`DECISIONS.md` under "Review fix round (2026-12-03)".
+
+| # | Fix | Proof |
+|---|---|---|
+| 1 | A log just moved into `logbackups` is marked read only after a clean finish; an interrupted or failed finish resumes. Also fixed: after a stop between batches, the saved position could skip up to 64 KiB of unstored lines | Tests store 2,354 of 2,354 lines (254 and 104 before) and 2,350 of 2,350 mid-archive (1,760 before) (verified) |
+| 2 | The window treats the sidecar as down only after 3 missed health checks in a row (a real exit still counts at once), and returns the player to their tab and page when it is back | Shell and runtime tests, the outage test failed before (verified) |
+| 3 | Node starts on port 0; the bridge sends nothing until the child prints its own port, then only to that port; new port on every restart; the web server follows the live port | Squatter tests leaked the token and key before the fix (verified). The real relay on port 0, started from the installed MSI on Windows, answered healthy (verified, CI run 47037113073) |
+| 4 | The web port first blocked identity, delegation, peer-session, Bitcoin send and withdrawal-signature routes, then moved to an allowlist of 116 route patterns; everything else gets 404 | Both tests failed before (verified) |
+| 5 | The list of moved logs already read lives in SQLite (schema version 2), saved with the rows; an old `live-log.json` is imported once | Double-count tests failed before (26 lines for 20, 45 for 31) (verified) |
+| 6 | The live log's session row is saved when the file is finished, or at close once the pilot is known, so it is no longer filed under "unknown" | Test saved two sessions under "unknown" before (verified) |
+| 7 | Pollers schedule their own next redraw (at most one frame per poll interval, shortest 2 s), so the bell, banner, Peers, Messages, Wallet, presence and Files refresh while idle | Tests reported "never" before (verified). Idle CPU with a real window not measured yet (inferred low) |
+| 8 | Chat and the global chat dock keep keyboard focus after Enter | Tests (verified) |
+
+What the round changed that the next agent must know:
+
+- **Web dashboard loses some actions** through the local web port
+  (inferred from source, no browser run): signing group withdrawals, Hub
+  wallet send, data-sync status, approving linked-signer requests, and
+  Passport sign-in at `/sessions`. The Rust screens are not affected; they
+  talk to the sidecar directly (verified).
+- **Passport pairing through the loopback delegate on port 3041 is
+  blocked.** Kept blocked until someone checks that route's own caller
+  check in `@fabric/http`; reopening it is a decision for Neo.
+- **The database is now schema version 2.** An older build of the Rust app
+  refuses it (inferred).
+- **A moved log that stays unreadable now holds live history back** until
+  the retry gives up and reports it in `historySync.error` (inferred).
+- `sync.py check-patches` reports `0001-functions-androidRelaySettings.js.patch`
+  stale since the passport merge; the only difference is the "commits that
+  shaped it" header line, not the patch itself (verified). Left as is.
+
 ## Open decisions (need Neo)
 
 Each has options and a recommendation in
@@ -266,9 +306,8 @@ taken on 2026-12-03: yes.)
     page has the new withdrawal panel (`gc_screens_social::group_wallet`).
   - Settings still writes `fabricShareEncoding`, which upstream removed.
   - Invitation QR code and per-app account-sync rows are not ported.
-  - Group withdrawal signing (`POST …/withdrawals/:id/signatures`) is
-    still forwarded from the web port, as upstream serves it on loopback;
-    review it with finding 4 of the review.
+  - Group withdrawal signing (`POST …/withdrawals/:id/signatures`) is no
+    longer forwarded from the web port (review finding 4, verified by test).
   - The sync report's "removed route" rows for group withdrawals and RSI
     citizens were false alarms (both still exist, verified by reading and
     by running `rsiService`).
@@ -289,8 +328,8 @@ taken on 2026-12-03: yes.)
   differences from the JS, recorded as items 8 and 9.
 - Map is hidden when the sidecar is off (it needs the sidecar's data).
 
-Suggested order: watch the first CI run on Node 26 (MSI test); then the
-review's fix round (findings 1 to 8, about a week); then the decisions Neo
+Suggested order: Neo's slow-PC measurement
+(decision 2); then the review's lows 9 to 17 beside the decisions Neo
 takes. WiX 6 can go any time; it needs only the CI runner.
 
 ## Where the history is

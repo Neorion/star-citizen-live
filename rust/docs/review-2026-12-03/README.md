@@ -60,6 +60,28 @@ agent.
 | 16 | Low | If the installed app folder is missing, the app searches parent folders and could run a planted `scripts/node.js` from the drive root | Inferred | In an installed build, accept only the app's own folder | S |
 | 17 | Low | Smaller screen issues: the overlay can forget a moved position; a new log path needs an unexplained restart; keyboard and screen-reader gaps; a stale answer can show briefly after a filter change; two large uploads can stall sidecar screens | Mixed, see report | See `screens-and-decisions.md` | S each |
 
+### Fix round status (2026-12-03)
+
+Neo chose option A. Findings 1 to 8 are fixed and merged into
+`rust-rebuild` at `3f1bc27`. Each fix has a test that failed before it
+(verified). CI run 47037113073 passed every job on Windows, Linux and
+macOS, including the MSI install and self-check and the 4 GiB speed test
+(verified).
+
+| # | Status | Still inferred |
+|---|---|---|
+| 1 | Fixed; a second loss found and fixed too (up to 64 KiB skipped after a stop between batches) | None |
+| 2 | Fixed: 3 misses in a row before "down"; player returned to their tab and page | Behaviour on the slow PC itself |
+| 3 | Fixed: port 0, port read from the child's own output, new port per restart; the installed sidecar answered healthy on Windows CI | None |
+| 4 | Fixed: risky routes blocked, then a 116-pattern allowlist | What the web dashboard loses (listed in `PICKUP.md`) |
+| 5 | Fixed: kept in SQLite, schema version 2 | An older build refuses the new database |
+| 6 | Fixed | None |
+| 7 | Fixed: pollers schedule their own redraw | Idle CPU with a real window |
+| 8 | Fixed | None |
+
+Findings 9 to 17 are open. Finding 14 needs a change to `master`, which is
+Neo's call.
+
 ### Options for the fixes
 
 | Option | What it means | Trade-off |
