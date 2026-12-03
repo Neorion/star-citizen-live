@@ -13,6 +13,8 @@ str0m = { version = "0.26", default-features = false, features = ["rust-crypto"]
 
 [dev-dependencies]
 serde_json.workspace = true
+# Real Opus frames for the Chrome interop test (already built for gc-audio).
+opus = "0.4.0"
 
 # str0m's pure-Rust crypto backend still builds aws-lc (C, static) for
 # certificate generation (dimpl's rcgen feature). On Windows x64 aws-lc needs

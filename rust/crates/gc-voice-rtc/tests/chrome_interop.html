@@ -1,0 +1,112 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>gc-voice-rtc Chrome interop</title>
+<script>
+// One Electron-style VoiceMesh peer (functions/groupVoiceRtc.js), reduced to
+// a single remote: same RTCPeerConnection calls, same signal JSON
+// ({type:"sdp",sdp:desc} / {type:"ice",candidate}) serialized with
+// JSON.stringify (so toJSON), same offer rule. Signals go through the test
+// server like the sidecar's /voice/signal and /voice/signals routes.
+'use strict';
+const q = new URLSearchParams(location.search);
+const me = { webrtcPeerId: q.get('me'), joinedAt: Number(q.get('meJoined')) };
+const remote = { webrtcPeerId: q.get('peer'), joinedAt: Number(q.get('peerJoined')) };
+const source = q.get('source'); // 'mic' (getUserMedia fake device) or 'osc' (no getUserMedia)
+
+function shouldOffer (local, other) { // groupVoice.shouldOffer
+  if (local.joinedAt !== other.joinedAt) return local.joinedAt < other.joinedAt;
+  return String(local.webrtcPeerId) < String(other.webrtcPeerId);
+}
+function post (path, obj) {
+  return fetch(path, { method: 'POST', body: JSON.stringify(obj) }).catch(() => {});
+}
+function log (m) { return post('/log', { m: String(m) }); }
+function sendSignal (toPeerId, signal) { return post('/signal', { toPeerId, signal }); }
+
+async function localStream () {
+  if (source === 'mic') return navigator.mediaDevices.getUserMedia({ audio: true });
+  const ctx = new AudioContext();
+  const osc = ctx.createOscillator();
+  osc.frequency.value = 440;
+  const dst = ctx.createMediaStreamDestination();
+  osc.connect(dst);
+  osc.start();
+  ctx.resume().catch(() => {});
+  return dst.stream;
+}
+
+async function main () {
+  const stream = await localStream();
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  pc.onicecandidate = (ev) => {
+    if (!ev || !ev.candidate) return;
+    sendSignal(remote.webrtcPeerId, { type: 'ice', candidate: ev.candidate });
+  };
+  pc.ontrack = (ev) => { // VoiceMesh plays each remote stream in an <audio>
+    const remoteStream = ev && ev.streams && ev.streams[0];
+    if (!remoteStream) { log('ontrack without a stream'); return; }
+    const audio = document.createElement('audio');
+    audio.autoplay = true;
+    audio.playsInline = true;
+    audio.srcObject = remoteStream;
+    document.body.appendChild(audio);
+  };
+  for (const track of stream.getAudioTracks()) pc.addTrack(track, stream);
+  if (shouldOffer(me, remote)) {
+    const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+    await pc.setLocalDescription(offer);
+    sendSignal(remote.webrtcPeerId, { type: 'sdp', sdp: pc.localDescription });
+  }
+
+  async function handleSignal (signal) { // VoiceMesh.handleSignal
+    if (signal.type === 'sdp' && signal.sdp) {
+      const desc = signal.sdp;
+      await pc.setRemoteDescription(desc);
+      if (desc.type === 'offer') {
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        sendSignal(remote.webrtcPeerId, { type: 'sdp', sdp: pc.localDescription });
+      }
+      return;
+    }
+    if (signal.type === 'ice' && signal.candidate) {
+      try { await pc.addIceCandidate(signal.candidate); } catch (e) { log('addIceCandidate: ' + e); }
+    }
+  }
+
+  // Signals in order, one at a time (the sidecar poller does the same).
+  (async function poll () {
+    for (;;) {
+      try {
+        const res = await fetch('/signals');
+        const json = await res.json();
+        for (const row of json.data || []) {
+          if (row.fromPeerId !== remote.webrtcPeerId) continue;
+          try { await handleSignal(row.signal); } catch (e) { log('handleSignal: ' + e); }
+        }
+      } catch (e) { log('poll: ' + e); }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  })();
+
+  setInterval(async () => {
+    const r = { connectionState: pc.connectionState, iceConnectionState: pc.iceConnectionState };
+    const stats = await pc.getStats();
+    stats.forEach((s) => {
+      if (s.type === 'inbound-rtp' && s.kind === 'audio') {
+        r.inbound = {
+          packetsReceived: s.packetsReceived,
+          totalAudioEnergy: s.totalAudioEnergy,
+          totalSamplesReceived: s.totalSamplesReceived,
+          concealedSamples: s.concealedSamples
+        };
+        const codec = s.codecId && stats.get(s.codecId);
+        if (codec) r.inboundCodec = codec.mimeType;
+      }
+      if (s.type === 'outbound-rtp' && s.kind === 'audio') r.outboundPacketsSent = s.packetsSent;
+    });
+    post('/report', r);
+  }, 250);
+}
+main().catch((e) => log('main: ' + e));
+</script>
