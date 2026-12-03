@@ -771,3 +771,50 @@ Newest first. "Open" items wait for Neo.
     sends the leave for app exit. Verified by `gc-voice/tests/session.rs`
     (25 flows with a fake sidecar, mesh and audio); not run against the
     real sidecar, mesh or audio (inferred).
+- WebRTC mesh (voice-rtc agent), new crate `gc-voice-rtc`:
+  - 2026-12-03, library: str0m 0.26 (Sans-IO WebRTC, MIT/Apache, active)
+    with its `rust-crypto` backend, not webrtc-rs. Why: no async runtime
+    (one plain thread we start and stop ourselves, which is what the idle
+    target needs), small API, no system OpenSSL. Catch: that backend still
+    builds aws-lc (C, linked statically) for certificate generation (dimpl's
+    `rcgen` feature), so a C compiler is needed (present on all CI runners
+    and with MSVC); on Windows x64 we switch on aws-lc's prebuilt NASM
+    objects (`aws-lc-rs`, feature `prebuilt-nasm`, Windows only) so no NASM
+    install is needed (inferred: not built on Windows here). New crates:
+    str0m and its tree (dimpl, sctp-proto, RustCrypto 0.11 crates beside the
+    0.10 ones already in the tree, rcgen, aws-lc-rs/aws-lc-sys). A minimal
+    release exe using the mesh is 5.7 MB stripped on Linux (measured once).
+  - 2026-12-03, shape: `RtcMesh::new(MeshConfig { ice_servers, bind_ip })`
+    implements `gc_voice::Mesh`. Default config: `STUN_URL`, bind all
+    interfaces, advertise the default-route address as the host candidate
+    (found by a UDP `connect` to a documentation-range address, nothing
+    sent); `MeshConfig::loopback()` for tests. All peers share one UDP
+    socket; one thread ("gc-voice-rtc") runs only while a peer exists and
+    sleeps on the socket with str0m's next timer, at most 50 ms. Mesh calls
+    take a short lock; offers, answers and candidate signals are made inline.
+    Extras outside the contract: `is_running()`, `take_received_timed()`
+    (with RTP time), `MAX_RECEIVED` (receive queue cap, oldest dropped).
+  - 2026-12-03, behaviour as `VoiceMesh`: offer side from `should_offer`
+    (sendrecv audio, opus/48000/2, minptime=10;useinbandfec=1, PT 111);
+    unknown-peer signals create an answering link (contract; Electron's own
+    code would offer there); our description goes out before our candidates;
+    remote candidates before the remote description are queued (str0m would
+    also accept them early); `.local` mDNS and TCP candidates are skipped.
+    STUN: a minimal Binding client on the mesh thread (DNS off the caller),
+    4 tries 500 ms apart, srflx trickled to every peer; `turn:` ignored.
+    RTP time +960 per `send_audio`, one counter for all peers.
+  - Verified (tests, offline, loopback, every signal through JSON):
+    `gc-voice-rtc/tests/mesh.rs` (two and three meshes connect, audio both
+    ways in order from the first packet, consecutive sequence numbers, RTP
+    +960, unknown-peer answer, early candidates used, remove/close, thread
+    stops when idle, closed mesh ignores work, unparsable offer fails),
+    `tests/sdp.rs` (our offer has opus, actpass, fingerprint, ufrag, mid,
+    sendrecv, rtcp-mux; a hand-written Chrome audio offer is answered with
+    opus PT 111, DTLS fingerprint and active/passive setup; Chrome's
+    candidate JSON incl. mDNS/TCP/end-of-candidates accepted),
+    `tests/stun.rs` (fake loopback STUN server gives a trickled srflx).
+    CPU measured once (release, Linux): 3 meshes / 6 links connected and
+    silent 0.2 % of one core, talking 1 %, 0 after close.
+  - Inferred, not run: interop with a real Chrome/Electron peer (no browser
+    in this box: Playwright's browser download is blocked here). The Chrome
+    offer fixture is hand-written in Chrome's current format.

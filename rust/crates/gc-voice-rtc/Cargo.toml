@@ -1,0 +1,22 @@
+[package]
+name = "gc-voice-rtc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Group voice WebRTC mesh: one str0m peer connection per remote, Opus over DTLS-SRTP, browser-shaped signals"
+
+[dependencies]
+gc-voice = { path = "../gc-voice" }
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+# str0m's pure-Rust crypto backend still builds aws-lc (C, static) for
+# certificate generation (dimpl's rcgen feature). On Windows x64 aws-lc needs
+# NASM unless its prebuilt objects are allowed; allow them so CI runners and
+# developer PCs need nothing installed.
+[target.'cfg(windows)'.dependencies]
+aws-lc-rs = { version = "1.19", default-features = false, features = ["prebuilt-nasm"] }
