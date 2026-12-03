@@ -943,3 +943,40 @@ Newest first. "Open" items wait for Neo.
     and 0 idle frames both before (ede59a8) and with voice wired in;
     steady memory 63.2/63.2 MB before, 65.9/62.8 MB after. The measurement
     mode attaches voice as the window does.
+- Chrome interop for the WebRTC mesh (voice-chrome agent, 2026-12-03):
+  - Verified here against Google Chrome for Testing 145 (headless, fake
+    media, no audio device, no STUN) by `gc-voice-rtc/tests/chrome_interop.rs`
+    (ignored unless run with `--ignored` and `GC_CHROME_BIN` set; without
+    the variable it passes with a "skipped" note). A 127.0.0.1 HTTP server
+    serves `chrome_interop.html`, a one-remote copy of `VoiceMesh` (same
+    `RTCPeerConnection` calls, `ontrack` into an `<audio>`, signals
+    `JSON.stringify`'d, `shouldOffer`), and carries the signals as
+    `{toPeerId, signal}` / `{data:[{fromPeerId, signal}]}` rows. Each case
+    passes when the Rust link is Connected, Rust gets 25+ packets from
+    Chrome that libopus decodes (some non-silent) with consecutive
+    sequence numbers, and Chrome's `getStats()` shows inbound-rtp
+    `audio/opus` with 25+ packets and `totalAudioEnergy > 0` from a 440 Hz
+    tone Rust encodes and sends with `send_audio`. Cases: Chrome offers /
+    Rust answers, Rust offers / Chrome answers, each with plain host
+    candidates (`--disable-features=WebRtcHideLocalIpsWithMdns` plus a
+    granted fake microphone) and with mDNS-only host candidates (Chrome's
+    default with no getUserMedia, an oscillator track; the test asserts
+    every Chrome host candidate is `<uuid>.local`). All four link in about
+    1 s; 3 of 3 full runs passed. No interop bug found, so no change to
+    the crate. This supersedes the "Inferred, not run" line above.
+  - mDNS: the mesh skips `.local` candidates (str0m cannot resolve them)
+    and still links, because Chrome's checks to our host candidate make
+    str0m learn a peer-reflexive one (verified, same machine). Inferred:
+    the same holds on a LAN whenever our host or srflx candidate is
+    reachable from the Electron peer; two mDNS-only peers that can only
+    reach each other one way would need mDNS resolution, which we lack.
+  - Test-only notes: Chrome decodes (and counts `totalSamplesReceived` /
+    energy) only while the remote track plays, so the page attaches it to
+    an `<audio>` as Electron does; `--use-fake-ui-for-media-stream` counts
+    as a granted microphone and turns mDNS hiding off, so the mDNS cases
+    leave it out. `opus` 0.4.0 (already in the workspace for gc-audio) is
+    a new dev-dependency of gc-voice-rtc.
+  - CI: the Ubuntu `test` job runs the four cases with the runner's
+    `google-chrome` after the workspace tests (about 5 s once built; the
+    step fails if Chrome is missing). Chrome runs with `--no-sandbox`
+    (runners and root containers cannot use its sandbox; the page is ours).
