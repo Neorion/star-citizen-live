@@ -95,6 +95,12 @@ impl RuntimeConfig {
             corpus_files: settings.corpus_files.iter().map(PathBuf::from).collect(),
             utc_offset_minutes: None,
             backfill: true,
+            // Only once the player said yes in Settings, and only once.
+            electron_history: settings
+                .electron_import
+                .as_ref()
+                .filter(|_| !settings.electron_imported)
+                .map(PathBuf::from),
             ..Default::default()
         };
         let server = ServerConfig {
@@ -275,12 +281,37 @@ pub struct Runtime {
 impl Runtime {
     /// Start the core and server now, the sidecar in the background.
     pub fn start(cfg: RuntimeConfig, waker: Waker) -> std::io::Result<(Runtime, Started)> {
+        let (ev_tx, ev_rx) = mpsc::channel();
+        // A module (deaths, shards, ledger, ...) that panics is switched
+        // off by the core; tell the player once (review finding 9). The
+        // core keeps the list in the monitor's `historySync.modulesOff`.
+        {
+            let tx = ev_tx.clone();
+            let wake = Arc::clone(&waker.main);
+            cfg.core.observers.on_fault(move |f| {
+                let text = format!(
+                    "The {} module stopped after an internal error and is switched off until restart. \
+                     History and the other modules keep saving.",
+                    f.name
+                );
+                if let gc_screen::Action::Toast(t) = Toast::error(text) {
+                    if tx.send(AppEvent::Toast(t)).is_ok() {
+                        wake();
+                    }
+                }
+            });
+        }
         let core = match cfg.tuning.clone() {
             Some(t) => Core::start_with(cfg.core.clone(), t)?,
             None => Core::start(cfg.core.clone())?,
         };
+        if let Some(r) = core.electron_import() {
+            // The window clears the saved request and tells the player.
+            if ev_tx.send(AppEvent::ElectronImport(r.clone())).is_ok() {
+                (waker.main)();
+            }
+        }
         let local = core.api();
-        let (ev_tx, ev_rx) = mpsc::channel();
         let (host_tx, host_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 

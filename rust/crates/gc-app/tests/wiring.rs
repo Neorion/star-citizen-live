@@ -382,3 +382,134 @@ fn install_without_a_ready_update_does_nothing() {
     assert!(!data.join(gc_update::UPDATES_DIR).exists());
     rt.shutdown();
 }
+
+/// Panics on its first batch, like a module bug on an odd log line.
+struct Boom;
+
+impl gc_core::LineObserver for Boom {
+    fn name(&self) -> &str {
+        "boom"
+    }
+    fn on_lines(&mut self, _b: &gc_core::ObservedBatch<'_>) {
+        panic!("boom: unexpected line");
+    }
+}
+
+#[test]
+fn a_module_that_panics_is_reported_to_the_window() {
+    let tmp = tempfile::tempdir().unwrap();
+    let live_dir = tmp.path().join("StarCitizen").join("LIVE");
+    fs::create_dir_all(live_dir.join("logbackups")).unwrap();
+    let live = live_dir.join("Game.log");
+    fs::copy(fixture("sample-missions"), &live).unwrap();
+    let data = tmp.path().join("data");
+    let mut observers = gc_core::Observers::default();
+    observers.add(Boom);
+    let cfg = RuntimeConfig {
+        data_dir: data.clone(),
+        core: CoreConfig {
+            data_dir: data.join("engine"),
+            log_path: Some(live),
+            utc_offset_minutes: Some(0),
+            backfill: false,
+            observers,
+            ..Default::default()
+        },
+        tuning: Some(Tuning {
+            poll_interval: Duration::from_millis(50),
+            flush_interval: Duration::from_millis(50),
+            scan_install_roots: false,
+            ..Tuning::default()
+        }),
+        server: None,
+        feeds: None,
+        sidecar: SidecarMode::Disabled("off".into()),
+        settings: AppSettings::default(),
+    };
+    let (rt, started) = Runtime::start(cfg, Waker::none()).unwrap();
+    let start = Instant::now();
+    let text = loop {
+        let left = WAIT.saturating_sub(start.elapsed());
+        match started.events.recv_timeout(left) {
+            Ok(gc_app::AppEvent::Toast(t)) => break t.text,
+            Ok(_) => {}
+            Err(e) => panic!("no report of the switched-off module: {e}"),
+        }
+    };
+    assert!(text.contains("boom"), "{text}");
+    assert!(text.contains("switched off"), "{text}");
+    rt.shutdown();
+}
+
+/// Review finding 12: the saved request reaches the core at the next
+/// start, and the outcome comes back to the window.
+#[test]
+fn an_asked_electron_import_reaches_the_core_and_its_outcome_the_window() {
+    let tmp = tempfile::tempdir().unwrap();
+    let stores = tmp
+        .path()
+        .join("electron")
+        .join("stores")
+        .join("gooncitizen");
+    fs::create_dir_all(&stores).unwrap();
+    fs::write(stores.join("history.json"), "{}").unwrap();
+    let data = tmp.path().join("data");
+
+    let plain = RuntimeConfig::for_app(&data, &AppSettings::default());
+    assert_eq!(plain.core.electron_history, None, "never without the yes");
+    let asked = AppSettings {
+        electron_import: Some(stores.to_string_lossy().into_owned()),
+        ..AppSettings::default()
+    };
+    let done = AppSettings {
+        electron_imported: true,
+        ..asked.clone()
+    };
+    assert_eq!(
+        RuntimeConfig::for_app(&data, &done).core.electron_history,
+        None,
+        "once"
+    );
+    let mut cfg = RuntimeConfig::for_app(&data, &asked);
+    assert_eq!(cfg.core.electron_history.as_deref(), Some(stores.as_path()));
+    cfg.core.log_path = Some(tmp.path().join("no-such").join("Game.log"));
+    cfg.core.backfill = false;
+    cfg.core.corpus_dirs.clear();
+    cfg.tuning = Some(Tuning {
+        scan_install_roots: false,
+        ..Tuning::default()
+    });
+    cfg.server = None;
+    cfg.feeds = None;
+    cfg.sidecar = SidecarMode::Disabled("off".into());
+    let (rt, started) = Runtime::start(cfg, Waker::none()).unwrap();
+    let start = Instant::now();
+    let got = loop {
+        let left = WAIT.saturating_sub(start.elapsed());
+        match started.events.recv_timeout(left) {
+            Ok(gc_app::AppEvent::ElectronImport(r)) => break r,
+            Ok(_) => {}
+            Err(e) => panic!("no import outcome: {e}"),
+        }
+    };
+    assert_eq!(got, gc_core::ElectronImport::Imported { rows: 0 });
+    rt.shutdown();
+}
+
+#[test]
+fn the_electron_history_is_found_under_its_stores_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("GoonCitizen");
+    let b = tmp.path().join("@rsi").join("star-citizen");
+    let dirs = [a.clone(), b.clone()];
+    assert_eq!(gc_app::settings::electron_history_in(&dirs), None);
+    let stores = b.join("stores").join("gooncitizen");
+    fs::create_dir_all(&stores).unwrap();
+    assert_eq!(
+        gc_app::settings::electron_history_in(&dirs),
+        None,
+        "a folder without history.json is not offered"
+    );
+    fs::write(stores.join("history.json"), "{}").unwrap();
+    assert_eq!(gc_app::settings::electron_history_in(&dirs), Some(stores));
+}

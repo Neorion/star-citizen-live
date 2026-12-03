@@ -728,3 +728,76 @@ fn overlay_settings_choose_the_view() {
     assert_eq!(e.shell().settings().overlay.view, OverlayView::Group);
     assert!(e.host_cmds().contains(&"save-settings"));
 }
+
+/// Review finding 12: the Electron app's folder is looked at only after
+/// the player's yes in Settings > Data folder; the import itself runs at
+/// the next start, and the result clears the request.
+#[test]
+fn the_electron_history_is_imported_only_after_the_players_yes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user_data = tmp.path().join("GoonCitizen");
+    let stores = user_data.join("stores").join("gooncitizen");
+    std::fs::create_dir_all(&stores).unwrap();
+    std::fs::write(stores.join("history.json"), "{}").unwrap();
+
+    let mut e = Env::new(gated_registry());
+    e.h.state_mut().set_electron_user_data(vec![user_data]);
+    e.h.state_mut().open_settings("app/data");
+    e.h.run();
+    e.h.get_by_label("Import the Electron app's history")
+        .click();
+    e.h.run();
+    assert_eq!(
+        e.shell().settings().electron_import,
+        None,
+        "nothing asked yet"
+    );
+    assert!(e.h.query_by_label("Cancel").is_some());
+    e.h.get_by_label("Import at next start").click();
+    e.h.run();
+    assert_eq!(
+        e.shell().settings().electron_import.as_deref(),
+        Some(stores.to_string_lossy().as_ref())
+    );
+    assert!(e.host_cmds().contains(&"save-settings"));
+    assert!(e.h.query_by_label("Cancel import").is_some());
+
+    // The next start imported it: the request is cleared and kept as done.
+    e.send(AppEvent::ElectronImport(
+        gc_core::ElectronImport::Imported { rows: 3 },
+    ));
+    assert_eq!(e.shell().settings().electron_import, None);
+    assert!(e.shell().settings().electron_imported);
+    assert!(e.host_cmds().contains(&"save-settings"));
+    assert!(e
+        .h
+        .query_by_label("Import the Electron app's history")
+        .is_none());
+}
+
+#[test]
+fn the_electron_import_can_be_cancelled_and_a_missing_history_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut e = Env::new(gated_registry());
+    e.h.state_mut()
+        .set_electron_user_data(vec![tmp.path().join("GoonCitizen")]);
+    e.h.state_mut().open_settings("app/data");
+    e.h.run();
+    e.h.get_by_label("Import the Electron app's history")
+        .click();
+    e.h.run();
+    e.h.get_by_label("Cancel").click();
+    e.h.run();
+    assert!(e
+        .h
+        .query_by_label("Import the Electron app's history")
+        .is_some());
+    // Nothing there: nothing is asked for.
+    e.h.get_by_label("Import the Electron app's history")
+        .click();
+    e.h.run();
+    e.h.get_by_label("Import at next start").click();
+    e.h.run();
+    assert_eq!(e.shell().settings().electron_import, None);
+    assert!(!e.host_cmds().contains(&"save-settings"));
+}

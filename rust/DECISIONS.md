@@ -1063,3 +1063,102 @@ Newest first. "Open" items wait for Neo.
     `the_stored_bind_is_the_push_to_talk_crates_bind` (did not compile
     before) and the existing gc-voice settings and gc-ptt bind tests.
 - Windows test crash (2026-12-03): CI run 47088325711's Windows `voice_shell` test binary died with an access violation after two tests opened Settings > Voice, each listing the real audio devices through cpal on a runner with no sound hardware. Fix: the device listing is injectable (`VoiceUi::with_device_lister`; tests pass a fixed list and never touch the audio driver) and real listings are serialized by one lock. That real concurrent listing caused the crash is inferred from where it stopped (the only native audio code those tests reached); the next Windows CI run checks the tests.
+
+## Round 5 (2026-12-03): low findings and stability tracking
+
+- Data-path low findings 9 to 12 (branch `round5/data`):
+  - Finding 9 (2026-12-03): each line observer (deaths, shards, ledger,
+    places, fleets, files) runs inside `catch_unwind` (`gc_core::observe`).
+    A module that panics is switched off until restart (its state may be
+    half-updated), the store and the other modules keep going, a
+    `gc-core: module X switched off ...` line goes to stderr, the monitor
+    lists it under `historySync.modulesOff` (and `historySync.error`), and
+    the app shows an error toast (`Observers::on_fault`, wired in
+    `gc_app::runtime`). A switched-off module is not replayed. The panic is
+    caught inside the module's lock, so the lock is not poisoned for the
+    screens that read it. Verified by gc-core
+    `a_panicking_observer_is_switched_off_and_history_keeps_saving` and
+    gc-app `a_module_that_panics_is_reported_to_the_window` (both failed
+    before).
+  - Finding 10 (2026-12-03): every other channel's `Game.log` that the
+    archive pass reads (role Live, not the followed log: PTU, another
+    install) now gets the followed log's rotation check. Its identity (file
+    id and first line) is stored per path in a new `channel_logs` table
+    (gc-store schema version 3, written with the batch it belongs to). At
+    discovery a changed identity, header or a shrunk file means the game
+    moved it: the moved copy in that channel's `logbackups` (found as
+    `finish_rotated` finds it) is read from that channel's cursor under the
+    channel's key, marked covered in the batch that finishes it, and left
+    out of the pass under its own name; then the new file is read from 0.
+    A settle that ends early leaves the channel's file alone that pass, so
+    the next pass resumes it. Not handled (inferred, as before): a channel
+    whose identity was never stored (a database from before this change,
+    on its first rotation), and a channel whose `Game.log` is missing
+    altogether when the pass runs; both read the moved copy in full once.
+    Schema version 3 means an older build refuses the database. Verified
+    by `another_channels_rotated_log_is_not_counted_twice` (280 lines
+    stored for 180 before).
+  - Finding 11, deaths (2026-12-03): gc-core's `ObservedBatch` has a new
+    `end_of_file` flag, set on the batch that finishes a closed file
+    (archive file, moved log, including the followed log's moved copy;
+    never a `Game.log`; on a replayed file's last non-empty batch). Such a
+    batch reaches observers even with no lines. The deaths observer then
+    flushes that file's detector and saves what it held; before, an
+    archive file's open death waited for the next archive file to start,
+    which never happens for the last file of a pass, so it was never
+    saved (lost on a crash or a normal close alike). Verified by gc-insights
+    `a_death_open_at_the_end_of_the_last_archive_file_is_saved_there`
+    (0 reports saved before, 1 after).
+  - Finding 11, journals (2026-12-03): `Journal::append` checks once per
+    journal (first append) whether the file ends with a newline and starts
+    a new line if a crash left half a line, so the next entry is not glued
+    to the broken one (deaths and shards journals). Verified by
+    `an_append_after_a_crash_mid_line_starts_on_a_new_line` (entry 3 lost
+    before).
+  - Finding 11, ledger (2026-12-03): the core's bookmark is past a batch
+    before the ledger saves it, so unsaved ledger rows are lost on a crash.
+    Saves now come: at once when the core reports the end of an archive
+    file (`end_of_file`; that file's unanswered requests are settled as
+    Unknown then too, instead of after 5 s idle or at the next file); within
+    `SAVE_SOON` (500 ms) of a live change; within `SAVE_EVERY` (2 s, as
+    before) of other archive changes, now also when no more lines come
+    (before, a throttled change waited for the next batch or a clean
+    close). A small `gc-ledger-timer` thread does the delayed save; it
+    blocks while nothing is due (no polling), is not joined, holds the
+    ledger only weakly and ends with it. The speed test's generated logs
+    have no shop lines, so its archive pass saves nothing (inferred from
+    gc-perf's generator). Not done: the review's option of a per-source
+    ledger bookmark with replay, so up to `SAVE_EVERY` of archive rows can
+    still be lost mid-file on a crash (inferred). Verified by
+    `a_live_change_is_saved_soon_without_more_lines` and
+    `an_archive_files_rows_are_saved_when_it_ends` (both failed before);
+    `backfill_live_and_replay_build_the_ledger` now expects the Unknown row
+    after the archive pass rather than only after a replay.
+  - Finding 12 (2026-12-03): the Electron app keeps its history in
+    `<appData>/GoonCitizen/stores/gooncitizen/history.json` (+
+    `log-cursors.json`) when installed (`build.productName` in
+    package.json, `main.js`, `functions/storePaths.js`), or under
+    `<appData>/@rsi/star-citizen` when run from source (the package name);
+    `appData` is `%APPDATA%`, `~/Library/Application Support` or
+    `$XDG_CONFIG_HOME` / `~/.config`. Both come from the identity crate's
+    `electron_user_data_dirs`, now public. The installed name is inferred
+    from electron-builder's behaviour, not run here. UI: one section in Settings > Data folder,
+    "Import the Electron app's history", then an explanation with "Import
+    at next start" or "Cancel". Nothing in that folder is looked at before
+    that yes; the yes only checks that `history.json` is there and saves
+    the folder in `app-settings.json` (`electronImport`). At the next start
+    the core (`CoreConfig::electron_history`) reads both files without
+    changing them and replaces the store's history in one transaction
+    (`Store::replace_with_legacy`; the logs are then read again past the
+    imported bookmarks); the window gets the outcome, clears the request
+    and marks it done (`electronImported`), so it runs once. A store that
+    already holds an imported history refuses it. At the next start rather
+    than at once, so the running core is not swapped under the screens.
+    The deaths journal and the ledger keep their own files and are not
+    touched. Verified by gc-store `replace_with_legacy_swaps_the_history_once`,
+    gc-core `an_electron_history_is_imported_once_and_only_when_asked`,
+    gc-app `the_electron_history_is_imported_only_after_the_players_yes`,
+    `the_electron_import_can_be_cancelled_and_a_missing_history_says_so`,
+    `an_asked_electron_import_reaches_the_core_and_its_outcome_the_window`
+    and `the_electron_history_is_found_under_its_stores_folder` (all failed
+    to build before).

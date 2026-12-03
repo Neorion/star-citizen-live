@@ -3,8 +3,9 @@
 //! go into the shared [`DeathStore`] (one appended line per change).
 //!
 //! - Live and archive batches: the live log keeps its detector across
-//!   batches; an archive file's detector is flushed when another archive
-//!   file starts. Line numbers count from where gc-core started reading.
+//!   batches; an archive file's detector is flushed when the core reports
+//!   the end of that file, or when another archive file starts. Line
+//!   numbers count from where gc-core started reading.
 //! - Replay ("Rescan logs", `Action::Replay("deaths")`): fresh detectors,
 //!   whole files from the top, closed reports only (like the JS rescan),
 //!   marked `lineBasis: "file"`; the store file is compacted at the end.
@@ -178,6 +179,17 @@ impl LineObserver for DeathsObserver {
         for l in b.lines {
             fed.lines += 1;
             events.extend(fed.det.feed_parsed(fed.lines, l));
+        }
+        if b.end_of_file {
+            // A closed file ended: finish its reports and save them now,
+            // not when (if ever) another archive file starts (review
+            // finding 11).
+            if let Some(mut fed) = self.files.remove(b.source) {
+                events.extend(fed.det.flush());
+            }
+            if self.archive.as_deref() == Some(b.source) {
+                self.archive = None;
+            }
         }
         self.take(events, false);
     }

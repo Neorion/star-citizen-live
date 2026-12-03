@@ -3,7 +3,7 @@
 use rusqlite::Connection;
 
 /// Current schema version. Bump it together with a migration in [`migrate`].
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// The 13 `cumulativeCounts` fields, in `Counts` field order.
 pub(crate) const COUNTER_NAMES: [&str; 13] = [
@@ -135,6 +135,18 @@ CREATE TABLE covered (
 ) WITHOUT ROWID;
 "#;
 
+/// Version 3 (review finding 10): the identity of every other channel's
+/// `Game.log` the archive pass reads (PTU, other installs), so a log that
+/// channel's game moved into its own `logbackups` is recognised there.
+const V3: &str = r#"
+CREATE TABLE channel_logs (
+    path    TEXT PRIMARY KEY,
+    id_hi   TEXT,
+    id_lo   TEXT,
+    header  TEXT
+) WITHOUT ROWID;
+"#;
+
 /// Errors from [`migrate`].
 pub(crate) enum MigrateError {
     Sqlite(rusqlite::Error),
@@ -168,6 +180,9 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<(), MigrateError> {
     }
     if version < 2 {
         tx.execute_batch(V2)?;
+    }
+    if version < 3 {
+        tx.execute_batch(V3)?;
     }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;

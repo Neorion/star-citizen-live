@@ -32,6 +32,7 @@ fn batch<'a>(
         live,
         lines,
         replay,
+        end_of_file: false,
     }
 }
 
@@ -154,10 +155,15 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
 }
 
 fn start_core(tmp: &Path, observers: Observers) -> Core {
+    start_core_with(tmp, observers, &std::fs::read_to_string(fixture()).unwrap())
+}
+
+/// A core whose one archive file holds `archive`.
+fn start_core_with(tmp: &Path, observers: Observers, archive: &str) -> Core {
     let live_dir = tmp.join("StarCitizen").join("LIVE");
     let backups = live_dir.join("logbackups");
     std::fs::create_dir_all(&backups).unwrap();
-    std::fs::copy(fixture(), backups.join("Game Build(0) 00.log")).unwrap();
+    std::fs::write(backups.join("Game Build(0) 00.log"), archive).unwrap();
     std::fs::write(live_dir.join("Game.log"), "").unwrap();
     let cfg = CoreConfig {
         data_dir: tmp.join("data"),
@@ -204,5 +210,42 @@ fn through_gc_core_an_archived_death_is_stored_and_rescan_replays_it() {
     wait_for("the shard rescan", || {
         shards.lock().unwrap().last_scan.is_some()
     });
+    core.shutdown();
+}
+
+/// Review finding 11: a death still open when the last archive file of a
+/// pass ends is finished and saved at that end, not only when another
+/// archive file starts (which never happens for the last one), so it is
+/// on disk before a crash.
+#[test]
+fn a_death_open_at_the_end_of_the_last_archive_file_is_saved_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("app");
+    let i = gc_insights::open(&data);
+    let mut observers = Observers::default();
+    observers.add(DeathsObserver::new(Arc::clone(&i.deaths)));
+    // The log ends while the death is still being gathered (its items
+    // being listed): the detector holds it open.
+    let text = std::fs::read_to_string(fixture()).unwrap();
+    let cut: String = text.lines().take(230).map(|l| format!("{l}\n")).collect();
+    let core = start_core_with(tmp.path(), observers, &cut);
+    let api = core.api();
+    wait_for("the archive pass", || {
+        api.monitor(Some(1)).unwrap()["historySync"]["status"] == "done"
+    });
+    let deaths = Arc::clone(&i.deaths);
+    let start = Instant::now();
+    while deaths.lock().unwrap().store.reports.is_empty()
+        && start.elapsed() < Duration::from_secs(5)
+    {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // Saved: what a crash now would leave on disk.
+    let on_disk = gc_insights::open(&data);
+    let sh = on_disk.deaths.lock().unwrap();
+    assert_eq!(sh.store.reports.len(), 1, "saved at the end of its file");
+    assert_eq!(sh.store.reports[0].status, "confirmed");
+    assert_eq!(sh.store.reports[0].closed_by.as_deref(), Some("end-of-log"));
+    drop(sh);
     core.shutdown();
 }

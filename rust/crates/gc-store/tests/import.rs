@@ -183,3 +183,49 @@ fn legacy_rows_without_ids_follow_normalize_history() {
     assert_eq!(h.players, vec!["PilotA".to_string()]);
     assert_counters_consistent(&store);
 }
+
+/// Review finding 12: the Electron app's history, imported into a store the
+/// Rust app already filled from the logs, replaces what it held (in one
+/// transaction, so the logs are not counted on top), and only once.
+#[test]
+fn replace_with_legacy_swaps_the_history_once() {
+    let mut goldens = goldens();
+    let (_, doc, lines) = goldens.remove(0);
+    let (_, _, other_lines) = goldens.remove(0);
+    let mut store = Store::open_in_memory().unwrap();
+    // What the Rust app built from a log on its own.
+    ingest_all(&mut store, "/placeholder/rust-only/Game.log", &other_lines);
+    let cursors = json!({ doc.ingest_path.clone(): { "size": 4242, "mtimeMs": 1.0 } });
+    let legacy_doc = legacy(&doc.history, lines.len() as u64);
+    assert!(matches!(
+        store.import_legacy(&legacy_doc, Some(&cursors)),
+        Err(Error::NotEmpty)
+    ));
+
+    let rep = store
+        .replace_with_legacy(&legacy_doc, Some(&cursors))
+        .unwrap();
+    assert_eq!(rep.cursors, 1);
+    let got = store.export_doc(&doc.ingest_path, &doc.tz).unwrap();
+    assert_eq!(
+        got.history, doc.history,
+        "the store holds the legacy history"
+    );
+    assert_eq!(got.counts, doc.counts);
+    assert_counters_consistent(&store);
+    assert!(
+        store
+            .cursor("/placeholder/rust-only/Game.log")
+            .unwrap()
+            .is_none(),
+        "the replaced cursors are gone, so that log is read again"
+    );
+    assert!(store.cursor(&doc.ingest_path).unwrap().is_some());
+
+    // Once: a second replace is refused and changes nothing.
+    assert!(matches!(
+        store.replace_with_legacy(&legacy_doc, Some(&cursors)),
+        Err(Error::NotEmpty)
+    ));
+    assert_eq!(store.export_history().unwrap(), doc.history);
+}

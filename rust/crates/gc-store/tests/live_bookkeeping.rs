@@ -41,9 +41,15 @@ fn bookkeeping_is_written_with_its_batch_or_not_at_all() {
 
     let lines = lines();
     let (live, cov) = (live_log(), moved());
+    let chan = LiveLog {
+        path: "/placeholder/PTU/Game.log".into(),
+        file_id: Some((7, u64::MAX)),
+        header: None,
+    };
     let note = LiveNote {
         live: Some(&live),
         covered: Some(&cov),
+        channel: Some(&chan),
     };
     // A batch that is refused (wrong start offset) writes no bookkeeping.
     let c = cursor(LIVE, 2, 1.0);
@@ -60,6 +66,7 @@ fn bookkeeping_is_written_with_its_batch_or_not_at_all() {
     ));
     assert_eq!(store.live_log().unwrap(), None);
     assert!(store.covered().unwrap().is_empty());
+    assert!(store.channel_logs().unwrap().is_empty());
 
     // An accepted batch stores both, and they survive a reopen.
     let c = cursor(LIVE, lines.len(), 1.0);
@@ -76,6 +83,7 @@ fn bookkeeping_is_written_with_its_batch_or_not_at_all() {
     assert_eq!(store.live_log().unwrap(), Some(live));
     let covered = store.covered().unwrap();
     assert_eq!(covered.get(MOVED), Some(&(cov.size, cov.mtime_ms)));
+    assert_eq!(store.channel_logs().unwrap().get(&chan.path), Some(&chan));
     assert_counters_consistent(&store);
 }
 
@@ -92,7 +100,7 @@ fn a_version_1_database_is_upgraded_in_place() {
     // Turn it back into what version 1 wrote: no bookkeeping tables.
     {
         let conn = rusqlite::Connection::open(&db).unwrap();
-        conn.execute_batch("DROP TABLE live_log; DROP TABLE covered; PRAGMA user_version = 1;")
+        conn.execute_batch("DROP TABLE live_log; DROP TABLE covered; DROP TABLE channel_logs; PRAGMA user_version = 1;")
             .unwrap();
     }
     let mut store = Store::open(&db).unwrap();
@@ -101,7 +109,7 @@ fn a_version_1_database_is_upgraded_in_place() {
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
     assert_eq!(version, SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 2);
+    assert_eq!(SCHEMA_VERSION, 3);
     assert_eq!(store.export_history().unwrap(), before, "rows kept");
     assert_eq!(store.live_log().unwrap(), None);
     store.set_live_log(&live_log()).unwrap();

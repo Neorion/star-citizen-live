@@ -10,6 +10,7 @@ use gc_ledger::ledger::{to_csv, Ctx, Ledger, Query, Row};
 use gc_ledger::parse::{parse_ledger_line, Kind};
 use gc_ledger::store::FILE_NAME;
 use gc_ledger::LedgerHandle;
+use std::time::{Duration, Instant};
 
 #[test]
 fn commodity_buy_line_parses() {
@@ -216,6 +217,73 @@ fn unsaved_changes_are_written_at_shutdown() {
     }
     let h = LedgerHandle::open(&dir);
     assert_eq!(h.lock().ledger.all().count(), 2);
+}
+
+/// Rows in the ledger file on disk right now (what a crash would leave).
+fn rows_on_disk(dir: &std::path::Path) -> usize {
+    std::fs::read(dir.join(FILE_NAME))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v["transactions"].as_object().map(|t| t.len()))
+        .unwrap_or(0)
+}
+
+/// Poll the file for `want` rows for at most `limit`; the time it took.
+fn saved_within(dir: &std::path::Path, want: usize, limit: Duration) -> Option<Duration> {
+    let start = Instant::now();
+    while start.elapsed() < limit {
+        if rows_on_disk(dir) == want {
+            return Some(start.elapsed());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    None
+}
+
+/// Review finding 11: a live change made while saves are throttled is
+/// saved within a short delay on its own, without more lines or a clean
+/// close (a crash used to lose it).
+#[test]
+fn a_live_change_is_saved_soon_without_more_lines() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("ledger");
+    let h = LedgerHandle::open(&dir);
+    let mut o = h.observer();
+    live(&mut o, &[LOC, BUY, OK]); // first save goes out at once
+    assert!(saved_within(&dir, 1, Duration::from_secs(2)).is_some());
+    live(&mut o, &[&at(BUY, "09:00:00.000"), OK]); // throttled
+    assert!(
+        saved_within(&dir, 2, Duration::from_secs(3)).is_some(),
+        "the second row reaches the disk with no more lines"
+    );
+    assert!(!h.lock().dirty());
+}
+
+/// Review finding 11: the rows of an archive file are saved when the core
+/// reports its end, not up to SAVE_EVERY later (or at a clean close).
+#[test]
+fn an_archive_files_rows_are_saved_when_it_ends() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("ledger");
+    let h = LedgerHandle::open(&dir);
+    let mut o = h.observer();
+    live(&mut o, &[LOC, BUY, OK]); // first save goes out at once
+    assert!(saved_within(&dir, 1, Duration::from_secs(2)).is_some());
+    let buy = at(BUY, "09:00:00.000");
+    archive_end(&mut o, "/logs/logbackups/a.log", &[LOC, &buy, OK]);
+    let took = saved_within(&dir, 2, Duration::from_secs(3));
+    assert!(
+        took.is_some_and(|t| t < Duration::from_millis(400)),
+        "saved at the end of the file, took {took:?}"
+    );
+    // A request left open at the end of the file is settled then too.
+    let late = at(BUY, "09:30:00.000");
+    archive_end(&mut o, "/logs/logbackups/b.log", &[LOC, &late]);
+    let took = saved_within(&dir, 3, Duration::from_secs(3));
+    assert!(
+        took.is_some_and(|t| t < Duration::from_millis(400)),
+        "an unanswered request is saved at the end of its file, took {took:?}"
+    );
 }
 
 #[test]
