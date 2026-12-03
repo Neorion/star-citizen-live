@@ -259,11 +259,8 @@ impl Onboarding {
                         self.step = Some(Step::Unlock);
                     }
                 }
-                Some(Ok(Ok(xprv))) => {
-                    cx.actions.push(Action::Unlock {
-                        xprv,
-                        nickname: None,
-                    });
+                Some(Ok(Ok(key))) => {
+                    cx.actions.push(key.into_action());
                     self.keys.clear_gate_request();
                     if then == Then::Backup {
                         self.pw = Zeroizing::default();

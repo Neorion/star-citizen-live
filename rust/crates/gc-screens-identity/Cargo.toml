@@ -10,6 +10,9 @@ publish.workspace = true
 [dependencies]
 gc-model.workspace = true
 gc-screen = { path = "../gc-screen" }
+# The group withdrawal panel (`GroupBitcoinPanel.js`), shared with the
+# group page, for the Wallet tab's group rows.
+gc-screens-social = { path = "../gc-screens-social" }
 gc-ui-kit = { path = "../gc-ui-kit" }
 egui = "0.36"
 serde.workspace = true
@@ -23,6 +26,9 @@ sha2.workspace = true
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 zeroize = { version = "1.8", features = ["serde"] }
 getrandom = "0.4"
+# The pairing invitation as a QR code (upstream functions/protocolQr.js uses
+# the `qrcode` npm package). Encoder only, no image crate.
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 gc-screen = { path = "../gc-screen", features = ["testing"] }

@@ -759,9 +759,16 @@ fn host_loop(inner: &Arc<Inner>, local: &Arc<dyn LocalApi>, rx: Receiver<HostCmd
                     i.send(AppEvent::Picked { id, paths });
                 });
             }
-            HostCmd::Unlock { mut xprv, nickname } => {
+            HostCmd::Unlock {
+                mut xprv,
+                account,
+                network,
+                nickname,
+            } => {
                 // Move the text out without copying it; `xprv` is wiped.
-                let key = IdentityKey::new(std::mem::take(&mut *xprv));
+                let key = IdentityKey::new(std::mem::take(&mut *xprv))
+                    .with_account(account)
+                    .with_network(network);
                 drop(xprv);
                 let i = Arc::clone(inner);
                 let _ = spawn("gc-app-unlock", move || unlock_now(&i, key, nickname));

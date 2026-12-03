@@ -1,6 +1,6 @@
 //! Settings sections owned by this crate (port of the matching parts of
 //! `Settings.js`): Identity & presence, Privacy, Linked signers, Fabric
-//! network and Share encoding.
+//! network.
 //!
 //! Each reads `GET /settings` while shown, writes `PUT /settings/:name
 //! {value}`, then pushes `Action::SettingsChanged` so the shell reloads.
@@ -26,16 +26,17 @@ pub enum Kind {
     Privacy,
     LinkedDevices,
     FabricNetwork,
-    ShareEncoding,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [
+    /// Upstream removed the "Share encoding" section and its
+    /// `fabricShareEncoding` setting (shares are always `fabric:` links); a
+    /// settings file that still holds the key is left alone.
+    pub const ALL: [Kind; 4] = [
         Kind::Identity,
         Kind::Privacy,
         Kind::LinkedDevices,
         Kind::FabricNetwork,
-        Kind::ShareEncoding,
     ];
     /// Sort order among all settings sections.
     pub fn order(self) -> i32 {
@@ -44,7 +45,6 @@ impl Kind {
             Kind::Privacy => 30,
             Kind::LinkedDevices => 35,
             Kind::FabricNetwork => 60,
-            Kind::ShareEncoding => 65,
         }
     }
     fn id(self) -> &'static str {
@@ -53,7 +53,6 @@ impl Kind {
             Kind::Privacy => "settings/privacy",
             Kind::LinkedDevices => "settings/linked-devices",
             Kind::FabricNetwork => "settings/fabric",
-            Kind::ShareEncoding => "settings/share-encoding",
         }
     }
     fn title(self) -> &'static str {
@@ -62,7 +61,6 @@ impl Kind {
             Kind::Privacy => "Privacy",
             Kind::LinkedDevices => "Linked signers",
             Kind::FabricNetwork => "Fabric network",
-            Kind::ShareEncoding => "Share encoding",
         }
     }
 }
@@ -385,23 +383,6 @@ impl SettingsSection {
             }
         });
     }
-
-    fn show_encoding(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        muted(
-            ui,
-            "Groups ▸ Share copies an opaque Fabric message as \"fabric:\" plus the body. Hex is still recognised on import.",
-        );
-        let hex = self.val("fabricShareEncoding") == "hex";
-        let mut pick = if hex { "hex" } else { "base64" };
-        let before = pick;
-        ui.add_enabled_ui(self.editable(), |ui| {
-            ui.radio_value(&mut pick, "base64", "base64 body (default)");
-            ui.radio_value(&mut pick, "hex", "hex body");
-        });
-        if pick != before {
-            self.put(cx, "fabricShareEncoding", Value::String(pick.into()));
-        }
-    }
 }
 
 impl Screen for SettingsSection {
@@ -454,7 +435,6 @@ impl Screen for SettingsSection {
             Kind::Privacy => self.show_privacy(ui, cx),
             Kind::LinkedDevices => self.show_devices(ui, cx),
             Kind::FabricNetwork => self.show_fabric(ui, cx),
-            Kind::ShareEncoding => self.show_encoding(ui, cx),
         }
         self.show_confirm(ui, cx);
     }

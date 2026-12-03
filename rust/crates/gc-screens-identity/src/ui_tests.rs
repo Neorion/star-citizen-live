@@ -249,6 +249,55 @@ fn onboarding_unlock_pushes_the_key_and_wrong_password_fails() {
     assert!(fake.requests().is_empty());
 }
 
+#[test]
+fn unlock_carries_the_files_account_and_network() {
+    // Passport v2: the key file names the account and network under the
+    // master key; the shell must pass both to the sidecar's unlock.
+    let d = tempfile::tempdir().unwrap();
+    let e = expected();
+    let fake = FakeTransport::new();
+    fake.on(
+        &format!("POST {P}/identity/derive"),
+        200,
+        json!({ "type": "IdentityKeys", "data": {
+            "mnemonic": e["mnemonic"], "xprv": e["xprv"], "pubkey": e["pubkey"],
+            "id": e["pubkey"], "account": 2, "network": "testnet" } }),
+    );
+    let mut h = harness(Onboarding::new(keys_in(d.path())), &fake, up());
+    click(&mut h, "Create new identity");
+    type_into(&mut h, "Password (min 8 characters)", "test-password-only");
+    type_into(&mut h, "Confirm password", "test-password-only");
+    click(&mut h, "Create identity");
+    settle(&mut h, "unlock after create", |st| {
+        unlocked_xprv(st).is_some()
+    });
+    assert_eq!(
+        unlocked_account(h.state()),
+        Some((Some(2), Some("testnet".to_string())))
+    );
+
+    // The next start unlocks the stored file with the same account.
+    let fake = FakeTransport::new();
+    let mut h = harness(Onboarding::new(keys_in(d.path())), &fake, Gates::default());
+    assert_eq!(h.state().screen.step(), Some(Step::Unlock));
+    type_into(&mut h, "Password", "test-password-only");
+    click(&mut h, "Unlock");
+    settle(&mut h, "unlock", |st| unlocked_xprv(st).is_some());
+    assert_eq!(
+        unlocked_account(h.state()),
+        Some((Some(2), Some("testnet".to_string())))
+    );
+}
+
+fn unlocked_account<S>(st: &St<S>) -> Option<(Option<u32>, Option<String>)> {
+    st.env.actions.iter().find_map(|a| match a {
+        Action::Unlock {
+            account, network, ..
+        } => Some((*account, network.clone())),
+        _ => None,
+    })
+}
+
 // ------------------------------------------------------------ wallet
 
 #[test]
@@ -314,6 +363,67 @@ fn wallet_send_confirms_before_posting() {
     assert_eq!(body["to"], "bcrt1qfakeaddressfortestsonly");
     assert_eq!(body["amountSats"], 1500);
     assert_eq!(body["xpub"], "xpub-watch-test-only");
+}
+
+#[test]
+fn wallet_group_rows_use_the_group_withdrawal_panel() {
+    // Electron `Wallet.js` (feature/passport) draws `GroupBitcoinPanel` in
+    // each group row: the vault, its withdrawals, and Sign for a signer.
+    let fake = FakeTransport::new();
+    let key = "a".repeat(64);
+    let fed = format!("fed{}", "0".repeat(61));
+    let wd = format!("ab{}", "0".repeat(62));
+    fake.on(
+        &format!("GET {P}/groups"),
+        200,
+        json!({ "type": "Collection", "data": [{
+            "id": "grp00001", "name": "Ops Wing", "members": ["m1", "m2", "m3"],
+            "threshold": 2 }] }),
+    );
+    fake.on(
+        &format!("GET {P}/groups/grp00001/wallet"),
+        200,
+        json!({ "type": "GroupWallet", "data": {
+            "groupId": "grp00001", "mode": "federation", "federationId": fed,
+            "address": "tb1qtestvault", "threshold": 2,
+            "keys": [key, "b".repeat(64), "c".repeat(64)],
+            "viewerIsSigner": true, "viewerKey": key, "previous": [],
+            "bitcoinEnable": false } }),
+    );
+    fake.on(
+        &format!("GET {P}/groups/grp00001/withdrawals"),
+        200,
+        json!({ "type": "GroupWithdrawalList", "data": [{
+            "id": wd, "requestId": wd, "groupId": "grp00001", "federationId": fed,
+            "destinationAddress": "tb1qtestpayee", "amountSats": 12000, "feeSats": 1000,
+            "status": "pending", "signers": ["b".repeat(64)], "threshold": 2,
+            "createdAt": "2026-11-20T10:00:00.000Z" }] }),
+    );
+    fake.on(
+        &format!("POST {P}/groups/grp00001/withdrawals/{wd}/signatures"),
+        200,
+        json!({ "type": "GroupWithdrawal", "data": { "status": "pending" } }),
+    );
+    let d = tempfile::tempdir().unwrap();
+    let mut g = signed_in();
+    g.features.insert("wallet".into(), true);
+    let mut h = harness(WalletTab::new(keys_in(d.path())), &fake, g);
+    settle(&mut h, "withdrawal list", |_| {
+        has_request(&fake, "GET", &format!("{P}/groups/grp00001/withdrawals")).is_some()
+    });
+    for _ in 0..20 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.get_by_label("Ops Wing");
+    h.get_by_label("waiting for signatures");
+    h.get_by_label("Withdraw…");
+    click(&mut h, "Sign");
+    let path = format!("{P}/groups/grp00001/withdrawals/{wd}/signatures");
+    settle(&mut h, "signature post", |_| {
+        has_request(&fake, "POST", &path).is_some()
+    });
+    assert_eq!(has_request(&fake, "POST", &path), Some(Some(json!({}))));
 }
 
 #[test]
@@ -562,10 +672,11 @@ fn settings_fake() -> Arc<FakeTransport> {
     fake.on(
         "GET /settings",
         200,
-        json!({ "settings": { "fabricShareEncoding": "base64" }, "editable": true, "runtime": {} }),
+        // An older settings file may still hold the removed key.
+        json!({ "settings": { "fabricShareEncoding": "hex" }, "editable": true, "runtime": {} }),
     );
     fake.on(
-        "PUT /settings/fabricShareEncoding",
+        "PUT /settings/groupChatSeal",
         200,
         json!({ "success": true }),
     );
@@ -591,14 +702,11 @@ fn wait_label<S>(h: &mut Harness<'static, St<S>>, label: &str) {
 #[test]
 fn settings_put_then_settings_changed() {
     let fake = settings_fake();
-    let mut h = harness(
-        SettingsSection::new(Kind::ShareEncoding),
-        &fake,
-        signed_in(),
-    );
-    wait_label(&mut h, "hex body");
+    let mut h = harness(SettingsSection::new(Kind::Privacy), &fake, signed_in());
+    let label = "Seal outbound group chat (recommended)";
+    wait_label(&mut h, label);
     settle(&mut h, "editable", |st| st.screen.is_editable());
-    click(&mut h, "hex body");
+    click(&mut h, label);
     settle(&mut h, "SettingsChanged", |st| {
         st.env
             .actions
@@ -606,9 +714,33 @@ fn settings_put_then_settings_changed() {
             .any(|a| matches!(a, Action::SettingsChanged))
     });
     assert_eq!(
-        has_request(&fake, "PUT", "/settings/fabricShareEncoding"),
-        Some(Some(json!({ "value": "hex" })))
+        has_request(&fake, "PUT", "/settings/groupChatSeal"),
+        Some(Some(json!({ "value": true })))
     );
+}
+
+#[test]
+fn no_settings_section_writes_the_removed_share_encoding() {
+    // Upstream (feature/passport) removed `fabricShareEncoding`: shares are
+    // always `fabric:` links. No section offers or writes it any more; a
+    // settings file that still holds it is read without harm.
+    for kind in Kind::ALL {
+        let fake = settings_fake();
+        let mut h = harness(SettingsSection::new(kind), &fake, signed_in());
+        settle(&mut h, "settings read", |_| {
+            kind == Kind::Identity || has_request(&fake, "GET", "/settings").is_some()
+        });
+        for _ in 0..10 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_ne!(h.state().screen.title(), "Share encoding");
+        assert!(h.query_by_label("hex body").is_none(), "{kind:?}");
+        assert!(
+            has_request(&fake, "PUT", "/settings/fabricShareEncoding").is_none(),
+            "{kind:?}"
+        );
+    }
 }
 
 #[test]
@@ -652,7 +784,7 @@ fn registry_has_everything() {
         advanced: true,
         ..signed_in()
     }));
-    assert_eq!(r.settings.len(), 5);
+    assert_eq!(r.settings.len(), 4);
     assert!(r.pages.iter().any(|p| p.prefix() == "/account/"));
     assert!(r.pages.iter().any(|p| p.open("/notifications").is_some()));
     assert!(r.chrome.iter().any(|(s, _)| *s == gc_screen::Slot::Gate));
@@ -973,6 +1105,45 @@ fn linked_signers_pairing_confirms_the_chosen_scopes() {
     settle(&mut h, "cancel", |_| {
         has_request(&fake, "POST", &cancel).is_some()
     });
+}
+
+#[test]
+fn linked_signers_show_the_invitation_as_a_qr_code() {
+    // Upstream LinkedSigners.js shows the waiting invitation as a QR code
+    // (functions/protocolQr.js) beside the text and Copy.
+    let fake = FakeTransport::new();
+    fake.on(
+        &format!("GET {P}/delegation"),
+        200,
+        signers_view(json!({ "mode": "offer", "status": "waiting",
+                              "invitation": "fabric:test-invitation-only",
+                              "rendezvous": "https://relay.example.test" })),
+    );
+    let mut h = signers_page(&fake);
+    wait_label(&mut h, "Copy invitation");
+    h.get_by_label("Invitation QR code");
+}
+
+#[test]
+fn invitation_qr_is_a_square_module_image_with_a_quiet_border() {
+    use crate::signers::invitation_qr;
+    assert!(invitation_qr("").is_none());
+    let img = invitation_qr("fabric:test-invitation-only").unwrap();
+    let [w, h] = img.size;
+    assert_eq!(w, h);
+    // version 3 (29 modules: 27 bytes at level M), plus one module of margin
+    // on each side (protocolQr.js `margin: 1`)
+    assert_eq!(w, 29 + 2);
+    let px = |x: usize, y: usize| img.pixels[y * w + x];
+    for i in 0..w {
+        for p in [px(i, 0), px(0, i), px(i, w - 1), px(w - 1, i)] {
+            assert_eq!(p, egui::Color32::WHITE);
+        }
+    }
+    // the finder pattern's dark corner sits just inside the margin
+    assert_eq!(px(1, 1), egui::Color32::BLACK);
+    assert_eq!(px(w - 2, 1), egui::Color32::BLACK);
+    assert_eq!(px(1, w - 2), egui::Color32::BLACK);
 }
 
 #[test]

@@ -46,8 +46,36 @@ pub struct Keys {
     want_gate: AtomicBool,
 }
 
-/// What a finished key operation hands back: the key for `Action::Unlock`.
-pub type Unlocked = Result<Zeroizing<String>, KeyError>;
+/// The key for `Action::Unlock`, with the Passport v2 account and network
+/// the key file names (`None` in older files: the sidecar's defaults).
+pub struct UnlockedKey {
+    pub xprv: Zeroizing<String>,
+    pub account: Option<u32>,
+    pub network: Option<String>,
+}
+
+impl UnlockedKey {
+    fn new(xprv: Zeroizing<String>, blob: &Blob) -> Self {
+        UnlockedKey {
+            xprv,
+            account: blob.account,
+            network: blob.network.clone(),
+        }
+    }
+
+    /// The shell action that unlocks with this key.
+    pub fn into_action(self) -> gc_screen::Action {
+        gc_screen::Action::Unlock {
+            xprv: self.xprv,
+            account: self.account,
+            network: self.network,
+            nickname: None,
+        }
+    }
+}
+
+/// What a finished key operation hands back.
+pub type Unlocked = Result<UnlockedKey, KeyError>;
 
 impl Keys {
     pub fn new(dir: PathBuf, electron: Vec<PathBuf>) -> Arc<Self> {
@@ -103,7 +131,8 @@ impl Keys {
                 .file
                 .load()?
                 .ok_or(KeyError::Io("no identity stored".into()))?;
-            Ok(keyfile::open(&blob, &password)?.xprv)
+            let xprv = keyfile::open(&blob, &password)?.xprv;
+            Ok(UnlockedKey::new(xprv, &blob))
         })
     }
 
@@ -124,7 +153,7 @@ impl Keys {
             let blob = keyfile::seal(&secret, &public, &password, keyfile::now_iso())?;
             me.file.save(&blob)?;
             me.set_summary(Some(Summary::from(&blob)));
-            Ok(secret.xprv)
+            Ok(UnlockedKey::new(secret.xprv, &blob))
         })
     }
 
@@ -145,7 +174,7 @@ impl Keys {
             let (blob, secret) = keyfile::read_external(&path, &password)?;
             me.file.save(&blob)?;
             me.set_summary(Some(Summary::from(&blob)));
-            Ok(secret.xprv)
+            Ok(UnlockedKey::new(secret.xprv, &blob))
         })
     }
 

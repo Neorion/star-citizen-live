@@ -265,6 +265,8 @@ fn fake_sidecar_gates_unlock_ingest_proxy_and_stop() {
     // Unlock: the key goes to the sidecar, the pubkey into the gates.
     host.send(HostCmd::Unlock {
         xprv: Zeroizing::new("xprv-test-0001".to_string()),
+        account: Some(2),
+        network: Some("testnet".into()),
         nickname: Some("TestPilot".into()),
     })
     .unwrap();
@@ -272,6 +274,15 @@ fn fake_sidecar_gates_unlock_ingest_proxy_and_stop() {
     let id = h.state().gates().identity.clone().unwrap();
     assert_eq!(id.pubkey, "pub-of-xprv-test-0001");
     assert_eq!(id.nickname.as_deref(), Some("TestPilot"));
+    // Passport v2: the account and network reach the sidecar's unlock.
+    let unlock = fs::read_to_string(sidecar_dir.join("fake-record.jsonl"))
+        .unwrap()
+        .lines()
+        .find(|l| l.contains("\"event\":\"unlock\""))
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .unwrap();
+    assert_eq!(unlock["account"], 2);
+    assert_eq!(unlock["network"], "testnet");
 
     // Live lines are forwarded to the sidecar.
     let extra = fs::read_to_string(fixture("sample-combat")).unwrap();
@@ -326,6 +337,8 @@ fn unlock_without_a_sidecar_fails_cleanly() {
         .host
         .send(HostCmd::Unlock {
             xprv: Zeroizing::new("xprv-test-0002".to_string()),
+            account: None,
+            network: None,
             nickname: None,
         })
         .unwrap();

@@ -1162,3 +1162,81 @@ Newest first. "Open" items wait for Neo.
     `an_asked_electron_import_reaches_the_core_and_its_outcome_the_window`
     and `the_electron_history_is_found_under_its_stores_folder` (all failed
     to build before).
+- Security lows and Passport leftovers (branch `round5/sec`):
+  - 2026-12-03, review finding 13: gc-server now checks every method for
+    cross-site use, not only writes. Refused: `Sec-Fetch-Site` of
+    `cross-site` or `same-site`, a foreign `Origin`, or (older browsers
+    with no `Sec-Fetch-Site`) a foreign `Referer`. Kept: a top-level page
+    load (`navigate` + `document`) of a dashboard page only, so a link
+    still opens the dashboard but a navigation to an API path is refused;
+    same-origin, typed URLs, native clients (no such headers) and
+    configured origins such as `capacitor://localhost`. An origin equal to
+    `http://<Host>` now counts as same-origin, so the opt-in LAN bind works
+    for a browser on another device (writes from it were refused before).
+    Verified by gc-server tests
+    `cross_site_requests_are_refused_except_top_level_page_loads` and
+    `lan_dashboard_is_same_origin_by_its_host` (both failed before).
+  - 2026-12-03, review finding 15: every action in `rust.yml` is pinned
+    by its full commit SHA with the tag in a comment (checkout, setup-node
+    and upload-artifact v4, setup-python v5, Swatinem/rust-cache v2, its
+    annotated tag peeled to the commit, dtolnay/rust-toolchain `stable`
+    branch, whose `toolchain` input still defaults to stable at that
+    commit). SHAs looked up with read-only `git ls-remote`, because
+    `gh api` was not allowed for those repositories in this session; each
+    commit's `action.yml` fetched to confirm. A new Linux step in the test
+    job fails when a `uses:` line is not pinned (verified: it listed all
+    20 lines before the change and passes after, run locally). Only
+    `rust.yml` was changed; `upstream-drift.yml` (finding 14, on
+    `master`) and a Dependabot file for bumps are left for Neo.
+  - 2026-12-03, review finding 16: gc-bridge tells an installed build from
+    a development one by the bundled Node runtime next to the exe
+    (`node/node.exe`, the MSI layout; the same marker `locate_node` uses).
+    An installed build now accepts only `<exe dir>/app` and reports the
+    app folder missing otherwise; it no longer climbs to parent folders or
+    tries the working folder. Development builds keep the search.
+    `GC_SIDECAR_APP_DIR` and an explicit config still win in both (the
+    user sets those). The web assets lookup in gc-app goes through the
+    same function. Verified by gc-bridge
+    `an_installed_build_accepts_only_its_own_app_folder` (it found the
+    planted root `app` before the fix).
+  - 2026-12-03, Passport leftover: `gc_screen::Action::Unlock` and
+    `HostCmd::Unlock` gained `account` and `network`; the identity screens
+    take them from the same key file they decrypt (`UnlockedKey`), and the
+    runtime builds the bridge's `IdentityKey` with them. `None` keeps the
+    sidecar's defaults, as before. Verified by gc-screens-identity
+    `unlock_carries_the_files_account_and_network` (did not compile
+    before) and gc-app `fake_sidecar_gates_unlock_ingest_proxy_and_stop`,
+    whose fake sidecar now records the unlock body's account and network.
+  - 2026-12-03, Passport leftover: Electron's `Wallet.js` on
+    `feature/passport` draws `GroupBitcoinPanel` inside each group row, so
+    the Rust Wallet tab now does the same with
+    `gc_screens_social::group_wallet::GroupWallet` (one per group, its
+    withdrawal list polled every 15 s like the group page, the vault
+    re-read after a request or a signature) rather than linking to the
+    group page. gc-screens-identity now depends on gc-screens-social for
+    it (no cycle). The row keeps name, k-of-n, mode and, with bitcoin on,
+    the balance. Verified by gc-screens-identity
+    `wallet_group_rows_use_the_group_withdrawal_panel` (no withdrawal list
+    was requested before).
+  - 2026-12-03, Passport leftover: upstream removed `fabricShareEncoding`
+    (no JS reads or writes it; shares are always `fabric:` links). The
+    Rust "Share encoding" settings section did nothing but write it, so
+    the section is removed rather than kept as a dead control. Nothing in
+    Rust reads the key; an older settings file that holds it loads as
+    before (the sidecar owns the file). Verified by gc-screens-identity
+    `no_settings_section_writes_the_removed_share_encoding` (failed
+    before); `settings_put_then_settings_changed` now uses a Privacy
+    switch.
+  - 2026-12-03, Passport leftover: the waiting pairing invitation shows
+    as a QR code, as upstream `LinkedSigners.js` does (level M, one-module
+    margin, 196 px, alt "Invitation QR code"). New crate `qrcode` 0.15
+    (widely used, MIT or Apache-2.0) with default features off: encoder
+    only, no image crate. The texture is made once per invitation, not per
+    frame. Verified by gc-screens-identity
+    `linked_signers_show_the_invitation_as_a_qr_code` and
+    `invitation_qr_is_a_square_module_image_with_a_quiet_border` (neither
+    compiled before). Whether a phone scans it was not tried (inferred).
+    Not ported: the per-app account-sync rows, which need upstream's
+    `mergeDeviceRows` and `chipsFor` (about 250 lines of merge and stage
+    logic), more than a small change; the Account page keeps its summary.
+    `FabricAccountVault` import stays open (needs a sidecar route).

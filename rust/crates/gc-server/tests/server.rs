@@ -537,10 +537,132 @@ fn host_and_origin_checks() {
     let r = request(a, "PUT", "/settings/x", &[JSON_CT, ("Origin", &own)], "{}");
     assert_eq!(r.status, 200);
     assert_eq!(r.json()["origin"], Value::Null);
-    // reads from a page do not need an Origin check (browser blocks reading)
+    // reads from a foreign page are refused too (review finding 13, below)
     assert_eq!(
         request(a, "GET", &url, &[("Origin", "https://evil.example")], "").status,
-        200
+        403
+    );
+    h.shutdown();
+}
+
+#[test]
+fn cross_site_requests_are_refused_except_top_level_page_loads() {
+    // Review finding 13: a website could make the browser send GETs that
+    // were forwarded to the sidecar (blind request forgery). Every method is
+    // now checked; only a top-level page load of a dashboard page may come
+    // from another site.
+    let sc = start_sidecar();
+    let dir = assets_fixture("xsite");
+    let cfg = ServerConfig {
+        allowed_origins: vec!["capacitor://localhost".into()],
+        assets_dir: Some(dir.clone()),
+        ..with_sidecar(sc)
+    };
+    let (h, _) = start(cfg);
+    let a = h.addr();
+    let port = a.port();
+    let own = format!("http://127.0.0.1:{port}");
+    let own_page = format!("{own}/groups");
+    let forwarded = format!("{P}/groups");
+    let local = format!("{P}/combat");
+    let get = |p: &str, hdrs: &[(&str, &str)]| request(a, "GET", p, hdrs, "");
+    let cross_fetch = [
+        ("Sec-Fetch-Site", "cross-site"),
+        ("Sec-Fetch-Mode", "no-cors"),
+    ];
+    let same_site = [("Sec-Fetch-Site", "same-site"), ("Sec-Fetch-Mode", "cors")];
+    let foreign_origin = [("Origin", "https://evil.example")];
+    let foreign_referer = [("Referer", "https://evil.example/page?x=1")];
+    let nav_doc = [
+        ("Sec-Fetch-Site", "cross-site"),
+        ("Sec-Fetch-Mode", "navigate"),
+        ("Sec-Fetch-Dest", "document"),
+    ];
+    for p in [forwarded.as_str(), local.as_str(), "/peers"] {
+        for hdrs in [
+            &cross_fetch[..],
+            &same_site[..],
+            &foreign_origin[..],
+            &foreign_referer[..],
+            // a cross-site top-level navigation to an API path
+            &nav_doc[..],
+        ] {
+            let r = get(p, hdrs);
+            assert_eq!(r.status, 403, "GET {p} {hdrs:?}");
+            assert!(!r.has_header("x-sidecar: yes"), "GET {p} {hdrs:?}");
+        }
+    }
+    // HEAD and OPTIONS (a preflight) from another site
+    assert_eq!(request(a, "HEAD", &forwarded, &cross_fetch, "").status, 403);
+    assert_eq!(
+        request(a, "OPTIONS", &forwarded, &foreign_origin, "").status,
+        403
+    );
+    // a page embedding the dashboard in a frame is not a top-level load
+    let frame = [
+        ("Sec-Fetch-Site", "cross-site"),
+        ("Sec-Fetch-Mode", "navigate"),
+        ("Sec-Fetch-Dest", "iframe"),
+    ];
+    assert_eq!(get("/", &frame).status, 403);
+    // allowed: a link from another site to a dashboard page
+    for p in ["/", "/groups/g1", "/overlay"] {
+        let mut nav = nav_doc.to_vec();
+        nav.push(("Referer", "https://evil.example/"));
+        assert_eq!(get(p, &nav).status, 200, "navigate {p}");
+    }
+    // allowed: older browsers send no Sec-Fetch-*; a link still carries a
+    // foreign Referer
+    assert_eq!(get("/", &foreign_referer).status, 200);
+    // allowed: the dashboard's own requests, typed URLs, native clients,
+    // the configured Capacitor origin
+    for hdrs in [
+        &[("Sec-Fetch-Site", "same-origin"), ("Referer", own.as_str())][..],
+        &[("Sec-Fetch-Site", "none"), ("Sec-Fetch-Mode", "navigate")][..],
+        &[("Referer", own_page.as_str())][..],
+        &[][..],
+        &[
+            ("Origin", "capacitor://localhost"),
+            ("Sec-Fetch-Site", "cross-site"),
+        ][..],
+    ] {
+        let r = get(&forwarded, hdrs);
+        assert_eq!(r.status, 200, "{hdrs:?}");
+        assert!(r.has_header("x-sidecar: yes"), "{hdrs:?}");
+    }
+    h.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn lan_dashboard_is_same_origin_by_its_host() {
+    // With the opt-in non-loopback bind, a browser on another device opens
+    // the dashboard at the computer's IP. Its own requests carry that
+    // address as Origin or Referer and must not count as cross-site.
+    let fake = Arc::new(Fake::default());
+    let h = Server::start(
+        ServerConfig {
+            bind: "0.0.0.0:0".parse().unwrap(),
+            allow_non_loopback: true,
+            ..Default::default()
+        },
+        fake,
+    )
+    .unwrap();
+    let port = h.port();
+    let a: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let lan = format!("192.0.2.10:{port}");
+    let lan_origin = format!("http://{lan}");
+    let url = format!("{P}/combat");
+    let r = request_raw_host(a, "GET", &url, &lan, &[("Referer", &lan_origin)], "");
+    assert_eq!(r.status, 200);
+    let sync = format!("{P}/corpus/sync");
+    let r = request_raw_host(a, "POST", &sync, &lan, &[("Origin", &lan_origin)], "");
+    assert_eq!(r.status, 200);
+    let other = [("Origin", "http://192.0.2.99:3041")];
+    assert_eq!(
+        request_raw_host(a, "GET", &url, &lan, &other, "").status,
+        403
     );
     h.shutdown();
 }

@@ -84,6 +84,10 @@ pub enum HostCmd {
     },
     Unlock {
         xprv: Zeroizing<String>,
+        /// Passport v2 account under the master key (`None`: account 0).
+        account: Option<u32>,
+        /// Passport v2 network (`None`: the sidecar's default).
+        network: Option<String>,
         nickname: Option<String>,
     },
     Lock,
@@ -990,8 +994,18 @@ impl Shell {
                     self.screens.stack.pop();
                 }
                 Action::Toast(t) => self.push_toast(t),
-                Action::Unlock { xprv, nickname } => {
-                    let _ = self.host.send(HostCmd::Unlock { xprv, nickname });
+                Action::Unlock {
+                    xprv,
+                    account,
+                    network,
+                    nickname,
+                } => {
+                    let _ = self.host.send(HostCmd::Unlock {
+                        xprv,
+                        account,
+                        network,
+                        nickname,
+                    });
                 }
                 Action::Lock => {
                     let _ = self.host.send(HostCmd::Lock);

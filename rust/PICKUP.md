@@ -402,17 +402,23 @@ taken on 2026-12-03: yes.)
 ## Known gaps and next steps
 
 - Passport follow-ups (2026-12-03, not done):
-  - `Action::Unlock` carries only the xprv; account and network do not yet
-    reach the sidecar unlock (gc-bridge is ready; gc-screen and gc-app need
-    a small change). No effect today: the app only makes account 0 keys
-    (inferred).
+  - Done 2026-12-03 (round 5): `Action::Unlock` and `HostCmd::Unlock`
+    carry the key file's account and network to the sidecar unlock.
   - Upstream Electron's new `FabricAccountVault` identity files cannot be
     imported; the import says to restore from the seed phrase. Reading
     them needs a sidecar route, since Rust must not reimplement Fabric.
-  - The Wallet tab's group rows still use the old group panel; the group
-    page has the new withdrawal panel (`gc_screens_social::group_wallet`).
-  - Settings still writes `fabricShareEncoding`, which upstream removed.
-  - Invitation QR code and per-app account-sync rows are not ported.
+  - Done 2026-12-03 (round 5): the Wallet tab's group rows hold the group
+    withdrawal panel (`gc_screens_social::group_wallet`), as Electron's
+    `Wallet.js` does.
+  - Done 2026-12-03 (round 5): the "Share encoding" settings section,
+    whose only control wrote the removed `fabricShareEncoding`, is gone;
+    an old settings file holding the key is left alone.
+  - Done 2026-12-03 (round 5): the pairing invitation shows as a QR code
+    (crate `qrcode`, encoder only).
+  - Per-app account-sync rows are not ported: they need upstream's
+    `mergeDeviceRows` (`functions/clusterDevices.js`) and `chipsFor`
+    (`functions/clusterInventory.js`), about 250 lines of merge and stage
+    logic; the Account page keeps its sync summary and "Sync account now".
   - Group withdrawal signing (`POST …/withdrawals/:id/signatures`) is no
     longer forwarded from the web port (review finding 4, verified by test).
   - The sync report's "removed route" rows for group withdrawals and RSI

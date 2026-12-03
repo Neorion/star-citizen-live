@@ -69,7 +69,7 @@ const server = http.createServer((req, res) => {
     if (route === `POST ${base}/identity/session`) {
       if (body.lock) { identity = null; record('lock'); return send(200, { ok: true, locked: true }); }
       identity = body.xprv;
-      record('unlock', { xprv: body.xprv });
+      record('unlock', { xprv: body.xprv, account: body.account, network: body.network });
       return send(200, { ok: true, pubkey: `pub-of-${body.xprv}` });
     }
     if (route === `POST ${base}/ingest/lines`) {

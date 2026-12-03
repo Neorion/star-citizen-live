@@ -128,6 +128,15 @@ fn text(status: StatusCode, ct: &'static str, body: impl Into<Body>) -> Response
 }
 
 /// `Some(response)` when the request is for a static page or file.
+/// A dashboard page (the SPA shell or the overlay), the only paths another
+/// site may open as a top-level page load (review finding 13).
+pub fn is_page(path: &str, headers: &HeaderMap) -> bool {
+    is_spa_path(path)
+        || is_sessions_page(path, headers)
+        || path == "/overlay"
+        || path == "/overlay.html"
+}
+
 pub async fn dispatch(
     assets: Option<&Path>,
     spa: &SpaCache,
