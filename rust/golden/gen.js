@@ -29,6 +29,12 @@ function stable (v) {
 }
 
 async function main () {
+  // syncFiles resolves symlinks before hashing, and on macOS /tmp links to
+  // /private/tmp, so the ids would differ from CI's. Refuse rather than
+  // write golden files that only match this machine.
+  if (fs.realpathSync('/tmp') !== '/tmp') {
+    throw new Error('/tmp is a symlink here (macOS): run gen.js on Linux, e.g. in CI, so session ids match.');
+  }
   const files = fs.readdirSync(fixtures).filter((f) => f.endsWith('.log')).sort();
   for (const f of files) {
     const base = f.replace(/\.log$/, '');
