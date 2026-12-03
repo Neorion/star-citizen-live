@@ -1108,6 +1108,45 @@ fn linked_signers_pairing_confirms_the_chosen_scopes() {
 }
 
 #[test]
+fn linked_signers_show_the_invitation_as_a_qr_code() {
+    // Upstream LinkedSigners.js shows the waiting invitation as a QR code
+    // (functions/protocolQr.js) beside the text and Copy.
+    let fake = FakeTransport::new();
+    fake.on(
+        &format!("GET {P}/delegation"),
+        200,
+        signers_view(json!({ "mode": "offer", "status": "waiting",
+                              "invitation": "fabric:test-invitation-only",
+                              "rendezvous": "https://relay.example.test" })),
+    );
+    let mut h = signers_page(&fake);
+    wait_label(&mut h, "Copy invitation");
+    h.get_by_label("Invitation QR code");
+}
+
+#[test]
+fn invitation_qr_is_a_square_module_image_with_a_quiet_border() {
+    use crate::signers::invitation_qr;
+    assert!(invitation_qr("").is_none());
+    let img = invitation_qr("fabric:test-invitation-only").unwrap();
+    let [w, h] = img.size;
+    assert_eq!(w, h);
+    // version 3 (29 modules: 27 bytes at level M), plus one module of margin
+    // on each side (protocolQr.js `margin: 1`)
+    assert_eq!(w, 29 + 2);
+    let px = |x: usize, y: usize| img.pixels[y * w + x];
+    for i in 0..w {
+        for p in [px(i, 0), px(0, i), px(i, w - 1), px(w - 1, i)] {
+            assert_eq!(p, egui::Color32::WHITE);
+        }
+    }
+    // the finder pattern's dark corner sits just inside the margin
+    assert_eq!(px(1, 1), egui::Color32::BLACK);
+    assert_eq!(px(w - 2, 1), egui::Color32::BLACK);
+    assert_eq!(px(1, w - 2), egui::Color32::BLACK);
+}
+
+#[test]
 fn linked_signers_show_the_locked_answer() {
     let fake = FakeTransport::new();
     fake.on(

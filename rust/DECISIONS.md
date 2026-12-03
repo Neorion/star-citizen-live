@@ -1131,3 +1131,16 @@ Newest first. "Open" items wait for Neo.
     `no_settings_section_writes_the_removed_share_encoding` (failed
     before); `settings_put_then_settings_changed` now uses a Privacy
     switch.
+  - 2026-12-03, Passport leftover: the waiting pairing invitation shows
+    as a QR code, as upstream `LinkedSigners.js` does (level M, one-module
+    margin, 196 px, alt "Invitation QR code"). New crate `qrcode` 0.15
+    (widely used, MIT or Apache-2.0) with default features off: encoder
+    only, no image crate. The texture is made once per invitation, not per
+    frame. Verified by gc-screens-identity
+    `linked_signers_show_the_invitation_as_a_qr_code` and
+    `invitation_qr_is_a_square_module_image_with_a_quiet_border` (neither
+    compiled before). Whether a phone scans it was not tried (inferred).
+    Not ported: the per-app account-sync rows, which need upstream's
+    `mergeDeviceRows` and `chipsFor` (about 250 lines of merge and stage
+    logic), more than a small change; the Account page keeps its summary.
+    `FabricAccountVault` import stays open (needs a sidecar route).

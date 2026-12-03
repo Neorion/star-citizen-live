@@ -13,8 +13,11 @@
 //! unlocked identity, so gc-server never forwards them from its web port;
 //! this screen reaches the sidecar over the app's own `Remote`.
 //!
-//! Not ported: the invitation QR code (the text and Copy are shown) and the
-//! per-app account-sync rows (the Account page keeps its sync summary).
+//! The waiting invitation is also shown as a QR code (upstream
+//! `functions/protocolQr.js`: level M, a one-module margin, 196 px).
+//!
+//! Not ported: the per-app account-sync rows (the Account page keeps its
+//! sync summary).
 
 use crate::common::{self, arr, enc, err_text, field, ghost, muted, p, primary, s, warn, Writes};
 use egui::{RichText, Ui};
@@ -65,10 +68,36 @@ enum Act {
     Accept,
 }
 
+/// The invitation as a QR image, one pixel per module with a one-module
+/// white margin (upstream `protocolQrDataUrl`: level M, `margin: 1`).
+/// `None` for empty text or text too long for a QR code.
+pub fn invitation_qr(text: &str) -> Option<egui::ColorImage> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::M).ok()?;
+    let n = code.width();
+    let side = n + 2;
+    let mut pixels = vec![egui::Color32::WHITE; side * side];
+    for (i, c) in code.to_colors().into_iter().enumerate() {
+        if c == qrcode::Color::Dark {
+            pixels[(i / n + 1) * side + i % n + 1] = egui::Color32::BLACK;
+        }
+    }
+    Some(egui::ColorImage::new([side, side], pixels))
+}
+
+/// Upstream shows the QR code 196 px wide.
+const QR_SIDE: f32 = 196.0;
+
 pub struct LinkedSigners {
     view: Poller,
     hub: String,
     invitation: String,
+    /// The QR texture for the invitation it was made from (made once per
+    /// invitation, not per frame).
+    qr: Option<(String, egui::TextureHandle)>,
     scopes: Vec<&'static str>,
     writes: Writes<Act>,
     error: Option<String>,
@@ -86,6 +115,7 @@ impl LinkedSigners {
             view: Poller::new(p("/delegation"), EVERY),
             hub: String::new(),
             invitation: String::new(),
+            qr: None,
             scopes: vec!["identity"],
             writes: Writes::default(),
             error: None,
@@ -164,6 +194,23 @@ impl LinkedSigners {
         }
     }
 
+    fn show_qr(&mut self, ui: &mut Ui, invitation: &str) {
+        if self.qr.as_ref().is_none_or(|(t, _)| t != invitation) {
+            self.qr = invitation_qr(invitation).map(|img| {
+                let tex =
+                    ui.ctx()
+                        .load_texture("invitation-qr", img, egui::TextureOptions::NEAREST);
+                (invitation.to_string(), tex)
+            });
+        }
+        if let Some((_, tex)) = &self.qr {
+            ui.add(egui::Image::new(tex).fit_to_exact_size(egui::vec2(QR_SIDE, QR_SIDE)))
+                .widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "Invitation QR code")
+                });
+        }
+    }
+
     fn show_pairing(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, pairing: &Value) {
         let busy = self.writes.busy();
         let peer = match s(pairing, "peerLabel") {
@@ -179,10 +226,11 @@ impl LinkedSigners {
                         ui,
                         &format!(
                             "Open Add a signer on the other app (Passport, another GoonCitizen, or Hub) \
-                             and paste this invitation. It goes through {via}."
+                             and scan or paste this invitation. It goes through {via}."
                         ),
                     );
                     let inv = s(pairing, "invitation").to_string();
+                    self.show_qr(ui, &inv);
                     common::mono(ui, &inv);
                     ui.horizontal(|ui| {
                         if ghost(ui, "Copy invitation", !inv.is_empty()) {
