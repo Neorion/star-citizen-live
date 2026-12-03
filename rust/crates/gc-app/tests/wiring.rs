@@ -254,9 +254,13 @@ fn fake_sidecar_gates_unlock_ingest_proxy_and_stop() {
     let mut p = remote.get("/services/star-citizen/sidecar/health");
     let health = p.wait(WAIT).cloned().unwrap().unwrap();
     assert_eq!(health["ok"], true);
-    // The web server proxies to it too.
-    let (status, body) = http_get(&url, "/services/star-citizen/sidecar/health");
+    // The web server proxies the dashboard's routes to it too, but not
+    // routes the dashboard does not use (review finding 4).
+    let (status, body) = http_get(&url, "/settings");
     assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"fake\""), "{body}");
+    let (status, body) = http_get(&url, "/services/star-citizen/sidecar/health");
+    assert_eq!(status, 404, "{body}");
 
     // Unlock: the key goes to the sidecar, the pubkey into the gates.
     host.send(HostCmd::Unlock {

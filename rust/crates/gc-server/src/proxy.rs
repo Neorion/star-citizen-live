@@ -90,6 +90,173 @@ pub fn sidecar_only(path: &str) -> bool {
         || is_withdrawal_signature(path)
 }
 
+/// The sidecar routes the web port forwards (review finding 4): the ones
+/// the web dashboard (`assets/index.html`, built from `components/`) and the
+/// overlay page call, minus the identity-acting ones refused by
+/// [`sidecar_only`]. Paths below `/services/star-citizen`; each also
+/// matches without that prefix, because the sidecar answers many routes
+/// both ways and the dashboard uses both. `:id` is one non-empty segment.
+/// Anything else, a route upstream adds later included, gets `404` until
+/// it is listed here (and in DECISIONS.md). The Rust screens do not use
+/// this port: they reach the sidecar over their own `Remote`.
+const WEB_ALLOWED: &[&str] = &[
+    // Settings, peers, presence, profiles, search
+    "/settings",
+    "/settings/:id",
+    "/settings/discord/secrets",
+    "/settings/primaryGroup/from-message",
+    "/peers",
+    "/peers/:id",
+    "/peers/announce",
+    "/peers/restore-seeds",
+    "/network/observe",
+    "/presence",
+    "/presence/roster",
+    "/presence/ship",
+    "/profile",
+    "/profiles",
+    "/profiles/:id",
+    "/search",
+    "/ships",
+    "/overlay/primary-group",
+    // Groups (the withdrawal request and list; never its signatures)
+    "/groups",
+    "/groups/:id",
+    "/groups/:id/applications",
+    "/groups/:id/fleets",
+    "/groups/:id/invites",
+    "/groups/:id/invites/:id/accept",
+    "/groups/:id/invites/:id/reject",
+    "/groups/:id/members",
+    "/groups/:id/proposals",
+    "/groups/:id/proposals/:id/votes",
+    "/groups/:id/share",
+    "/groups/:id/statechain",
+    "/groups/:id/wallet",
+    "/groups/:id/withdrawals",
+    "/groups/share/ingest",
+    "/group-applications/:id/decision",
+    "/local-groups",
+    "/local-groups/:id",
+    "/local-groups/:id/members",
+    "/local-groups/:id/members/:id",
+    // Missions, applications, claims, broadcasts, inbox
+    "/missions",
+    "/missions/:id",
+    "/missions/:id/applications",
+    "/missions/:id/apply",
+    "/missions/:id/broadcast",
+    "/missions/:id/cancel",
+    "/missions/:id/claim",
+    "/missions/:id/escrow",
+    "/missions/:id/payout",
+    "/missions/:id/share",
+    "/applications",
+    "/applications/:id/decision",
+    "/claims",
+    "/claims/:id/validate",
+    "/missionbroadcasts",
+    "/missionbroadcasts/:id/accept",
+    "/missionbroadcasts/:id/ignore",
+    "/inbox",
+    "/inbox/:id/dismiss",
+    "/inbox/:id/ignore",
+    // Fleets
+    "/fleets",
+    "/fleets/samples",
+    "/fleets/:id",
+    "/fleets/:id/share",
+    "/fleets/:id/ships",
+    "/fleets/:id/ships/:id",
+    // Chat, Fabric messages, Discord, group voice
+    "/chat/channels",
+    "/chat/messages",
+    "/fabric/messages",
+    "/fabric/messages/clear",
+    "/fabric/messages/decode",
+    "/fabric/messages/tree",
+    "/fabric/messages/:id",
+    "/discord/guilds",
+    "/discord/guilds/:id/channels",
+    "/discord/guilds/:id/members",
+    "/discord/guilds/:id/roles",
+    "/discord/link",
+    "/discord/channels/:id",
+    "/voice",
+    "/voice/join",
+    "/voice/leave",
+    "/voice/signal",
+    "/voice/signals",
+    "/voice/speaking",
+    // Activity, map, records, files, documents, notes
+    "/activity-tree/publish",
+    "/locations",
+    "/locations/:id",
+    "/locations/map",
+    "/locations/reports",
+    "/collections/:id/:id",
+    "/files",
+    "/files/:id",
+    "/files/:id/pin",
+    "/files/:id/cluster-sync",
+    "/documents",
+    "/documents/:id",
+    "/documents/:id/publish",
+    "/documents/market/chunks",
+    "/documents/market/agent/wants",
+    "/notes",
+    "/notes/:id",
+    "/notes/:id/pin",
+    "/notes/:id/share",
+    // Wallets (reads and the regtest faucet; never `bitcoin/send`)
+    "/wallet",
+    "/bitcoin/status",
+    "/bitcoin/wallet",
+    "/bitcoin/receive",
+    "/bitcoin/transactions",
+    "/bitcoin/utxos",
+    "/bitcoin/faucet",
+    // RSI lookups, and the read-only linked-signers list
+    "/rsi/claim",
+    "/rsi/citizens/:id",
+    "/rsi/citizens/:id/verify",
+    "/rsi/orgs/:id",
+    "/delegation",
+];
+
+/// Allowed only as written (no prefixed form): the peering probe and the
+/// read of this origin's Passport session.
+const WEB_ALLOWED_ROOT: [&str; 2] = ["/services/peering", "/sessions/current"];
+
+fn pattern_matches(pattern: &str, path: &str) -> bool {
+    let mut want = pattern.split('/');
+    let mut got = path.split('/');
+    loop {
+        match (want.next(), got.next()) {
+            (None, None) => return true,
+            (Some(":id"), Some(seg)) if !seg.is_empty() => {}
+            (Some(w), Some(seg)) if w == seg => {}
+            _ => return false,
+        }
+    }
+}
+
+/// True when the web port may forward `path` to the sidecar: it is on the
+/// allowlist and not refused by [`sidecar_only`].
+pub fn web_allowed(path: &str) -> bool {
+    if sidecar_only(path) {
+        return false;
+    }
+    if WEB_ALLOWED_ROOT.contains(&path) {
+        return true;
+    }
+    let tail = path
+        .strip_prefix("/services/star-citizen")
+        .filter(|t| t.starts_with('/'))
+        .unwrap_or(path);
+    WEB_ALLOWED.iter().any(|p| pattern_matches(p, tail))
+}
+
 /// True for a path that the sidecar's WHATWG URL parser would rewrite
 /// before routing (backslashes, a leading `//` read as a host, `.`/`..`
 /// segments, also as `%2e`). Such paths are refused rather than forwarded,
@@ -246,4 +413,42 @@ fn settings_defaults() -> Value {
             "discord": {"enable": false}
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowlist_patterns_are_well_formed_and_never_refused() {
+        for p in WEB_ALLOWED.iter().chain(WEB_ALLOWED_ROOT.iter()) {
+            assert!(p.starts_with('/') && !p.ends_with('/'), "{p}");
+            assert!(!p.split('/').skip(1).any(str::is_empty), "{p}");
+            assert!(!p.starts_with("/services/star-citizen"), "{p}");
+            let concrete = p.replace(":id", "x");
+            assert!(web_allowed(&concrete), "{p}");
+            assert!(!sidecar_only(&concrete), "{p} is also refused");
+        }
+    }
+
+    #[test]
+    fn matches_the_prefixed_and_bare_forms_segment_by_segment() {
+        assert!(web_allowed("/services/star-citizen/groups/g1/members"));
+        assert!(web_allowed("/groups/g1/members"));
+        assert!(!web_allowed("/groups//members"));
+        assert!(!web_allowed("/groups/g1/members/"));
+        assert!(!web_allowed("/groups/g1/members/x"));
+        assert!(!web_allowed("/services/star-citizen"));
+        assert!(!web_allowed("/services/star-citizen/services/peering"));
+        assert!(!web_allowed("/services/star-citizen/sessions/current"));
+        assert!(!web_allowed("/services/star-citizenx/groups"));
+        assert!(!web_allowed(
+            "/services/star-citizen/groups/g1/withdrawals/ab/signatures"
+        ));
+        assert!(!web_allowed("/services/star-citizen/bitcoin/send"));
+        assert!(!web_allowed("/services/star-citizen/identity/cluster"));
+        assert!(!web_allowed(
+            "/services/star-citizen/delegation/requests/h/sign"
+        ));
+    }
 }

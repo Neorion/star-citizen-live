@@ -381,7 +381,7 @@ def route_owner(r, pm):
             continue
         if _route_match(r, nr[key]):
             return key, label
-    return "proxied", "proxied to the sidecar"
+    return "proxied", "sidecar (web port: only if on gc-server's WEB_ALLOWED list)"
 
 
 # ------------------------------------------------------------ LiveRelay

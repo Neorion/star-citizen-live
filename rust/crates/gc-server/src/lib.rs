@@ -383,6 +383,14 @@ async fn handle(State(st): State<Arc<AppState>>, req: Request) -> Response<Body>
     if let Some(r) = routes::dispatch(&st, &parts.method, &parts.uri, &bytes).await {
         return r;
     }
+    // Review finding 4: only the sidecar routes the web dashboard uses are
+    // forwarded (with the token); anything else stays on this side.
+    if !proxy::web_allowed(path) {
+        return json_response(
+            StatusCode::NOT_FOUND,
+            &serde_json::json!({"error": "Not found", "path": path}),
+        );
+    }
     let sidecar = st.sidecar.read().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(sc) = &sidecar else {
         return proxy::degraded(&parts.method, path).unwrap_or_else(proxy::fabric_down);

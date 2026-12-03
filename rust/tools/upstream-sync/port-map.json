@@ -635,7 +635,7 @@
     }
   },
   "rust_native_routes": {
-    "about": "Routes gc-server answers itself (crates/gc-server/src/routes.rs, features.rs, statics.rs). Every other path is passed through to the sidecar. P = /services/star-citizen.",
+    "about": "Routes gc-server answers itself (crates/gc-server/src/routes.rs, features.rs, statics.rs). Other paths go to the sidecar only if they are on the web-port allowlist (WEB_ALLOWED in crates/gc-server/src/proxy.rs); sidecar_only lists the ones it always refuses. P = /services/star-citizen.",
     "log": [
       "P",
       "P/monitor",

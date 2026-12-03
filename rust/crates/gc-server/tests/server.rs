@@ -145,7 +145,7 @@ fn start_sidecar() -> SocketAddr {
                     "origin": h("origin"),
                     "host": h("host"),
                 });
-                let status = if parts.uri.path() == "/teapot" {
+                let status = if parts.uri.query() == Some("teapot") {
                     StatusCode::IM_A_TEAPOT
                 } else {
                     StatusCode::OK
@@ -412,7 +412,7 @@ fn proxy_round_trips_method_body_status_and_token() {
     assert_eq!(j["token"], "launch-token");
     assert_eq!(j["auth"], "Bearer abc");
     assert_eq!(j["host"], sc.to_string());
-    let r = request(a, "GET", "/teapot", &[], "");
+    let r = request(a, "GET", "/ships?teapot", &[], "");
     assert_eq!(r.status, 418);
     let r = request(a, "DELETE", &format!("{P}/fleets/abc"), &[], "");
     assert_eq!(r.json()["method"], "DELETE");
@@ -761,7 +761,7 @@ fn snapshots_list_delete_image() {
 fn sidecar_can_be_set_after_start() {
     let (h, _) = start(ServerConfig::default());
     let a = h.addr();
-    assert_eq!(request(a, "GET", "/teapot", &[], "").status, 503);
+    assert_eq!(request(a, "GET", "/ships?teapot", &[], "").status, 503);
     let sc = start_sidecar();
     h.set_sidecar(Some(SidecarConfig {
         base_url: format!("http://{sc}"),
@@ -769,7 +769,7 @@ fn sidecar_can_be_set_after_start() {
         live_port: None,
     }))
     .unwrap();
-    let r = request(a, "GET", "/teapot", &[], "");
+    let r = request(a, "GET", "/ships?teapot", &[], "");
     assert_eq!(r.status, 418);
     let r = request(a, "GET", "/peers", &[], "");
     assert_eq!(r.json()["token"], "late-token");
@@ -781,7 +781,7 @@ fn sidecar_can_be_set_after_start() {
         }))
         .is_err());
     h.set_sidecar(None).unwrap();
-    assert_eq!(request(a, "GET", "/teapot", &[], "").status, 503);
+    assert_eq!(request(a, "GET", "/ships?teapot", &[], "").status, 503);
     h.shutdown();
 }
 
@@ -988,6 +988,54 @@ fn map_assets_are_allow_listed() {
 }
 
 #[test]
+fn only_routes_the_dashboard_uses_are_forwarded() {
+    // Review finding 4, step 2: an allowlist. A route the web dashboard does
+    // not use (a new upstream route included) is not forwarded until it is
+    // added to gc-server's list.
+    let sc = start_sidecar();
+    let (h, _) = start(with_sidecar(sc));
+    let a = h.addr();
+    for (m, p) in [
+        ("GET", format!("{P}/groups")),
+        ("POST", format!("{P}/missions")),
+        ("POST", format!("{P}/missions/m1/apply")),
+        ("DELETE", format!("{P}/fleets/f1/ships/s1")),
+        ("GET", format!("{P}/bitcoin/status")),
+        ("GET", format!("{P}/delegation")),
+        ("POST", format!("{P}/inbox/i1/dismiss")),
+        ("GET", "/peers".to_string()),
+        ("GET", "/peers/02ab".to_string()),
+        ("PUT", "/settings/nickname".to_string()),
+        ("GET", "/sessions/current".to_string()),
+    ] {
+        let r = request(a, m, &p, &[JSON_CT], "{}");
+        assert!(r.has_header("x-sidecar: yes"), "{m} {p} was not forwarded");
+    }
+    for (m, p) in [
+        ("GET", "/teapot".to_string()),
+        ("GET", format!("{P}/a-route-upstream-adds-later")),
+        ("POST", format!("{P}/events")),
+        ("GET", format!("{P}/sidecar/health")),
+        ("GET", format!("{P}/audit")),
+        ("POST", format!("{P}/voice/ptt")),
+        ("POST", format!("{P}/inbox/i1/delete")),
+        ("GET", format!("{P}/groups/g1/extra/deep")),
+        ("POST", "/sessions".to_string()),
+        ("POST", "/sessions/challenges".to_string()),
+        ("GET", "/world-view".to_string()),
+        ("GET", format!("{P}/delegation/x")),
+    ] {
+        let r = request(a, m, &p, &[JSON_CT], "{}");
+        assert_eq!(r.status, 404, "{m} {p}");
+        assert!(
+            !r.has_header("x-sidecar: yes"),
+            "{m} {p} reached the sidecar"
+        );
+    }
+    h.shutdown();
+}
+
+#[test]
 fn identity_acting_routes_are_not_forwarded() {
     // Review finding 4: routes that sign, link signers, move money or act
     // on the identity's keys in Passport v2 stay off the web port, so other
@@ -1071,10 +1119,11 @@ fn sidecar_only_routes_are_not_forwarded() {
         assert_eq!(r.status, 400, "{p}");
         assert!(!r.has_header("x-sidecar: yes"), "{p} reached the sidecar");
     }
-    // Health (read-only) and ordinary routes still pass through, as does
-    // the read-only linked-signers list.
+    // Health is not on the web allowlist (finding 4); ordinary routes still
+    // pass through, as does the read-only linked-signers list.
     let r = request(a, "GET", "/services/star-citizen/sidecar/health", &[], "");
-    assert!(r.has_header("x-sidecar: yes"));
+    assert_eq!(r.status, 404);
+    assert!(!r.has_header("x-sidecar: yes"));
     let r = request(a, "GET", "/services/star-citizen/delegation", &[], "");
     assert!(r.has_header("x-sidecar: yes"));
     let r = request(

@@ -84,7 +84,12 @@ refuses paths a WHATWG URL parser would rewrite (dot segments, `%2e`,
 backslashes, a leading `//`), so an exact-path check cannot be dodged.
 
 Every other route of `port-specs/bridge.md` section 2 works as in Android
-mode, with the token header.
+mode, with the token header. From the web port, though, gc-server forwards
+only an allowlist (`WEB_ALLOWED` in `crates/gc-server/src/proxy.rs`, about
+115 routes): the ones the web dashboard and the overlay page call. Any other
+path, including a route upstream adds later, answers `404` until it is
+added there and in DECISIONS.md (review finding 4). The Rust screens are not
+limited by it: they talk to the sidecar directly.
 
 Sharing still needs consent: without `PUT …/settings/shareLogsGlobal
 {value:true}` (or a peer with `shareLogs`) and an unlocked identity, ingested

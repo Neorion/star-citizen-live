@@ -62,6 +62,10 @@ const server = http.createServer((req, res) => {
     if (route === `GET ${base}/sidecar/health`) {
       return send(200, { ok: true, status: 'STARTED', identityLocked: !identity, fabricReady: false, fabricConnected: 0 });
     }
+    if (route === 'GET /settings') {
+      // A route the web dashboard uses (gc-server's web allowlist).
+      return send(200, { fake: true, settings: {} });
+    }
     if (route === `POST ${base}/identity/session`) {
       if (body.lock) { identity = null; record('lock'); return send(200, { ok: true, locked: true }); }
       identity = body.xprv;
