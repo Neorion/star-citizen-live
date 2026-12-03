@@ -666,3 +666,151 @@ fn restart_report(api: &Arc<dyn LocalApi>, l: &Layout, want: &Counts) -> String 
         Value::Array(files)
     )
 }
+
+// ---------------------------------------------------------------------------
+// Review 2026-12-03: rotated-log settling, bookkeeping and live sessions.
+
+/// One log line at second `i` of 2026-06-18 (UTC) that every parser pass
+/// counts as a line and a heat cell, and that adds no record.
+fn filler_line(i: u64) -> String {
+    let (h, m, s) = ((i / 3600) % 24, (i / 60) % 60, i % 60);
+    format!("<2026-06-18T{h:02}:{m:02}:{s:02}.000Z> [Notice] <SomeUnrecognizedThing> filler {i} [Team_X][Y]\n")
+}
+
+fn fillers(from: u64, n: u64) -> String {
+    (from..from + n).map(filler_line).collect()
+}
+
+/// The login line of the placeholder pilot, at second `i` of 2026-06-18.
+fn login_line(i: u64, handle: &str) -> String {
+    let (h, m, s) = ((i / 3600) % 24, (i / 60) % 60, i % 60);
+    format!("<2026-06-18T{h:02}:{m:02}:{s:02}.000Z> [Notice] <Legacy login response> [CIG-net] User Login Success - Handle[{handle}] - Time[182954069] [Team_GameServices][Login]\n")
+}
+
+fn append(p: &Path, text: &str) {
+    OpenOptions::new()
+        .append(true)
+        .open(p)
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+}
+
+fn lines_stored(api: &Arc<dyn LocalApi>) -> u64 {
+    api.corpus().unwrap()["historyCounts"]["lines"]
+        .as_u64()
+        .unwrap_or(0)
+}
+
+/// Heat total and session rows straight from the database (core stopped).
+fn stored_heat_and_sessions(l: &Layout) -> (u64, Vec<(String, Option<String>)>) {
+    let h = Store::open(l.data.join(gc_core::DB_FILE))
+        .unwrap()
+        .export_history()
+        .unwrap();
+    (
+        h.heat.values().sum(),
+        h.sessions.into_iter().map(|s| (s.player, s.ts)).collect(),
+    )
+}
+
+/// The review's scenario for finding 1: a 2-line log is stored, 2,350
+/// lines are written while the app is closed, then the game starts and
+/// moves the log into logbackups. Returns the total line count.
+fn rotated_while_closed(l: &Layout) -> u64 {
+    fs::write(&l.live, login_line(0, "TestPilot") + &filler_line(1)).unwrap();
+    let core = Core::start_with(config(l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("first two lines", || {
+        sync_done(&api) && lines_stored(&api) == 2
+    });
+    core.shutdown();
+    append(&l.live, &fillers(2, 2350));
+    fs::rename(&l.live, l.backups.join("Game Build(1) 01.log")).unwrap();
+    // The new log starts with a different first (header) line.
+    fs::write(&l.live, fillers(40_000, 2)).unwrap();
+    2 + 2350 + 2
+}
+
+/// Review finding 1: the app is closed while it settles a log the game
+/// just moved into logbackups. The next start must finish that log; before
+/// the fix it was marked fully read and the rest was never stored.
+#[test]
+fn closing_while_settling_a_rotated_log_loses_nothing() {
+    let l = layout();
+    let total = rotated_while_closed(&l);
+
+    // Close the app after 5 batches of 50 lines of the moved log.
+    let probe = Arc::new(LiveProbe::default());
+    probe.stop_after_batches.store(5, SeqCst);
+    let t = Tuning {
+        live_probe: Some(Arc::clone(&probe)),
+        ..tuning(50)
+    };
+    let core = Core::start_with(config(&l, true), t).unwrap();
+    wait_for("the app to close mid-settle", || probe.halted.load(SeqCst));
+    core.shutdown();
+
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    assert_eq!(lines_stored(&api), total, "every line stored once");
+    core.shutdown();
+    let (heat, _) = stored_heat_and_sessions(&l);
+    assert_eq!(heat, total, "heat counts every line once");
+}
+
+/// Review finding 1 and DECISIONS.md open item 13: a database write fails
+/// while the moved log is settled. The live catch-up retry finishes it
+/// without a restart or new lines.
+#[test]
+fn failed_write_while_settling_a_rotated_log_is_retried() {
+    let l = layout();
+    let total = rotated_while_closed(&l);
+
+    let probe = Arc::new(LiveProbe::default());
+    probe.fail_settle_batch.store(3, SeqCst);
+    let t = Tuning {
+        live_retry_first: Duration::from_millis(20),
+        live_retry_cap: Duration::from_millis(80),
+        live_probe: Some(Arc::clone(&probe)),
+        ..tuning(50)
+    };
+    let core = Core::start_with(config(&l, true), t).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    let start = Instant::now();
+    while lines_stored(&api) != total && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(probe.fail_settle_batch.load(SeqCst), 0, "failure injected");
+    assert_eq!(lines_stored(&api), total, "every line stored once");
+    core.shutdown();
+    let (heat, _) = stored_heat_and_sessions(&l);
+    assert_eq!(heat, total, "heat counts every line once");
+}
+
+/// Found with review finding 1: a stop between two batches of an archive
+/// file resumes at the last stored line. The reader splits 64 KiB at a
+/// time, and the stored cursor used to include lines it still held.
+#[test]
+fn closing_mid_archive_file_loses_nothing() {
+    let l = layout();
+    File::create(&l.live).unwrap();
+    fs::write(l.backups.join("Game Build(0) 00.log"), fillers(0, 2350)).unwrap();
+    let probe = Arc::new(LiveProbe::default());
+    probe.stop_after_batches.store(5, SeqCst);
+    let t = Tuning {
+        live_probe: Some(Arc::clone(&probe)),
+        ..tuning(50)
+    };
+    let core = Core::start_with(config(&l, true), t).unwrap();
+    wait_for("the app to close mid-file", || probe.halted.load(SeqCst));
+    core.shutdown();
+
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    assert_eq!(lines_stored(&api), 2350, "every line stored once");
+    core.shutdown();
+}

@@ -115,6 +115,14 @@ pub struct LiveProbe {
     pub runs: std::sync::atomic::AtomicU32,
     /// This many of the next catch-ups end early before reading.
     pub fail_next: std::sync::atomic::AtomicU32,
+    /// When non-zero: the batch with this number (1 for the first) while
+    /// settling a rotated log fails, as a database write would, once.
+    pub fail_settle_batch: std::sync::atomic::AtomicU32,
+    /// When non-zero: after this many more stored batches the store thread
+    /// acts as if the app were closed (it sets the stop flag).
+    pub stop_after_batches: std::sync::atomic::AtomicU32,
+    /// Set once `stop_after_batches` fired.
+    pub halted: std::sync::atomic::AtomicBool,
 }
 
 impl Default for Tuning {

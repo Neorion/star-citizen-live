@@ -467,3 +467,25 @@ Newest first. "Open" items wait for Neo.
   different path.
 - In the packaged app the Fabric sign-in gate on tabs is skipped; it applies
   only in the browser build.
+
+## Review fix round (2026-12-03)
+
+- Finding 1
+  - 2026-12-03, gc-core `worker.rs`: a log the game moved into `logbackups`
+    is marked covered only after it was read to its end with no failure.
+    If the app closes or a read or database write fails first, the live
+    identity and the cursor inside the moved log are kept, the new
+    `Game.log` is not started, and the next try resumes the moved log: the
+    live catch-up retry timer (open item 13 now covers this step) or the
+    next start. Meanwhile the archive pass skips that file. Verified by
+    `gc-core` tests `closing_while_settling_a_rotated_log_loses_nothing`
+    and `failed_write_while_settling_a_rotated_log_is_retried` (2,354 of
+    2,354 lines and heat stored once; before the fix 254 and 104).
+  - Found while fixing it (verified): the stored cursor after a batch could
+    be past lines the reader still held from its 64 KiB read, so any stop
+    between batches (archive or live) skipped those lines. The cursor is
+    now the end of the last line in the batch. Verified by
+    `closing_mid_archive_file_loses_nothing` (before: 1,760 of 2,350).
+  - Inferred, not tested: a moved log that stays unreadable (not just
+    busy) now holds the live log's history back until it can be read; the
+    retry gives up after its attempts and reports it in `historySync.error`.
