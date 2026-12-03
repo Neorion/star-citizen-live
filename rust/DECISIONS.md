@@ -653,3 +653,49 @@ Newest first. "Open" items wait for Neo.
     gc-ui-kit's) with placeholder names over a dark stand-in for the game.
     Off by default, so CI's `cargo test` is unchanged. Not a real window
     over a game (verified render; look in a game inferred).
+- Tray and auto-lock (feat-tray):
+  - Tray (2026-12-03, gc-app): a system tray icon with hide to tray, ported
+    from Electron's `createTray` and close handler (`main.js`). Tooltip
+    "GoonCitizen", a click toggles the window, a double click shows it, menu
+    Show GoonCitizen, Overlay (check item, follows Settings > Overlay), Quit.
+    Closing the window hides it by default; Settings > General "Closing the
+    window quits the app" turns that off. Quit closes the window for real,
+    so services and the sidecar stop as before. No open-at-login entry is
+    added. Crate: `tray-icon` 0.28 (Tauri's, same author as `muda`), on
+    Windows and macOS only. Linux has no tray: it would need GTK and
+    appindicator (CI apt packages and a GTK loop on its own thread) for a
+    platform the game does not run on, so there closing quits and the
+    setting is hidden; the same applies if the icon fails to start. Hidden
+    window: the shell draws no screens, toasts or pollers, so nothing asks
+    for frames; events are still drained (verified by
+    `hidden_window_draws_nothing_and_stays_idle`). eframe 0.36.2 runs the ui
+    of a hidden window only when something requests a repaint, at most
+    every 100 ms (read in its `native/run.rs`; inferred, not measured on a
+    real hidden window). Limits (inferred): on macOS eframe runs only
+    `App::logic` for a hidden window, so turning the overlay on from the
+    tray while hidden shows it when the window next shows; the Dock icon
+    stays (Electron hides it). Verified by `gc-app/tests/tray.rs`; the tray
+    code was compiled and linted for Windows and macOS targets in a scratch
+    crate (the full app needs a C compiler for those targets).
+  - Auto-lock (2026-12-03, gc-app): the identity locks after idle, default
+    30 minutes, as Electron (`armIdentityAutoLock`, `identityAutoLockMinutes`
+    in `main.js`; same choices, 0 = off, capped at a day). Setting:
+    `identityAutoLockMinutes` in `app-settings.json`, shown as "Auto-lock
+    after idle" under Settings > Identity & presence (the shell adds it
+    under the identity crate's section, so it shows while that section
+    does, that is with the sidecar up). Idle: Electron counts from unlock
+    and each signing use, not system idle; the Rust app cannot see signing
+    uses (the sidecar signs), so it counts from unlock and from keyboard,
+    click, scroll or touch input in its window (not mouse movement),
+    reported at most every 10 s, so it may lock up to 10 s early. The
+    countdown runs on its own thread that sleeps until the deadline (no
+    polling) and locks through the existing path (`HostCmd::Lock`'s body:
+    sidecar lock, pending key dropped, `AppEvent::Locked`, so the unlock
+    prompt shows) and a toast. Verified by `gc-app/tests/autolock.rs`
+    (fake clock, input resets, 0 never fires, fires once, thread, shell
+    input and the setting). The runtime wiring (events into the timer,
+    the timer into the lock path) is read in code, not run end to end
+    (inferred). Key material: after a lock Rust keeps none; while unlocked
+    gc-bridge keeps one zeroizing copy to re-unlock after a sidecar
+    restart, and `Sidecar::lock` drops it before its HTTP call (read in
+    code, inferred).

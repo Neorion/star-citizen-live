@@ -15,6 +15,7 @@
 //! Shutdown order: updater, snapshotter, overlay, server, sidecar, core.
 //! An update the user chose to install is started by `main` after that.
 
+use crate::autolock::{self, AutoLockTimer};
 use crate::overlay_view::SharedOverlay;
 use crate::settings::{AppSettings, Writer};
 use crate::shell::{AppEvent, HostCmd, SidecarPhase};
@@ -29,7 +30,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -210,10 +211,24 @@ struct Inner {
     updater: Mutex<Option<gc_update::Updater>>,
     /// The verified MSI to install once the app has stopped.
     pending_install: Mutex<Option<PathBuf>>,
+    /// Locks the identity after idle; told of every unlock and lock.
+    autolock: OnceLock<AutoLockTimer>,
+    /// The auto-lock minutes last applied (saves of other settings do not
+    /// restart the countdown).
+    autolock_minutes: Mutex<u32>,
 }
 
 impl Inner {
     fn send(&self, ev: AppEvent) {
+        // Every unlock and lock the window hears of goes through here, so
+        // the auto-lock countdown follows the same state.
+        if let Some(a) = self.autolock.get() {
+            match ev {
+                AppEvent::Unlocked { .. } | AppEvent::UnlockPending => a.unlocked(),
+                AppEvent::Locked | AppEvent::UnlockFailed(_) => a.locked(),
+                _ => {}
+            }
+        }
         if self.events.send(ev).is_ok() {
             (self.waker.main)();
         }
@@ -340,7 +355,10 @@ impl Runtime {
             last_live_ms: AtomicU64::new(0),
             updater: Mutex::new(None),
             pending_install: Mutex::new(None),
+            autolock: OnceLock::new(),
+            autolock_minutes: Mutex::new(cfg.settings.identity_auto_lock_minutes),
         });
+        start_autolock(&inner, cfg.settings.identity_auto_lock_minutes);
         apply_snapshots(&inner, &cfg.settings);
         start_updater(&inner, &cfg.data_dir, &cfg.settings);
 
@@ -657,6 +675,15 @@ fn host_loop(inner: &Arc<Inner>, local: &Arc<dyn LocalApi>, rx: Receiver<HostCmd
             HostCmd::SaveSettings(s) if inner.stopping() => inner.writer.save_settings(&s),
             HostCmd::SaveSettings(s) => {
                 inner.writer.save_settings(&s);
+                {
+                    let mut m = lock(&inner.autolock_minutes);
+                    if *m != s.identity_auto_lock_minutes {
+                        *m = s.identity_auto_lock_minutes;
+                        if let Some(a) = inner.autolock.get() {
+                            a.set_idle(autolock::idle_for(*m));
+                        }
+                    }
+                }
                 apply_snapshots(inner, &s);
                 inner.overlay.lock().opacity = s.overlay.opacity;
                 let mut sw = lock(&inner.start_with_windows);
@@ -695,14 +722,12 @@ fn host_loop(inner: &Arc<Inner>, local: &Arc<dyn LocalApi>, rx: Receiver<HostCmd
             HostCmd::Lock => {
                 lock(&inner.pending_key).take();
                 let i = Arc::clone(inner);
-                let _ = spawn("gc-app-lock", move || {
-                    if let Some(sc) = i.sidecar() {
-                        if let Err(e) = sc.lock() {
-                            i.toast(Toast::error(format!("Lock failed: {e}")));
-                        }
-                    }
-                    i.send(AppEvent::Locked);
-                });
+                let _ = spawn("gc-app-lock", move || lock_identity(&i));
+            }
+            HostCmd::Activity => {
+                if let Some(a) = inner.autolock.get() {
+                    a.activity();
+                }
             }
             HostCmd::ReloadSidecarSettings => {
                 let i = Arc::clone(inner);
@@ -735,6 +760,43 @@ fn host_loop(inner: &Arc<Inner>, local: &Arc<dyn LocalApi>, rx: Receiver<HostCmd
                 }
             }
         }
+    }
+}
+
+/// Lock the identity: forget a key still waiting for the sidecar, lock the
+/// sidecar (gc-bridge also forgets the key it kept for restarts), and tell
+/// the window, which then asks for the password again. Blocks (HTTP).
+fn lock_identity(inner: &Inner) {
+    lock(&inner.pending_key).take();
+    if let Some(sc) = inner.sidecar() {
+        if let Err(e) = sc.lock() {
+            inner.toast(Toast::error(format!("Lock failed: {e}")));
+        }
+    }
+    inner.send(AppEvent::Locked);
+}
+
+/// Start the auto-lock thread; it locks through [`lock_identity`]. Holds
+/// the runtime weakly, so it never keeps it alive.
+fn start_autolock(inner: &Arc<Inner>, minutes: u32) {
+    let weak: Weak<Inner> = Arc::downgrade(inner);
+    let timer = AutoLockTimer::spawn(autolock::idle_for(minutes), move || {
+        let Some(i) = weak.upgrade() else { return };
+        if i.stopping() {
+            return;
+        }
+        let m = *lock(&i.autolock_minutes);
+        lock_identity(&i);
+        i.toast(Toast::info(format!(
+            "Identity locked after {} without activity",
+            autolock::label(m)
+        )));
+    });
+    match timer {
+        Ok(t) => {
+            let _ = inner.autolock.set(t);
+        }
+        Err(e) => eprintln!("gc-app: identity auto-lock not started: {e}"),
     }
 }
 

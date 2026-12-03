@@ -8,6 +8,7 @@
 
 use crate::overlay_view::{overlay_id, GroupGate, SharedOverlay};
 use crate::settings::AppSettings;
+use crate::tray::TrayCmd;
 use egui::{Align, Layout, RichText, Ui};
 use gc_model::{BusMessage, Counts, LocalApi};
 use gc_overlay::{OverlayAction, OverlayPlacement, OverlayView};
@@ -81,6 +82,9 @@ pub enum HostCmd {
         nickname: Option<String>,
     },
     Lock,
+    /// The player used the window while unlocked (at most every
+    /// [`crate::autolock::ACTIVITY_PING`]): restart the auto-lock countdown.
+    Activity,
     ReloadSidecarSettings,
     Snapshot,
     Notify {
@@ -119,6 +123,7 @@ impl HostCmd {
             HostCmd::Pick { .. } => "pick",
             HostCmd::Unlock { .. } => "unlock",
             HostCmd::Lock => "lock",
+            HostCmd::Activity => "activity",
             HostCmd::ReloadSidecarSettings => "reload-settings",
             HostCmd::Snapshot => "snapshot",
             HostCmd::Notify { .. } => "notify",
@@ -175,6 +180,10 @@ const LOCAL_SECTIONS: &[(&str, &str)] = &[
     ("app/updates", "Updates"),
     ("app/data", "Data folder"),
 ];
+
+/// The identity crate's "Identity & presence" settings section; the shell
+/// adds the auto-lock choice under it.
+const IDENTITY_SETTINGS: &str = "settings/identity";
 
 /// Toast shown once per version when an update is downloaded and verified.
 pub const UPDATE_READY_TOAST: &str = "Update ready, restart to install";
@@ -296,6 +305,18 @@ pub struct Shell {
     update_installing: bool,
     update_close_sent: bool,
     update_feed_edit: String,
+
+    /// Commands from the tray icon; `None` when there is no tray (Linux, or
+    /// it failed to start), and closing the window then quits.
+    tray: Option<Receiver<TrayCmd>>,
+    /// Hidden to the tray: no screens draw until it shows again.
+    hidden: bool,
+    /// The window is closing for real (tray Quit, a quitting close, an
+    /// update install): a close request is no longer turned into a hide.
+    quitting: bool,
+    /// When input last restarted the auto-lock countdown (`None`: not
+    /// since the last unlock or lock).
+    activity_sent: Option<Instant>,
 }
 
 impl Shell {
@@ -373,6 +394,127 @@ impl Shell {
             update_installing: false,
             update_close_sent: false,
             update_feed_edit,
+            tray: None,
+            hidden: false,
+            quitting: false,
+            activity_sent: None,
+        }
+    }
+
+    // ----- tray and window lifetime -----
+
+    /// A tray icon exists: its commands arrive on `rx`, and closing the
+    /// window hides it (unless "Closing the window quits the app" is on).
+    pub fn attach_tray(&mut self, rx: Receiver<TrayCmd>) {
+        self.tray = Some(rx);
+    }
+    pub fn has_tray(&self) -> bool {
+        self.tray.is_some()
+    }
+    /// Hidden to the tray.
+    pub fn window_hidden(&self) -> bool {
+        self.hidden
+    }
+    /// The window is closing for real.
+    pub fn quitting(&self) -> bool {
+        self.quitting
+    }
+    /// The in-game overlay setting (the tray's check item follows it).
+    pub fn overlay_enabled(&self) -> bool {
+        self.settings.overlay.enabled
+    }
+
+    /// eframe's `App::logic`: runs before each frame and, while the window
+    /// is hidden, alone whenever something wakes it. Handles the tray's
+    /// commands and the close button, and keeps taking events while hidden
+    /// so they do not pile up.
+    pub fn logic(&mut self, ctx: &egui::Context) {
+        let cmds: Vec<TrayCmd> = self
+            .tray
+            .as_ref()
+            .map(|rx| rx.try_iter().collect())
+            .unwrap_or_default();
+        for c in cmds {
+            self.tray_cmd(ctx, c);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
+            if self.tray.is_some() && !self.settings.quit_on_close {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.hide_window(ctx);
+            } else {
+                self.quitting = true;
+            }
+        }
+        if self.hidden {
+            self.drain_events();
+        }
+    }
+
+    fn tray_cmd(&mut self, ctx: &egui::Context, cmd: TrayCmd) {
+        match cmd {
+            TrayCmd::Show => self.show_window(ctx),
+            TrayCmd::Toggle => {
+                let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+                if self.hidden || minimized {
+                    self.show_window(ctx);
+                } else {
+                    self.hide_window(ctx);
+                }
+            }
+            TrayCmd::ToggleOverlay => {
+                self.settings.overlay.enabled = !self.settings.overlay.enabled;
+                if !self.settings.overlay.enabled && self.overlay_interactive {
+                    self.set_overlay_interactive(ctx, false);
+                }
+                self.save_settings();
+                ctx.request_repaint();
+            }
+            TrayCmd::Quit => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    fn hide_window(&mut self, ctx: &egui::Context) {
+        self.hidden = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+
+    fn show_window(&mut self, ctx: &egui::Context) {
+        self.hidden = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
+    /// A frame while hidden (eframe still runs the ui on Windows when woken,
+    /// and while the overlay shows): no screens, toasts or pollers, so
+    /// nothing asks for more frames; only events, the overlay and saving.
+    fn hidden_frame(&mut self, ctx: &egui::Context) {
+        self.drain_events();
+        self.st.gates = self.compute_gates();
+        self.handle_overlay(ctx);
+        self.process_actions(ctx);
+        self.close_for_update(ctx);
+        if self.st.prefs.take_dirty() {
+            let _ = self
+                .host
+                .send(HostCmd::SavePrefs(self.st.prefs.map().clone()));
+        }
+    }
+
+    /// The host armed the update installer: close the window for real.
+    fn close_for_update(&mut self, ctx: &egui::Context) {
+        if self.update_installing && !self.update_close_sent {
+            // The app starts the installer after its services stop.
+            self.update_close_sent = true;
+            self.quitting = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
@@ -598,6 +740,7 @@ impl Shell {
             }
             AppEvent::Unlocked { pubkey, nickname } => {
                 self.unlock_pending = false;
+                self.activity_sent = None;
                 self.identity = Some(Identity { pubkey, nickname });
                 self.toasts.success("Identity unlocked");
                 self.broadcast_shell(&ShellEvent::IdentityChanged);
@@ -613,6 +756,7 @@ impl Shell {
             }
             AppEvent::Locked => {
                 self.unlock_pending = false;
+                self.activity_sent = None;
                 if self.identity.take().is_some() {
                     self.broadcast_shell(&ShellEvent::IdentityChanged);
                 }
@@ -881,8 +1025,13 @@ impl Shell {
             ctx.request_repaint();
             return;
         }
+        if self.hidden {
+            self.hidden_frame(&ctx);
+            return;
+        }
         let now = Instant::now();
         self.drain_events();
+        self.note_activity(&ctx, now);
         self.st.gates = self.compute_gates();
         self.fix_selection();
 
@@ -914,15 +1063,30 @@ impl Shell {
         self.toasts.show(&ctx);
         self.handle_overlay(&ctx);
         self.process_actions(&ctx);
-        if self.update_installing && !self.update_close_sent {
-            // The app starts the installer after its services stop.
-            self.update_close_sent = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+        self.close_for_update(&ctx);
         if self.st.prefs.take_dirty() {
             let _ = self
                 .host
                 .send(HostCmd::SavePrefs(self.st.prefs.map().clone()));
+        }
+    }
+
+    /// Tell the host the player is using the app, so the identity stays
+    /// unlocked: keys, text, clicks, scrolling or touch while unlocked, at
+    /// most every [`crate::autolock::ACTIVITY_PING`]. Hovering is not use.
+    fn note_activity(&mut self, ctx: &egui::Context, now: Instant) {
+        if self.identity.is_none() && !self.unlock_pending {
+            return;
+        }
+        if self
+            .activity_sent
+            .is_some_and(|t| now.duration_since(t) < crate::autolock::ACTIVITY_PING)
+        {
+            return;
+        }
+        if ctx.input(|i| i.events.iter().any(is_user_input)) {
+            self.activity_sent = Some(now);
+            let _ = self.host.send(HostCmd::Activity);
         }
     }
 
@@ -1260,6 +1424,9 @@ impl Shell {
                     let mut cx = st.cx(now);
                     s.show(ui, &mut cx);
                 }
+                if id == IDENTITY_SETTINGS {
+                    self.auto_lock_settings(ui);
+                }
             }
         }
     }
@@ -1299,7 +1466,50 @@ impl Shell {
                 .small()
                 .color(theme::DIM),
         );
+        if self.tray.is_some() {
+            changed |= ui
+                .checkbox(
+                    &mut self.settings.quit_on_close,
+                    "Closing the window quits the app",
+                )
+                .changed();
+            ui.label(
+                RichText::new(
+                    "Off: closing hides the window to the tray icon, and the log feed, \
+                     overlay, presence and chat keep running. Quit from the tray menu.",
+                )
+                .small()
+                .color(theme::DIM),
+            );
+        }
         if changed {
+            self.save_settings();
+        }
+    }
+
+    /// Under Identity & presence: Electron's "Auto-lock after idle" choice.
+    fn auto_lock_settings(&mut self, ui: &mut Ui) {
+        use crate::autolock::{label, OPTIONS};
+        ui.add_space(8.0);
+        let cur = self.settings.identity_auto_lock_minutes;
+        let mut next = cur;
+        egui::ComboBox::new("gc-auto-lock", "Auto-lock after idle")
+            .selected_text(label(cur))
+            .show_ui(ui, |ui| {
+                for (m, text) in OPTIONS {
+                    ui.selectable_value(&mut next, m, text);
+                }
+            });
+        ui.label(
+            RichText::new(
+                "Locks the identity when the app has had no keyboard, click or scroll \
+                 input for this long, then asks for the password again.",
+            )
+            .small()
+            .color(theme::DIM),
+        );
+        if next != cur {
+            self.settings.identity_auto_lock_minutes = next;
             self.save_settings();
         }
     }
@@ -1630,6 +1840,23 @@ fn unavailable(ui: &mut Ui, class: gc_screen::ScreenClass) {
         }
     };
     widgets::empty_state(ui, "Unavailable", body, None);
+}
+
+/// Input that means someone is using the app (not hovering, focus or
+/// window changes).
+fn is_user_input(e: &egui::Event) -> bool {
+    use egui::Event as E;
+    match e {
+        E::Key { pressed, .. } | E::PointerButton { pressed, .. } => *pressed,
+        E::Text(_)
+        | E::Paste(_)
+        | E::Copy
+        | E::Cut
+        | E::MouseWheel { .. }
+        | E::Zoom(_)
+        | E::Touch { .. } => true,
+        _ => false,
+    }
 }
 
 /// Only plain `https://` addresses with no spaces or control characters.

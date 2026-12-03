@@ -133,6 +133,12 @@ pub struct AppSettings {
     /// Local web server port (the Electron app uses 3041 too; we fall back).
     pub server_port: u16,
     pub updates: UpdateSettings,
+    /// Closing the window quits the app instead of hiding it to the tray
+    /// (Electron hides; off by default). Only offered where there is a tray.
+    pub quit_on_close: bool,
+    /// Lock the identity after this many minutes without activity; 0 =
+    /// never (Electron's `identityAutoLockMinutes`, default 30).
+    pub identity_auto_lock_minutes: u32,
 }
 
 impl Default for AppSettings {
@@ -148,6 +154,8 @@ impl Default for AppSettings {
             sidecar: true,
             server_port: gc_server::DEFAULT_PORT,
             updates: UpdateSettings::default(),
+            quit_on_close: false,
+            identity_auto_lock_minutes: crate::autolock::DEFAULT_MINUTES,
         }
     }
 }
@@ -295,6 +303,7 @@ mod tests {
         assert_eq!(AppSettings::load(dir.path()), AppSettings::default());
         assert!(!AppSettings::default().start_with_windows);
         assert!(!AppSettings::default().snapshots.enabled);
+        assert!(!AppSettings::default().quit_on_close, "close hides to tray");
         assert!(
             !AppSettings::default().updates.enabled,
             "updates are opt-in"
