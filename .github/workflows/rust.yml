@@ -21,13 +21,20 @@ jobs:
       run:
         working-directory: rust
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust
+      - name: Actions are pinned by commit (review finding 15)
+        if: runner.os == 'Linux'
+        run: |
+          # Every `uses:` names a full 40-character commit SHA with its tag
+          # in a comment, e.g. `actions/checkout@<sha> # v4`.
+          bad="$(grep -nE '^\s*-?\s*uses:' ../.github/workflows/rust.yml | grep -vE 'uses: [^ ]+@[0-9a-f]{40} # [^ ]+$' || true)"
+          if [ -n "$bad" ]; then echo "Not pinned by commit:"; echo "$bad"; exit 1; fi
       - name: ALSA headers (cpal, used by gc-audio)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
@@ -66,15 +73,15 @@ jobs:
       run:
         working-directory: rust
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust
           key: release
       - name: Build release exe
         run: cargo build --release -p gc-app
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gc-app-windows-x64-${{ github.sha }}
           path: rust/target/release/gc-app.exe
@@ -95,23 +102,23 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Work folders
         run: |
           "STAGE=$env:RUNNER_TEMP\gc-stage" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "OLD_STAGE=$env:RUNNER_TEMP\gc-stage-old" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "OUT=$env:RUNNER_TEMP\gc-msi" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust
           key: release
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       # npm for `npm ci` only; the runtime in the MSI is the pinned official
       # zip (bundle.py), the same version as package.json "engines".
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '26.13.0'
       - name: Check the installer scripts parse
@@ -169,14 +176,14 @@ jobs:
           -Version "${{ steps.msi.outputs.version }}"
           -StageDir "$env:STAGE"
           -LogDir "$env:OUT\logs"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: GoonCitizen-rs-msi-${{ github.sha }}
           path: ${{ steps.msi.outputs.msi }}
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: GoonCitizen-rs-msi-logs-${{ github.sha }}
@@ -206,9 +213,9 @@ jobs:
         working-directory: rust
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust
           key: perf
@@ -231,7 +238,7 @@ jobs:
           --label "ci-${{ matrix.os }}-${{ matrix.size }}"
           --idle-secs 60 --active-secs 60
           --check
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: perf-report-${{ matrix.os }}-${{ github.sha }}
@@ -243,8 +250,8 @@ jobs:
     # The golden files must be exactly what the current JS produces.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Regenerate and compare

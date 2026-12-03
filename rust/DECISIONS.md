@@ -1080,3 +1080,15 @@ Newest first. "Open" items wait for Neo.
     Verified by gc-server tests
     `cross_site_requests_are_refused_except_top_level_page_loads` and
     `lan_dashboard_is_same_origin_by_its_host` (both failed before).
+  - 2026-12-03, review finding 15: every action in `rust.yml` is pinned
+    by its full commit SHA with the tag in a comment (checkout, setup-node
+    and upload-artifact v4, setup-python v5, Swatinem/rust-cache v2, its
+    annotated tag peeled to the commit, dtolnay/rust-toolchain `stable`
+    branch, whose `toolchain` input still defaults to stable at that
+    commit). SHAs looked up with read-only `git ls-remote`, because
+    `gh api` was not allowed for those repositories in this session; each
+    commit's `action.yml` fetched to confirm. A new Linux step in the test
+    job fails when a `uses:` line is not pinned (verified: it listed all
+    20 lines before the change and passes after, run locally). Only
+    `rust.yml` was changed; `upstream-drift.yml` (finding 14, on
+    `master`) and a Dependabot file for bumps are left for Neo.
