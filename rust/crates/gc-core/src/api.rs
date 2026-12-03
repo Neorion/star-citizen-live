@@ -511,7 +511,16 @@ impl LocalApi for CoreApi {
         out.insert("loginfo".into(), self.log_info_data().0);
         out.insert("reparse".into(), self.sh.lock_reparse().to_json());
         out.insert("corpus".into(), self.corpus_json()?);
-        out.insert("historySync".into(), self.sh.lock_sync().to_json());
+        let mut sync = self.sh.lock_sync().to_json();
+        let off = self.sh.cfg.observers.faults();
+        if !off.is_empty() {
+            // Modules switched off after a panic (review finding 9).
+            sync["modulesOff"] = off
+                .iter()
+                .map(|f| json!({ "name": f.name, "error": f.error, "at": f.at }))
+                .collect();
+        }
+        out.insert("historySync".into(), sync);
         Ok(Value::Object(out))
     }
 

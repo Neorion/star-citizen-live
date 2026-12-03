@@ -12,6 +12,8 @@
 //!   touched by a replay.
 
 use gc_model::{LogRole, ParsedLine};
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// One batch of parsed lines from one file.
@@ -37,38 +39,163 @@ pub trait LineObserver: Send {
 
 pub type SharedObserver = Arc<Mutex<dyn LineObserver>>;
 
-/// The observers a core feeds. Cheap to clone.
+/// A module that panicked and was switched off (review finding 9). The
+/// others, and the history store, carry on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObserverFault {
+    /// The module's [`LineObserver::name`].
+    pub name: String,
+    /// The panic message.
+    pub error: String,
+    /// When it happened (ISO 8601, UTC).
+    pub at: String,
+}
+
+type FaultHook = Arc<dyn Fn(&ObserverFault) + Send + Sync>;
+
+struct Entry {
+    obs: SharedObserver,
+    /// Set once the module panicked: it is fed nothing more until restart.
+    off: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Faults {
+    list: Vec<ObserverFault>,
+    hooks: Vec<FaultHook>,
+}
+
+/// The observers a core feeds. Cheap to clone; clones share the
+/// switched-off state and the fault list.
 #[derive(Clone, Default)]
-pub struct Observers(pub Vec<SharedObserver>);
+pub struct Observers {
+    list: Vec<Arc<Entry>>,
+    faults: Arc<Mutex<Faults>>,
+}
 
 impl std::fmt::Debug for Observers {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Observers({})", self.0.len())
+        write!(f, "Observers({})", self.list.len())
     }
+}
+
+/// One observer as [`Observers::find`] hands it to a replay.
+#[derive(Clone)]
+pub(crate) struct Found {
+    entry: Arc<Entry>,
+    faults: Arc<Mutex<Faults>>,
+}
+
+impl Found {
+    /// Run `f` on the observer unless it is switched off. A panic inside
+    /// switches it off and reports it.
+    pub(crate) fn call(&self, f: impl FnOnce(&mut dyn LineObserver)) -> Outcome {
+        call(&self.entry, &self.faults, f)
+    }
+}
+
+fn lock_faults(m: &Mutex<Faults>) -> std::sync::MutexGuard<'_, Faults> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "panic".to_string())
+}
+
+/// What [`call`] did.
+pub(crate) enum Outcome {
+    Ran,
+    /// Switched off earlier, or its lock is poisoned.
+    Skipped,
+    /// It panicked just now and is switched off.
+    Fault(ObserverFault),
+}
+
+fn call(entry: &Entry, faults: &Mutex<Faults>, f: impl FnOnce(&mut dyn LineObserver)) -> Outcome {
+    if entry.off.load(Ordering::Acquire) {
+        return Outcome::Skipped;
+    }
+    // A lock poisoned elsewhere (another thread panicked while holding
+    // it) is skipped, as before.
+    let Ok(mut g) = entry.obs.lock() else {
+        return Outcome::Skipped;
+    };
+    // Caught inside the guard, so the guard drops normally and the lock
+    // is not poisoned for the screens that read the module.
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| f(&mut *g)));
+    let Err(p) = result else {
+        return Outcome::Ran;
+    };
+    // Its state may be half-updated: feed it nothing more.
+    entry.off.store(true, Ordering::Release);
+    let fault = ObserverFault {
+        name: g.name().to_string(),
+        error: panic_text(p.as_ref()),
+        at: crate::time::iso_now(),
+    };
+    drop(g);
+    eprintln!(
+        "gc-core: module {} switched off after an internal error: {}",
+        fault.name, fault.error
+    );
+    let hooks = {
+        let mut fs = lock_faults(faults);
+        fs.list.push(fault.clone());
+        fs.hooks.clone()
+    };
+    for h in hooks {
+        h(&fault);
+    }
+    Outcome::Fault(fault)
 }
 
 impl Observers {
     pub fn add(&mut self, o: impl LineObserver + 'static) -> SharedObserver {
         let o: SharedObserver = Arc::new(Mutex::new(o));
-        self.0.push(Arc::clone(&o));
+        self.list.push(Arc::new(Entry {
+            obs: Arc::clone(&o),
+            off: Arc::new(AtomicBool::new(false)),
+        }));
         o
     }
 
-    pub(crate) fn feed(&self, b: &ObservedBatch<'_>) {
-        if b.lines.is_empty() {
-            return;
-        }
-        for o in &self.0 {
-            if let Ok(mut g) = o.lock() {
-                g.on_lines(b);
-            }
-        }
+    /// Modules switched off after a panic, oldest first.
+    pub fn faults(&self) -> Vec<ObserverFault> {
+        lock_faults(&self.faults).list.clone()
     }
 
-    pub(crate) fn find(&self, name: &str) -> Option<SharedObserver> {
-        self.0
+    /// Call `hook` (on the thread that fed the module) each time a module
+    /// is switched off from now on. Shared by every clone.
+    pub fn on_fault(&self, hook: impl Fn(&ObserverFault) + Send + Sync + 'static) {
+        lock_faults(&self.faults).hooks.push(Arc::new(hook));
+    }
+
+    /// Feed every module that is on. Returns the faults this batch caused.
+    pub(crate) fn feed(&self, b: &ObservedBatch<'_>) -> Vec<ObserverFault> {
+        let mut out = Vec::new();
+        if b.lines.is_empty() {
+            return out;
+        }
+        for e in &self.list {
+            if let Outcome::Fault(f) = call(e, &self.faults, |o| o.on_lines(b)) {
+                out.push(f);
+            }
+        }
+        out
+    }
+
+    /// The module named `name`, unless it was switched off.
+    pub(crate) fn find(&self, name: &str) -> Option<Found> {
+        self.list
             .iter()
-            .find(|o| o.lock().map(|g| g.name() == name).unwrap_or(false))
-            .cloned()
+            .filter(|e| !e.off.load(Ordering::Acquire))
+            .find(|e| e.obs.lock().map(|g| g.name() == name).unwrap_or(false))
+            .map(|e| Found {
+                entry: Arc::clone(e),
+                faults: Arc::clone(&self.faults),
+            })
     }
 }

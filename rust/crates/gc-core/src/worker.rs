@@ -477,13 +477,16 @@ impl Worker {
                 }
                 self.probe_after_batch();
                 let live = self.live.as_ref().is_some_and(|(_, k)| *k == r.key);
-                self.sh.cfg.observers.feed(&crate::observe::ObservedBatch {
+                let faults = self.sh.cfg.observers.feed(&crate::observe::ObservedBatch {
                     source: &r.key,
                     role: r.role,
                     live,
                     lines: &lines,
                     replay: false,
                 });
+                for f in faults {
+                    self.sh.lock_sync().error = Some(module_off_text(&f));
+                }
                 // Heat cells are history too (analytics heatcells), so a
                 // heat-only batch is announced like a new row.
                 if out.changed || out.heat_changed {
@@ -939,7 +942,7 @@ fn find_rotated(dir: &Path, prev: &LiveIdent, consumed: u64) -> Option<PathBuf> 
 /// Feed one observer every known log file again (see [`crate::Core::replay`]).
 /// Archive files first (oldest first, as discovery lists them), then the
 /// live log up to its last complete line. Stops early on shutdown.
-pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::SharedObserver) {
+pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::Found) {
     let mut files: Vec<(PathBuf, String, LogRole)> = sh
         .lock_files()
         .iter()
@@ -952,8 +955,16 @@ pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::SharedObserver) {
         files.retain(|(_, k, _)| *k != key);
         files.push((p, key, LogRole::Live));
     }
-    if let Ok(mut g) = obs.lock() {
-        g.on_replay_start();
+    let off = |o: crate::observe::Outcome| {
+        if let crate::observe::Outcome::Fault(f) = o {
+            sh.lock_sync().error = Some(module_off_text(&f));
+            true
+        } else {
+            false
+        }
+    };
+    if off(obs.call(|g| g.on_replay_start())) {
+        return;
     }
     let batch = sh.tuning.batch_lines.max(1);
     for (path, key, role) in files {
@@ -974,7 +985,7 @@ pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::SharedObserver) {
                 }
             }
             if lines.len() >= batch || (end && !lines.is_empty()) {
-                if let Ok(mut g) = obs.lock() {
+                let o = obs.call(|g| {
                     g.on_lines(&crate::observe::ObservedBatch {
                         source: &key,
                         role,
@@ -982,6 +993,9 @@ pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::SharedObserver) {
                         lines: &lines,
                         replay: true,
                     });
+                });
+                if off(o) {
+                    return;
                 }
                 lines.clear();
             }
@@ -990,9 +1004,15 @@ pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::SharedObserver) {
             }
         }
     }
-    if let Ok(mut g) = obs.lock() {
-        g.on_replay_end();
-    }
+    off(obs.call(|g| g.on_replay_end()));
+}
+
+/// The `historySync.error` text for a module switched off after a panic.
+fn module_off_text(f: &crate::observe::ObserverFault) -> String {
+    format!(
+        "module {} switched off after an internal error: {}",
+        f.name, f.error
+    )
 }
 
 #[cfg(test)]

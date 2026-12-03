@@ -1063,3 +1063,20 @@ Newest first. "Open" items wait for Neo.
     `the_stored_bind_is_the_push_to_talk_crates_bind` (did not compile
     before) and the existing gc-voice settings and gc-ptt bind tests.
 - Windows test crash (2026-12-03): CI run 47088325711's Windows `voice_shell` test binary died with an access violation after two tests opened Settings > Voice, each listing the real audio devices through cpal on a runner with no sound hardware. Fix: the device listing is injectable (`VoiceUi::with_device_lister`; tests pass a fixed list and never touch the audio driver) and real listings are serialized by one lock. That real concurrent listing caused the crash is inferred from where it stopped (the only native audio code those tests reached); the next Windows CI run checks the tests.
+
+## Round 5 (2026-12-03): low findings and stability tracking
+
+- Data-path low findings 9 to 12 (branch `round5/data`):
+  - Finding 9 (2026-12-03): each line observer (deaths, shards, ledger,
+    places, fleets, files) runs inside `catch_unwind` (`gc_core::observe`).
+    A module that panics is switched off until restart (its state may be
+    half-updated), the store and the other modules keep going, a
+    `gc-core: module X switched off ...` line goes to stderr, the monitor
+    lists it under `historySync.modulesOff` (and `historySync.error`), and
+    the app shows an error toast (`Observers::on_fault`, wired in
+    `gc_app::runtime`). A switched-off module is not replayed. The panic is
+    caught inside the module's lock, so the lock is not poisoned for the
+    screens that read it. Verified by gc-core
+    `a_panicking_observer_is_switched_off_and_history_keeps_saving` and
+    gc-app `a_module_that_panics_is_reported_to_the_window` (both failed
+    before).

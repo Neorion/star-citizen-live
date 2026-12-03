@@ -146,3 +146,126 @@ fn observers_get_each_line_once_and_replay_feeds_them_again() {
     assert_eq!(tally2.lock().unwrap().stored, 0);
     core.shutdown();
 }
+
+/// Panics on its second batch, like a module bug on an odd log line.
+struct Boom(Arc<Mutex<usize>>);
+
+impl LineObserver for Boom {
+    fn name(&self) -> &str {
+        "boom"
+    }
+    fn on_lines(&mut self, _b: &ObservedBatch<'_>) {
+        let mut calls = self.0.lock().unwrap();
+        *calls += 1;
+        if *calls == 2 {
+            drop(calls);
+            panic!("boom: unexpected line");
+        }
+    }
+}
+
+/// Start a core over the two fixtures with these observers, wait for the
+/// archive pass and the stored lines to settle, and return it.
+fn run_settled(dir: &std::path::Path, observers: Observers, tally: &Arc<Mutex<Tally>>) -> Core {
+    let live_dir = dir.join("StarCitizen").join("LIVE");
+    let backups = live_dir.join("logbackups");
+    fs::create_dir_all(&backups).unwrap();
+    fs::copy(
+        fixture("sample-missions"),
+        backups.join("Game Build(0) 00.log"),
+    )
+    .unwrap();
+    fs::copy(fixture("sample-audit"), live_dir.join("Game.log")).unwrap();
+    let cfg = CoreConfig {
+        data_dir: dir.join("data"),
+        log_path: Some(live_dir.join("Game.log")),
+        utc_offset_minutes: Some(0),
+        backfill: true,
+        observers,
+        ..Default::default()
+    };
+    let tuning = Tuning {
+        poll_interval: Duration::from_millis(50),
+        flush_interval: Duration::from_millis(50),
+        batch_lines: 7,
+        scan_install_roots: false,
+        ..Tuning::default()
+    };
+    let core = Core::start_with(cfg, tuning).unwrap();
+    let _ = core.api().corpus_sync();
+    let mut last = 0;
+    let start = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(200));
+        let now = tally.lock().unwrap().stored;
+        if now > 0 && now == last {
+            break;
+        }
+        last = now;
+        if start.elapsed() > Duration::from_secs(10) {
+            break;
+        }
+    }
+    core
+}
+
+#[test]
+fn a_panicking_observer_is_switched_off_and_history_keeps_saving() {
+    // Reference: the same logs with a healthy observer only.
+    let tmp = tempfile::tempdir().unwrap();
+    let want = Arc::new(Mutex::new(Tally::default()));
+    let mut observers = Observers::default();
+    observers.add(Counter(Arc::clone(&want)));
+    let reference = run_settled(&tmp.path().join("a"), observers, &want);
+    let want_lines = reference
+        .api()
+        .monitor(Some(1))
+        .unwrap()
+        .get("counts")
+        .cloned();
+    reference.shutdown();
+    let want_stored = want.lock().unwrap().stored;
+    assert!(want_stored > 14, "more than two batches of lines");
+
+    // The same logs with a module that panics on its second batch.
+    let calls = Arc::new(Mutex::new(0));
+    let tally = Arc::new(Mutex::new(Tally::default()));
+    let mut observers = Observers::default();
+    observers.add(Boom(Arc::clone(&calls)));
+    observers.add(Counter(Arc::clone(&tally)));
+    let core = run_settled(&tmp.path().join("b"), observers.clone(), &tally);
+
+    assert_eq!(
+        tally.lock().unwrap().stored,
+        want_stored,
+        "the other modules still see every stored line"
+    );
+    let mon = core.api().monitor(Some(1)).unwrap();
+    assert_eq!(
+        mon.get("counts").cloned(),
+        want_lines,
+        "history keeps saving"
+    );
+    assert_eq!(*calls.lock().unwrap(), 2, "switched off after its panic");
+    let sync = &mon["historySync"];
+    assert_eq!(sync["status"], "done", "{sync}");
+    assert!(
+        sync["error"].as_str().is_some_and(|e| e.contains("boom")),
+        "{sync}"
+    );
+    let off = sync["modulesOff"].as_array().expect("modulesOff listed");
+    assert_eq!(off.len(), 1, "{sync}");
+    assert_eq!(off[0]["name"], "boom");
+    assert!(off[0]["error"]
+        .as_str()
+        .is_some_and(|e| e.contains("unexpected line")));
+    let faults = observers.faults();
+    assert_eq!(faults.len(), 1);
+    assert_eq!(faults[0].name, "boom");
+    assert!(
+        !core.replay("boom"),
+        "a switched-off module is not replayed"
+    );
+    assert!(core.replay("counter"), "the others still are");
+    core.shutdown();
+}

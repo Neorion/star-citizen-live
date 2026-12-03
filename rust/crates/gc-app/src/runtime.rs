@@ -275,12 +275,31 @@ pub struct Runtime {
 impl Runtime {
     /// Start the core and server now, the sidecar in the background.
     pub fn start(cfg: RuntimeConfig, waker: Waker) -> std::io::Result<(Runtime, Started)> {
+        let (ev_tx, ev_rx) = mpsc::channel();
+        // A module (deaths, shards, ledger, ...) that panics is switched
+        // off by the core; tell the player once (review finding 9). The
+        // core keeps the list in the monitor's `historySync.modulesOff`.
+        {
+            let tx = ev_tx.clone();
+            let wake = Arc::clone(&waker.main);
+            cfg.core.observers.on_fault(move |f| {
+                let text = format!(
+                    "The {} module stopped after an internal error and is switched off until restart. \
+                     History and the other modules keep saving.",
+                    f.name
+                );
+                if let gc_screen::Action::Toast(t) = Toast::error(text) {
+                    if tx.send(AppEvent::Toast(t)).is_ok() {
+                        wake();
+                    }
+                }
+            });
+        }
         let core = match cfg.tuning.clone() {
             Some(t) => Core::start_with(cfg.core.clone(), t)?,
             None => Core::start(cfg.core.clone())?,
         };
         let local = core.api();
-        let (ev_tx, ev_rx) = mpsc::channel();
         let (host_tx, host_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 

@@ -382,3 +382,61 @@ fn install_without_a_ready_update_does_nothing() {
     assert!(!data.join(gc_update::UPDATES_DIR).exists());
     rt.shutdown();
 }
+
+/// Panics on its first batch, like a module bug on an odd log line.
+struct Boom;
+
+impl gc_core::LineObserver for Boom {
+    fn name(&self) -> &str {
+        "boom"
+    }
+    fn on_lines(&mut self, _b: &gc_core::ObservedBatch<'_>) {
+        panic!("boom: unexpected line");
+    }
+}
+
+#[test]
+fn a_module_that_panics_is_reported_to_the_window() {
+    let tmp = tempfile::tempdir().unwrap();
+    let live_dir = tmp.path().join("StarCitizen").join("LIVE");
+    fs::create_dir_all(live_dir.join("logbackups")).unwrap();
+    let live = live_dir.join("Game.log");
+    fs::copy(fixture("sample-missions"), &live).unwrap();
+    let data = tmp.path().join("data");
+    let mut observers = gc_core::Observers::default();
+    observers.add(Boom);
+    let cfg = RuntimeConfig {
+        data_dir: data.clone(),
+        core: CoreConfig {
+            data_dir: data.join("engine"),
+            log_path: Some(live),
+            utc_offset_minutes: Some(0),
+            backfill: false,
+            observers,
+            ..Default::default()
+        },
+        tuning: Some(Tuning {
+            poll_interval: Duration::from_millis(50),
+            flush_interval: Duration::from_millis(50),
+            scan_install_roots: false,
+            ..Tuning::default()
+        }),
+        server: None,
+        feeds: None,
+        sidecar: SidecarMode::Disabled("off".into()),
+        settings: AppSettings::default(),
+    };
+    let (rt, started) = Runtime::start(cfg, Waker::none()).unwrap();
+    let start = Instant::now();
+    let text = loop {
+        let left = WAIT.saturating_sub(start.elapsed());
+        match started.events.recv_timeout(left) {
+            Ok(gc_app::AppEvent::Toast(t)) => break t.text,
+            Ok(_) => {}
+            Err(e) => panic!("no report of the switched-off module: {e}"),
+        }
+    };
+    assert!(text.contains("boom"), "{text}");
+    assert!(text.contains("switched off"), "{text}");
+    rt.shutdown();
+}
