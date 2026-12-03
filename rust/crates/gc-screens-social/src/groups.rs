@@ -124,20 +124,15 @@ impl GroupsScreen {
         }
     }
 
-    /// JS `ingestEncoded`: pick the body field by what the paste looks like.
-    pub(crate) fn ingest_body(text: &str) -> Value {
+    /// JS `ingestEncoded`: only a `fabric:` link is read (the sidecar takes
+    /// `protocolUrl` alone since feature/passport); whitespace is removed.
+    pub(crate) fn ingest_body(text: &str) -> Result<Value, &'static str> {
         let t = text.trim();
-        let cleaned: String = t.chars().filter(|c| !c.is_whitespace()).collect();
-        if t.len() >= 7 && t[..7].eq_ignore_ascii_case("fabric:") {
-            json!({ "protocolUrl": t })
-        } else if !cleaned.is_empty()
-            && cleaned.len().is_multiple_of(2)
-            && cleaned.bytes().all(|b| b.is_ascii_hexdigit())
-        {
-            json!({ "messageHex": cleaned })
-        } else {
-            json!({ "messageBase64": cleaned })
+        if t.len() < 7 || !t[..7].eq_ignore_ascii_case("fabric:") {
+            return Err("Paste a fabric: message");
         }
+        let cleaned: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+        Ok(json!({ "protocolUrl": cleaned }))
     }
 
     fn finish(&mut self, cx: &mut Cx<'_>) {
@@ -240,8 +235,12 @@ impl GroupsScreen {
             );
             ui.add_enabled_ui(!busy && !self.join_text.trim().is_empty(), |ui| {
                 if secondary_button(ui, "Read share").clicked() {
-                    let body = Self::ingest_body(&self.join_text);
-                    self.start(cx, ListOp::Ingest, &p("/groups/share/ingest"), body);
+                    match Self::ingest_body(&self.join_text) {
+                        Ok(body) => {
+                            self.start(cx, ListOp::Ingest, &p("/groups/share/ingest"), body)
+                        }
+                        Err(e) => self.flash.err(e),
+                    }
                 }
             });
             let Some(d) = self.pending_join.clone() else {

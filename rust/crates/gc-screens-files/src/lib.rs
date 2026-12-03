@@ -16,7 +16,7 @@
 //! Every screen is [`gc_screen::ScreenClass::Sidecar`] and shows an empty
 //! state, sending nothing, while the identity is locked. Requests go through
 //! [`gc_screen::Remote`] only from `show`, so hidden screens cost nothing.
-//! Publishing, pinning, device sync and peer inventory queries reach peers;
+//! Publishing, pinning, signer sync, budget-agent wants and peer inventory queries reach peers;
 //! each happens only on a button the user presses, as in the JS.
 //!
 //! No line observers and no files of its own: the catalog lives in the
@@ -26,6 +26,7 @@ pub mod collection_page;
 pub mod file_page;
 pub mod files_tab;
 pub mod model;
+pub mod sealed;
 pub mod search;
 mod util;
 

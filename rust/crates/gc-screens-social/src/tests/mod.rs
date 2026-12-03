@@ -51,24 +51,32 @@ pub(crate) struct App<S> {
 pub(crate) type H<S> = Harness<'static, App<S>>;
 
 pub(crate) fn harness<S: Screen + 'static>(screen: S, fake: &Arc<FakeTransport>) -> H<S> {
-    Harness::builder()
-        .with_size(egui::vec2(1200.0, 1400.0))
-        .build_ui_state(
-            |ui, app: &mut App<S>| {
-                if !app.themed {
-                    theme::apply(ui.ctx());
-                    app.themed = true;
-                    return;
-                }
-                let mut cx = app.env.cx();
-                app.screen.show(ui, &mut cx);
-            },
-            App {
-                screen,
-                env: env(fake),
-                themed: false,
-            },
-        )
+    harness_sized(screen, fake, egui::vec2(1200.0, 1400.0))
+}
+
+/// [`harness`] with a chosen window size (tall pages whose lower panels
+/// must be on screen to be clicked).
+pub(crate) fn harness_sized<S: Screen + 'static>(
+    screen: S,
+    fake: &Arc<FakeTransport>,
+    size: egui::Vec2,
+) -> H<S> {
+    Harness::builder().with_size(size).build_ui_state(
+        |ui, app: &mut App<S>| {
+            if !app.themed {
+                theme::apply(ui.ctx());
+                app.themed = true;
+                return;
+            }
+            let mut cx = app.env.cx();
+            app.screen.show(ui, &mut cx);
+        },
+        App {
+            screen,
+            env: env(fake),
+            themed: false,
+        },
+    )
 }
 
 /// Step frames until `done` holds (answers come from a worker thread).

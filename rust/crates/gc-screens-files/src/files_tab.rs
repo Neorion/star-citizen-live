@@ -6,7 +6,9 @@
 //! - `GET P/documents/<id>` for the selected file's detail and offers;
 //! - `POST P/documents` (New file), `POST P/documents/<id>/publish`,
 //!   `POST P/documents/inventory` (Query peers), `POST P/files/<id>/pin`
-//!   and `POST P/files/<id>/cluster-sync`, each only on a button press.
+//!   and `POST P/files/<id>/cluster-sync`, each only on a button press;
+//! - for a detail with a blob tree, `GET P/documents/market/chunks` and, on
+//!   its button, `POST P/documents/market/agent/wants` ([`crate::sealed`]).
 //!
 //! The JS re-read the catalog with `setTimeout` (800 ms, then 3 more at
 //! 1000 ms) after Query peers. Here the same four re-reads run from `show`,
@@ -17,6 +19,7 @@ use crate::model::{
     pick_documents, price_label, short_id, source_label, thousands, truthy, type_counts, type_key,
     type_label, Criteria, MAX_UPLOAD_BYTES, MIME_OPTIONS, STATUS_FILTERS, TYPE_FILTERS,
 };
+use crate::sealed;
 use crate::util::{blocked, btn, err_text, ghost, heading, mono, muted, p, Busy, Flash, Reopen};
 use egui::{Grid, RichText, ScrollArea, TextEdit, Ui};
 use gc_model::ApiResult;
@@ -48,6 +51,7 @@ enum Op {
     Publish { id: String, price: u64 },
     Pin { id: String, on: bool },
     Cluster { id: String, on: bool },
+    Want { blobs: u64 },
 }
 
 /// A file read from disk for the New file form.
@@ -147,6 +151,9 @@ pub struct FilesScreen {
     pub selected: Option<String>,
     pub detail: Option<Value>,
     detail_req: Option<Pending>,
+    /// Chunk providers for the selected detail's blob tree.
+    pub chunk_offers: Vec<Value>,
+    chunk_req: Option<Pending>,
     pub publish_price: String,
     pub criteria: Criteria,
     pub create: CreateForm,
@@ -174,6 +181,8 @@ impl FilesScreen {
             selected: None,
             detail: None,
             detail_req: None,
+            chunk_offers: Vec::new(),
+            chunk_req: None,
             publish_price: "25".into(),
             criteria: Criteria::default(),
             create: CreateForm::default(),
@@ -234,6 +243,14 @@ impl FilesScreen {
                 &format!("/files/{}/cluster-sync", model::enc(id)),
                 &json!({ "clusterSync": on }),
             ),
+            Op::Want { .. } => match self
+                .detail
+                .as_ref()
+                .and_then(|d| sealed::record_for(d, self.selected.as_deref()))
+            {
+                Some(r) => Self::post(cx, "/documents/market/agent/wants", &sealed::want_body(&r)),
+                None => return,
+            },
         };
         self.busy.start(op, pending);
     }
@@ -242,7 +259,16 @@ impl FilesScreen {
         let v = match r {
             Ok(v) => v,
             Err(e) => {
-                self.flash.err(err_text(&e));
+                self.flash.err(match op {
+                    Op::Want { .. } if e.status == 503 => {
+                        "Budget agent is disabled (settings.market.agent.enable, regtest/signet only)."
+                            .to_string()
+                    }
+                    Op::Want { .. } if e.body.get("error").is_none() => {
+                        "Budget agent refused the want".to_string()
+                    }
+                    _ => err_text(&e),
+                });
                 return;
             }
         };
@@ -280,14 +306,19 @@ impl FilesScreen {
             }
             Op::Cluster { id, on } => {
                 self.flash.ok(if on {
-                    "This file will copy to your other linked devices over Fabric"
+                    "This file will copy to your linked signers over Fabric"
                 } else {
-                    "Stopped syncing this file to other devices"
+                    "Stopped syncing this file to your linked signers"
                 });
                 self.refresh();
                 if self.selected.as_deref() == Some(id.as_str()) {
                     self.select(cx, &id);
                 }
+            }
+            Op::Want { blobs } => {
+                self.flash.ok(format!(
+                    "Budget agent will acquire {blobs} blob(s) when a plan fits its cap."
+                ));
             }
         }
     }
@@ -306,12 +337,28 @@ impl FilesScreen {
         if let Some(r) = self.detail_req.as_mut().and_then(Pending::take) {
             self.detail_req = None;
             match r {
-                Ok(v) => self.detail = Some(gc_screen::data(&v).clone()),
+                Ok(v) => {
+                    let d = gc_screen::data(&v).clone();
+                    // JS `loadChunkOffers`: providers for this blob tree.
+                    self.chunk_offers.clear();
+                    self.chunk_req = sealed::record_for(&d, self.selected.as_deref()).map(|r| {
+                        cx.remote.get(&p(&format!(
+                            "/documents/market/chunks?merkleRootHex={}",
+                            model::enc(&r.merkle_root)
+                        )))
+                    });
+                    self.detail = Some(d);
+                }
                 Err(e) => {
                     self.detail = None;
                     self.flash.err(err_text(&e));
                 }
             }
+        }
+        if let Some(r) = self.chunk_req.as_mut().and_then(Pending::take) {
+            self.chunk_req = None;
+            // The market index may be off (503); the tree shows without it.
+            self.chunk_offers = r.map(|v| sealed::chunk_rows(&v)).unwrap_or_default();
         }
         if let Some(r) = self.inventory.as_mut().and_then(Pending::take) {
             self.inventory = None;
@@ -428,7 +475,7 @@ impl FilesScreen {
             "This node's catalog plus published listings from connected Fabric peers. \
              Publish marks a local file listed (optional sats on the fabric-doc: chat wire). \
              Pin a file to your profile so Federation groups see the listing (metadata only). \
-             Sync to my devices copies opted-in files to phones and desktops in your identity \
+             Sync to my linked signers copies opted-in files to phones and desktops in your identity \
              cluster over Fabric — not a public listing.",
         );
         self.flash.show(ui);
@@ -491,7 +538,7 @@ impl FilesScreen {
             );
             ui.checkbox(
                 &mut self.create.cluster_sync,
-                "Sync to my other devices (identity cluster)",
+                "Sync to my linked signers (same player)",
             );
             ui.horizontal(|ui| {
                 let ok = !busy && self.create.can_create();
@@ -650,9 +697,9 @@ impl FilesScreen {
                                 )
                             });
                             let r = r.inner.on_hover_text(if synced {
-                                "Stop copying this file to linked devices"
+                                "Stop copying this file to your linked signers"
                             } else {
-                                "Copy this file to other devices in your identity cluster"
+                                "Copy this file to the apps linked as this player"
                             });
                             if r.clicked() {
                                 go = Some(Op::Cluster {
@@ -735,6 +782,13 @@ impl FilesScreen {
                     },
                 ),
             }
+            if let Some(rec) = sealed::record_for(&detail, self.selected.as_deref()) {
+                if sealed_tree(ui, &rec, &self.chunk_offers, !busy) {
+                    go = Some(Op::Want {
+                        blobs: rec.blob_total,
+                    });
+                }
+            }
             offers(ui, model::arr(&detail, "offers"));
             ui.horizontal(|ui| {
                 if btn(ui, "Open page", false, true) {
@@ -752,9 +806,9 @@ impl FilesScreen {
                     }
                     let synced = truthy(doc, "clusterSync");
                     let label = if synced {
-                        "Stop device sync"
+                        "Stop signer sync"
                     } else {
-                        "Sync to my devices"
+                        "Sync to my linked signers"
                     };
                     if btn(ui, label, synced, !busy) {
                         go = Some(Op::Cluster {
@@ -785,6 +839,78 @@ impl FilesScreen {
             self.start(cx, op);
         }
     }
+}
+
+/// The blob tree (documentView.js `renderDocumentHTML`). Returns true when
+/// "Want with budget agent" was pressed.
+fn sealed_tree(ui: &mut Ui, r: &sealed::SealedRecord, offers: &[Value], enabled: bool) -> bool {
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Document").strong());
+        hash_label(ui, &r.merkle_root);
+    });
+    ui.horizontal_wrapped(|ui| {
+        pill(
+            ui,
+            if r.sealed { "sealed" } else { "plain" },
+            theme::NEUTRAL,
+        );
+        let n = r.blob_total;
+        pill(
+            ui,
+            &format!("{n} blob{}", if n == 1 { "" } else { "s" }),
+            theme::NEUTRAL,
+        );
+        if let Some(s) = r.size {
+            pill(ui, &format!("{s} bytes"), theme::NEUTRAL);
+        }
+        if let Some(pk) = &r.publisher {
+            muted(ui, "publisher");
+            hash_label(ui, pk);
+        }
+        if r.sealed {
+            muted(ui, format!("0/{n} opened"));
+        }
+    });
+    Grid::new("files-sealed-tree")
+        .striped(true)
+        .num_columns(4)
+        .show(ui, |ui| {
+            for h in ["#", "blob hash", "payment hash", "providers"] {
+                ui.label(RichText::new(h).color(theme::MUTED));
+            }
+            ui.end_row();
+            for b in &r.blobs {
+                ui.label(b.index.to_string());
+                let bh = b.hash.clone().unwrap_or_default();
+                hash_label(ui, &bh);
+                let ph = b.payment_hash.clone().unwrap_or_default();
+                hash_label(ui, &ph);
+                let ranked = sealed::offers_for_blob(offers, &bh);
+                if ranked.is_empty() {
+                    muted(ui, "no providers yet");
+                } else {
+                    ui.vertical(|ui| {
+                        for o in ranked.iter().take(3) {
+                            ui.label(sealed::offer_label(o));
+                        }
+                    });
+                }
+                ui.end_row();
+            }
+        });
+    // "Let the budget agent pick the cheapest / nearest provider per blob".
+    btn(ui, "Want with budget agent", false, enabled)
+}
+
+/// A monospace hash with its full value on hover.
+fn hash_label(ui: &mut Ui, full: &str) {
+    ui.label(
+        RichText::new(sealed::short_hex(full))
+            .font(egui::FontId::new(11.5, theme::mono()))
+            .color(theme::MUTED),
+    )
+    .on_hover_text(full);
 }
 
 fn offers(ui: &mut Ui, rows: &[Value]) {

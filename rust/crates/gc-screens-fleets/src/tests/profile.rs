@@ -31,7 +31,8 @@ fn peer() -> Value {
         "actor": {"platforms": [
             {"platform": "fabric", "key": PK2, "nativeId": PK2},
             {"platform": "discord", "key": "discord:42", "nativeId": "42", "handle": "testuser"}
-        ], "requested": {"key": PK2}}
+        ], "requested": {"key": PK2}, "cluster": {"members": [PK2, PK]}},
+        "linkedDevice": {"members": [PK2, PK]}
     }})
 }
 
@@ -68,6 +69,9 @@ fn peer_profile_shows_identity_rsi_files_notes_and_heatmap() {
     assert!(gets(&fake, P).contains(&format!("{P}/rsi/citizens/TestHandle?pubkey={PK2}")));
     assert!(has_label(&h, "online"));
     assert!(has_label(&h, "Test Handle · Test Badge"));
+    // feature/passport wording (ProfilePage.js): linked signers, not devices.
+    assert!(has_label(&h, "Linked signers (2)"));
+    assert!(has_label(&h, "Identity cluster: 2 apps"));
     assert!(has_label(&h, "enlisted 2020-01-01"));
     assert!(has_label(
         &h,

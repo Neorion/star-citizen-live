@@ -5,7 +5,8 @@
 //!
 //! Routes: `GET P/profiles/:id` once per open (and after a change),
 //! `GET P/rsi/citizens/:handle?pubkey=` when the profile names a Star
-//! Citizen handle, and on the user's own profile `PUT
+//! Citizen handle (on feature/passport served by `functions/rsiService.js`,
+//! mounted at both `/services/rsi` and `P/rsi`, same `RsiCitizen` answer), and on the user's own profile `PUT
 //! /settings/sharePlaytimes {value}`. The own heatmap reads the game log
 //! in process ([`gc_model::LocalApi::analytics`]), the data the JS fetched
 //! from `P/analytics`.
@@ -493,7 +494,7 @@ impl ProfilePage {
             Self::hint(ui, &format!("Discord servers: {names}"));
         }
         if let Some(members) = cluster["members"].as_array().filter(|m| m.len() > 1) {
-            Self::hint(ui, &format!("Device cluster ({})", members.len()));
+            Self::hint(ui, &format!("Linked signers ({})", members.len()));
             Self::hint(ui, &Self::member_keys(members));
         }
     }
@@ -854,7 +855,7 @@ impl Screen for ProfilePage {
                     if linked.is_object() {
                         let members = linked["members"].as_array().filter(|m| !m.is_empty());
                         let what = match members {
-                            Some(m) => format!("{} devices", m.len()),
+                            Some(m) => format!("{} apps", m.len()),
                             None => s(linked, "label")
                                 .or_else(|| s(linked, "peerFabricId"))
                                 .unwrap_or("")

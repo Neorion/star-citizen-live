@@ -57,7 +57,7 @@ fn file_page_shows_the_listing() {
         "02bbbbbbbb…bbbbbb",
         "TestPilot · 25 sats",
         "Pin to profile",
-        "Sync to my other devices",
+        "Sync to my linked signers",
         "Files catalog",
     ] {
         assert!(has_label(&h, l), "missing {l}");
@@ -91,12 +91,9 @@ fn pin_and_device_sync_post_only_on_press() {
         sent(&fake, "GET", &format!("{P}/files/doc00001")).len() == 2
     });
     settle(&mut h, "reloaded", |h| has_label(h, "Pin to profile"));
-    h.get_by_label("Sync to my other devices").click();
+    h.get_by_label("Sync to my linked signers").click();
     settle(&mut h, "sync", |h| {
-        has_label(
-            h,
-            "This file will copy to your other linked devices over Fabric.",
-        )
+        has_label(h, "This file will copy to your linked signers over Fabric.")
     });
     let posts = sent(&fake, "POST", &format!("{P}/files/doc00001/cluster-sync"));
     assert_eq!(posts[0].1, Some(json!({"clusterSync": true})));
@@ -109,7 +106,7 @@ fn peer_listing_has_no_pin_and_offline_hides_offers() {
     settle(&mut h, "file", |h| has_label(h, "Readme.txt"));
     assert!(has_label(&h, "peer listing"));
     assert!(!has_label(&h, "Pin to profile"));
-    assert!(!has_label(&h, "Sync to my other devices"));
+    assert!(!has_label(&h, "Sync to my linked signers"));
 
     let fake = file_fake(true, true);
     let mut g = gates();
