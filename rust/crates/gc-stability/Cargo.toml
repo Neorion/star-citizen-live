@@ -18,3 +18,5 @@ rusqlite = { version = "0.37.0", features = ["bundled"] }
 
 [dev-dependencies]
 tempfile = "3"
+# Synthetic archive for the ignored cost measurement (tests/cost.rs).
+gc-perf = { path = "../gc-perf" }

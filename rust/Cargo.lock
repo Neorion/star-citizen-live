@@ -2365,6 +2365,7 @@ dependencies = [
  "gc-core",
  "gc-model",
  "gc-parse",
+ "gc-perf",
  "rusqlite",
  "serde",
  "serde_json",

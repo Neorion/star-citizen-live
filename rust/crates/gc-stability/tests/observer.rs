@@ -115,6 +115,32 @@ fn every_number_carries_its_basis() {
     assert_eq!(json["labels"][0]["basis"], "verified");
 }
 
+/// A later release in an hour already written is not a new row, but it
+/// still moves "last flown" (one line per batch, as a live tail reads).
+#[test]
+fn a_later_release_in_a_known_hour_still_moves_last_flown() {
+    let d = tempfile::tempdir().unwrap();
+    let h = open(d.path());
+    for line in fixture() {
+        feed(&h, "/logs/Game.log", false, false, &[line]);
+    }
+    let s = h.snapshot();
+    let cutlass = s.ships.iter().find(|r| r.ship == "Cutlass Black").unwrap();
+    assert_eq!(cutlass.hours, 2);
+    assert_eq!(
+        cutlass.last_flown.as_deref(),
+        Some("2026-10-01T19:15:00.000Z")
+    );
+    drop(h);
+    let s = open(d.path()).snapshot();
+    let cutlass = s.ships.iter().find(|r| r.ship == "Cutlass Black").unwrap();
+    assert_eq!(
+        cutlass.last_flown.as_deref(),
+        Some("2026-10-01T19:15:00.000Z"),
+        "kept across a restart"
+    );
+}
+
 #[test]
 fn ship_usage_counts_hour_buckets_per_ship() {
     let d = tempfile::tempdir().unwrap();

@@ -6,7 +6,7 @@
 //! this module's writes stay off the history store's connection.
 
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -157,6 +157,12 @@ pub(crate) struct Db {
     conn: Connection,
     covered: bool,
     pending: HashMap<String, (String, String)>,
+    /// Latest release per (ship, hour), written with the session times:
+    /// a later release in a known hour is not a new row.
+    pending_ships: HashMap<(String, String), String>,
+    /// (ship, hour) and (ship, session) pairs already written.
+    known_hours: HashSet<(String, String)>,
+    known_ship_sessions: HashSet<(String, String)>,
     last_flush: Instant,
     live: Option<String>,
     pub last_error: Option<String>,
@@ -181,6 +187,9 @@ impl Db {
             conn,
             covered: true,
             pending: HashMap::new(),
+            pending_ships: HashMap::new(),
+            known_hours: HashSet::new(),
+            known_ship_sessions: HashSet::new(),
             last_flush: Instant::now(),
             live: None,
             last_error,
@@ -267,7 +276,26 @@ impl Db {
     /// Applies a batch. Rows are written at once; session times are kept
     /// back until a row is written, `force` is set or [`TIMES_EVERY`]
     /// passed. Returns true when something was written.
-    pub fn apply(&mut self, c: Changes, force: bool) -> bool {
+    pub fn apply(&mut self, mut c: Changes, force: bool) -> bool {
+        // A ship release is a new row only for a new hour or session; a
+        // later release in a known one only moves `last_at`, written with
+        // the session times.
+        for (_, ship, hour, at) in &c.ships {
+            match self.pending_ships.get_mut(&(ship.clone(), hour.clone())) {
+                Some(t) if at.as_str() <= t.as_str() => {}
+                Some(t) => *t = at.clone(),
+                None => {
+                    self.pending_ships
+                        .insert((ship.clone(), hour.clone()), at.clone());
+                }
+            }
+        }
+        c.ships.retain(|(session, ship, hour, _)| {
+            !self.known_hours.contains(&(ship.clone(), hour.clone()))
+                || !self
+                    .known_ship_sessions
+                    .contains(&(ship.clone(), session.clone()))
+        });
         for (id, (lo, hi)) in c.times.iter() {
             match self.pending.get_mut(id) {
                 Some((plo, phi)) => {
@@ -284,7 +312,7 @@ impl Db {
             }
         }
         let due = force || c.rows() || self.last_flush.elapsed() >= TIMES_EVERY;
-        if !due || (!c.rows() && self.pending.is_empty()) {
+        if !due || (!c.rows() && self.pending.is_empty() && self.pending_ships.is_empty()) {
             return false;
         }
         let r = self.write(&c);
@@ -295,6 +323,11 @@ impl Db {
                 self.live = Some(id);
             }
             self.pending.clear();
+            self.pending_ships.clear();
+            for (session, ship, hour, _) in c.ships {
+                self.known_hours.insert((ship.clone(), hour));
+                self.known_ship_sessions.insert((ship, session));
+            }
             self.last_flush = Instant::now();
         }
         ok
@@ -302,7 +335,7 @@ impl Db {
 
     /// Writes pending session times.
     pub fn flush(&mut self) {
-        if !self.pending.is_empty() {
+        if !self.pending.is_empty() || !self.pending_ships.is_empty() {
             self.apply(Changes::default(), true);
         }
     }
@@ -316,13 +349,13 @@ impl Db {
             )?;
         }
         for (id, (lo, hi)) in &self.pending {
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE sessions SET
                    first_at = CASE WHEN first_at IS NULL OR ?2 < first_at THEN ?2 ELSE first_at END,
                    last_at = CASE WHEN last_at IS NULL OR ?3 > last_at THEN ?3 ELSE last_at END
                  WHERE id = ?1",
-                params![id, lo, hi],
-            )?;
+            )?
+            .execute(params![id, lo, hi])?;
         }
         for (id, col, v) in &c.headers {
             tx.execute(col.sql(), params![id, v])?;
@@ -347,18 +380,20 @@ impl Db {
                 ],
             )?;
         }
-        for (session, ship, hour, at) in &c.ships {
-            tx.execute(
+        for ((ship, hour), at) in &self.pending_ships {
+            tx.prepare_cached(
                 "INSERT INTO ship_hours(ship, hour, last_at) VALUES (?1, ?2, ?3)
                  ON CONFLICT(ship, hour) DO UPDATE SET last_at =
                    CASE WHEN last_at IS NULL OR excluded.last_at > last_at
                         THEN excluded.last_at ELSE last_at END",
-                params![ship, hour, at],
-            )?;
-            tx.execute(
+            )?
+            .execute(params![ship, hour, at])?;
+        }
+        for (session, ship, _, _) in &c.ships {
+            tx.prepare_cached(
                 "INSERT OR IGNORE INTO ship_sessions(ship, session) VALUES (?1, ?2)",
-                params![ship, session],
-            )?;
+            )?
+            .execute(params![ship, session])?;
         }
         if let Some((source, session)) = &c.open_file {
             tx.execute(
