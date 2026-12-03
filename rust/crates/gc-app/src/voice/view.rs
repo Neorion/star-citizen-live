@@ -95,7 +95,11 @@ pub fn voice_view(state: &VoiceState, local: &Local) -> VoiceView {
             .unwrap_or_default(),
         joined: s.joined,
         busy: matches!(s.phase, Phase::Joining | Phase::Leaving),
-        error: s.last_error.as_ref().map(ToString::to_string),
+        error: s
+            .last_error
+            .as_ref()
+            .map(ToString::to_string)
+            .or_else(|| s.media_error.clone()),
         members,
         me: MeView {
             mode: match settings.mode {
@@ -492,6 +496,7 @@ mod tests {
             deafened: false,
             settings: VoiceSettings::default(),
             last_error: None,
+            media_error: None,
         }
     }
 
@@ -521,6 +526,19 @@ mod tests {
         let mut idle = joined();
         idle.joined = false;
         assert_eq!(overlay_line(&idle), None);
+    }
+
+    #[test]
+    fn the_panel_shows_why_the_audio_is_off_while_still_joined() {
+        let mut session = joined();
+        session.media_error = Some("The microphone could not open.".into());
+        let state = VoiceState {
+            session,
+            ptt: PttStatus::Off,
+        };
+        let v = voice_view(&state, &Local::default());
+        assert!(v.joined);
+        assert_eq!(v.error.as_deref(), Some("The microphone could not open."));
     }
 
     #[test]

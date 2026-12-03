@@ -3,15 +3,14 @@
 //! audio engine on a fake device backend, talking through a fake sidecar
 //! that keeps the room and routes signals between them.
 
-use gc_app::voice::media::factory_with;
+use gc_app::voice::media::{factory_with, start_audio};
 use gc_audio::fake::FakeBackend;
-use gc_audio::AudioEngine;
 use gc_model::ApiResult;
 use gc_voice::client::{VoiceApi, VoiceCall, VoiceRequest};
 use gc_voice::session::{Phase, VoiceCommand, VoiceSession};
 use gc_voice::settings::VoiceSettings;
 use gc_voice::{
-    AudioIo, Mesh, OpusPacket, PeerInfo, PeerLink, PeerState, RemotePacket, Signal, FRAME_SAMPLES,
+    Mesh, OpusPacket, PeerInfo, PeerLink, PeerState, RemotePacket, Signal, FRAME_SAMPLES,
 };
 use gc_voice_rtc::{MeshConfig, RtcMesh};
 use serde_json::{json, Value};
@@ -165,11 +164,7 @@ fn node(c: &str, handle: &str, joined_at: u64, room: &Arc<Mutex<Room>>) -> Node 
     let meshes: Arc<Mutex<Vec<SharedMesh>>> = Arc::default();
     let (b, ms) = (backend.clone(), Arc::clone(&meshes));
     let factory = factory_with(
-        move |cfg| {
-            AudioEngine::start_with(&b, cfg)
-                .map(|e| Box::new(e) as Box<dyn AudioIo>)
-                .map_err(|e| e.to_string())
-        },
+        move |cfg, use_| start_audio(&b, cfg, use_),
         move || {
             let m = SharedMesh(Arc::new(Mutex::new(RtcMesh::new(MeshConfig::loopback()))));
             ms.lock().unwrap().push(m.clone());

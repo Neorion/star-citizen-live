@@ -943,3 +943,17 @@ Newest first. "Open" items wait for Neo.
     and 0 idle frames both before (ede59a8) and with voice wired in;
     steady memory 63.2/63.2 MB before, 65.9/62.8 MB after. The measurement
     mode attaches voice as the window does.
+- Voice gaps (2026-12-03, voice-gaps agent, gc-voice session, gc-app
+  voice, gc-audio, gc-ptt, gc-screens-voice):
+  - Audio that cannot start no longer leaves the room (matches Electron,
+    which stays joined, silent, and shows the error). `MediaFactory` is now
+    two makers, mesh and audio (`MediaFactory::new`), so the mesh links
+    even when the audio fails; the call then runs on a no-op audio and
+    `SessionSnapshot::media_error` says why (shown in the voice panel and
+    Settings > Voice). A microphone that fails while the speakers open is
+    a listen-only call with a warning (`gc_app::voice::media::start_audio`).
+    Cleared on leave. Verified by `gc-voice` session tests
+    `audio_that_cannot_start_stays_joined_and_says_why`,
+    `a_listen_only_start_keeps_the_call_and_shows_the_warning`, and gc-app
+    `a_microphone_that_cannot_open_starts_listen_only_with_a_warning`,
+    `the_panel_shows_why_the_audio_is_off_while_still_joined`.

@@ -4,8 +4,8 @@
 use gc_model::ApiError;
 use gc_voice::client::{RequestKind, VoiceError, VoiceRequest};
 use gc_voice::session::{
-    LocalVoice, Media, Phase, VoiceCommand, VoiceSession, ROSTER_POLL_MS, SIGNAL_DRAIN_MS,
-    SIGNAL_PEER_GRACE_MS,
+    AudioStart, AudioUse, LocalVoice, MediaFactory, Phase, VoiceCommand, VoiceSession,
+    ROSTER_POLL_MS, SIGNAL_DRAIN_MS, SIGNAL_PEER_GRACE_MS,
 };
 use gc_voice::settings::{TalkMode, VoiceSettings};
 use gc_voice::testing::{FakeAudio, FakeMesh, FakeVoiceApi};
@@ -71,13 +71,13 @@ fn rig() -> Rig {
     let (m, a, mk) = (mesh.clone(), audio.clone(), Arc::clone(&made));
     let s = VoiceSession::new(
         Box::new(api.clone()),
-        Box::new(move |local: &LocalVoice| {
-            mk.lock().unwrap().push(local.clone());
-            Ok(Media {
-                mesh: Box::new(m.clone()),
-                audio: Box::new(a.clone()),
-            })
-        }),
+        MediaFactory::new(
+            move |local: &LocalVoice| {
+                mk.lock().unwrap().push(local.clone());
+                Box::new(m.clone())
+            },
+            move |_s: &VoiceSettings, _u: AudioUse| Ok(AudioStart::new(Box::new(a.clone()))),
+        ),
         VoiceSettings::default(),
     );
     Rig {
@@ -502,7 +502,10 @@ fn sidecar_down_on_join_and_while_joined() {
         Box::new(gc_voice::client::RemoteVoiceApi::new(
             gc_screen::Remote::offline(),
         )),
-        Box::new(|_: &LocalVoice| Err("unused".into())),
+        MediaFactory::new(
+            |_: &LocalVoice| Box::new(FakeMesh::new()),
+            |_: &VoiceSettings, _: AudioUse| Err("unused".into()),
+        ),
         VoiceSettings::default(),
     );
     s.command(join_cmd());
@@ -539,24 +542,70 @@ fn the_sidecar_dropping_us_ends_the_call() {
     assert!(r.audio.with(|a| a.stopped));
 }
 
+/// Electron stays joined (silent) when the microphone cannot open; so does
+/// the session: the room stays joined, the mesh still links, the panel says
+/// why.
 #[test]
-fn media_that_cannot_start_leaves_the_room() {
+fn audio_that_cannot_start_stays_joined_and_says_why() {
     let api = FakeVoiceApi::new();
     api.push(RequestKind::Join, Ok(me_only()));
+    api.set_default(RequestKind::Fetch, Ok(room_of_three()));
+    let mesh = FakeMesh::new();
+    let m = mesh.clone();
     let mut s = VoiceSession::new(
         Box::new(api.clone()),
-        Box::new(|_: &LocalVoice| Err("no microphone".into())),
+        MediaFactory::new(
+            move |_: &LocalVoice| Box::new(m.clone()),
+            |_: &VoiceSettings, _: AudioUse| Err("no microphone".into()),
+        ),
         VoiceSettings::default(),
     );
     s.command(join_cmd());
     s.tick(0);
-    assert_eq!(
-        s.snapshot().last_error,
-        Some(VoiceError::Media("no microphone".into()))
+    run(&mut s, 20, ROSTER_POLL_MS + 40);
+    let snap = s.snapshot();
+    assert_eq!(snap.phase, Phase::Joined);
+    assert!(snap.joined);
+    assert_eq!(api.count(RequestKind::Leave), 0);
+    let err = snap.media_error.expect("the panel says why");
+    assert!(err.contains("no microphone"), "{err}");
+    // Still in the room with the others: links are made.
+    assert_eq!(mesh.with(|m| m.added.len()), 2);
+    // Leaving clears it.
+    s.command(VoiceCommand::Leave);
+    run(&mut s, ROSTER_POLL_MS + 60, ROSTER_POLL_MS + 100);
+    assert_eq!(s.snapshot().media_error, None);
+}
+
+/// A microphone that cannot open while the speakers do: a listen-only
+/// call, with the warning shown.
+#[test]
+fn a_listen_only_start_keeps_the_call_and_shows_the_warning() {
+    let api = FakeVoiceApi::new();
+    api.push(RequestKind::Join, Ok(me_only()));
+    api.set_default(RequestKind::Fetch, Ok(me_only()));
+    let audio = FakeAudio::new();
+    let a = audio.clone();
+    let mut s = VoiceSession::new(
+        Box::new(api.clone()),
+        MediaFactory::new(
+            |_: &LocalVoice| Box::new(FakeMesh::new()),
+            move |_: &VoiceSettings, _: AudioUse| {
+                Ok(AudioStart::new(Box::new(a.clone()))
+                    .with_warning("microphone could not open; listening only"))
+            },
+        ),
+        VoiceSettings::default(),
     );
-    assert_eq!(api.count(RequestKind::Leave), 1);
-    s.tick(20);
-    assert_eq!(s.snapshot().phase, Phase::Idle);
+    s.command(join_cmd());
+    s.tick(0);
+    let snap = s.snapshot();
+    assert!(snap.joined);
+    assert_eq!(
+        snap.media_error.as_deref(),
+        Some("microphone could not open; listening only")
+    );
+    assert_eq!(api.count(RequestKind::Leave), 0);
 }
 
 #[test]

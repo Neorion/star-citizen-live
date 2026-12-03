@@ -385,7 +385,7 @@ impl Worker {
 mod tests {
     use super::*;
     use gc_voice::client::RequestKind;
-    use gc_voice::session::{LocalVoice, Media};
+    use gc_voice::session::{AudioStart, AudioUse, LocalVoice, MediaFactory};
     use gc_voice::testing::{FakeAudio, FakeMesh, FakeVoiceApi};
     use serde_json::{json, Value};
 
@@ -452,12 +452,10 @@ mod tests {
         let r = Arc::clone(&repaints);
         let rt = VoiceRuntime::start(
             Box::new(api.clone()),
-            Box::new(move |_l: &LocalVoice| {
-                Ok(Media {
-                    mesh: Box::new(m.clone()),
-                    audio: Box::new(a.clone()),
-                })
-            }),
+            MediaFactory::new(
+                move |_l: &LocalVoice| Box::new(m.clone()),
+                move |_s: &VoiceSettings, _u: AudioUse| Ok(AudioStart::new(Box::new(a.clone()))),
+            ),
             VoiceSettings::default(),
             starter,
             Arc::new(move || {

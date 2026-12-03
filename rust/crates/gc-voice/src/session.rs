@@ -51,8 +51,82 @@ pub struct Media {
     pub audio: Box<dyn AudioIo>,
 }
 
-/// Makes the media when a call starts; an error leaves the room.
-pub type MediaFactory = Box<dyn FnMut(&LocalVoice) -> Result<Media, String> + Send>;
+/// What the audio is opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioUse {
+    /// A call: microphone and speakers.
+    Call,
+    /// The microphone test out of voice: the microphone only.
+    MicTest,
+}
+
+/// Audio that started, with a note when only part of it did (for example
+/// the microphone could not open, so the call is listen-only).
+pub struct AudioStart {
+    pub audio: Box<dyn AudioIo>,
+    pub warning: Option<String>,
+}
+
+impl AudioStart {
+    pub fn new(audio: Box<dyn AudioIo>) -> Self {
+        AudioStart {
+            audio,
+            warning: None,
+        }
+    }
+
+    pub fn with_warning(mut self, warning: impl Into<String>) -> Self {
+        self.warning = Some(warning.into());
+        self
+    }
+}
+
+/// Makes the mesh when a call starts.
+pub type MeshMaker = Box<dyn FnMut(&LocalVoice) -> Box<dyn Mesh> + Send>;
+/// Opens audio on the settings' devices. An error in a call keeps the room
+/// joined without audio (Electron stays joined when the microphone fails).
+pub type AudioMaker = Box<dyn FnMut(&VoiceSettings, AudioUse) -> Result<AudioStart, String> + Send>;
+
+/// Makes the call's media. The mesh and the audio are made apart, so a
+/// device change restarts only the audio (the WebRTC links stay up), and
+/// audio that cannot open leaves the call listen-only or silent instead of
+/// leaving the room.
+pub struct MediaFactory {
+    mesh: MeshMaker,
+    audio: AudioMaker,
+}
+
+impl MediaFactory {
+    pub fn new(
+        mesh: impl FnMut(&LocalVoice) -> Box<dyn Mesh> + Send + 'static,
+        audio: impl FnMut(&VoiceSettings, AudioUse) -> Result<AudioStart, String> + Send + 'static,
+    ) -> Self {
+        MediaFactory {
+            mesh: Box::new(mesh),
+            audio: Box::new(audio),
+        }
+    }
+}
+
+/// Audio that does nothing: a call whose devices could not open.
+struct NoAudio;
+
+impl AudioIo for NoAudio {
+    fn take_encoded(&mut self) -> Vec<crate::api::OpusPacket> {
+        Vec::new()
+    }
+    fn input_level(&self) -> f32 {
+        0.0
+    }
+    fn play(&mut self, _packet: crate::api::RemotePacket) {}
+    fn set_peer_volume(&mut self, _webrtc_peer_id: &str, _volume: f32) {}
+    fn set_deafened(&mut self, _on: bool) {}
+    fn remove_peer(&mut self, _webrtc_peer_id: &str) {}
+    fn speaking_peers(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn stop(&mut self) {}
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoiceCommand {
@@ -121,6 +195,9 @@ pub struct SessionSnapshot {
     pub deafened: bool,
     pub settings: VoiceSettings,
     pub last_error: Option<VoiceError>,
+    /// Why the call's audio is partly or wholly off (the microphone or the
+    /// speakers could not open), while still in the room.
+    pub media_error: Option<String>,
 }
 
 struct Link {
@@ -164,6 +241,7 @@ pub struct VoiceSession {
     save_call: Option<Box<dyn VoiceCall>>,
     joined: Option<Joined>,
     last_error: Option<VoiceError>,
+    media_error: Option<String>,
 }
 
 impl VoiceSession {
@@ -183,6 +261,7 @@ impl VoiceSession {
             save_call: None,
             joined: None,
             last_error: None,
+            media_error: None,
         }
     }
 
@@ -317,6 +396,7 @@ impl VoiceSession {
             deafened: self.gate.deafened(),
             settings: self.settings.clone(),
             last_error: self.last_error.clone(),
+            media_error: self.media_error.clone(),
         };
         if let Some(j) = &self.joined {
             let links: BTreeMap<String, PeerLink> = j
@@ -369,12 +449,33 @@ impl VoiceSession {
         self.phase = Phase::Leaving;
     }
 
+    /// Open the call's audio on the current devices. When it cannot open,
+    /// the call goes on without audio and says why (Electron keeps the
+    /// room joined when the microphone fails); a partial start (listen- or
+    /// send-only) keeps its warning.
+    fn open_call_audio(&mut self) -> Box<dyn AudioIo> {
+        match (self.factory.audio)(&self.settings, AudioUse::Call) {
+            Ok(a) => {
+                self.media_error = a.warning;
+                a.audio
+            }
+            Err(e) => {
+                self.media_error = Some(format!(
+                    "Audio could not start ({e}). You are still in the room; \
+                     pick another device in Settings > Voice."
+                ));
+                Box::new(NoAudio)
+            }
+        }
+    }
+
     /// Stop and drop the media; forget the room.
     fn teardown(&mut self) {
         if let Some(mut j) = self.joined.take() {
             j.media.mesh.close();
             j.media.audio.stop();
         }
+        self.media_error = None;
         // A fresh gate (no stale edges), keeping mute and deafen.
         let (muted, deafened) = (self.gate.muted(), self.gate.deafened());
         self.gate = TalkGate::new(&self.settings);
@@ -489,13 +590,10 @@ impl VoiceSession {
             peer: local.clone(),
             settings: self.settings.clone(),
         };
-        let mut media = match (self.factory)(&lv) {
-            Ok(m) => m,
-            Err(e) => {
-                self.last_error = Some(VoiceError::Media(e));
-                self.start_leave();
-                return;
-            }
+        let audio = self.open_call_audio();
+        let mut media = Media {
+            mesh: (self.factory.mesh)(&lv),
+            audio,
         };
         media.audio.set_deafened(self.gate.deafened());
         self.joined = Some(Joined {

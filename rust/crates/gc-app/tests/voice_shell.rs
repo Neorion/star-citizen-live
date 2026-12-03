@@ -13,7 +13,7 @@ use gc_app::{AppEvent, Shell, ShellParts, SidecarPhase, TrayCmd};
 use gc_screen::testing::{FakeLocal, FakeTransport};
 use gc_screen::{Action, Cx, PageFactory, Prefs, Registry, Screen};
 use gc_voice::client::{RequestKind, VoiceRequest};
-use gc_voice::session::{LocalVoice, Media};
+use gc_voice::session::{AudioStart, AudioUse, LocalVoice, MediaFactory};
 use gc_voice::settings::{TalkMode, VoiceSettings};
 use gc_voice::testing::{FakeAudio, FakeMesh, FakeVoiceApi};
 use serde_json::{json, Value};
@@ -118,12 +118,10 @@ impl Env {
         let starter: PttStarter = Box::new(|_b, _cb| Ok(Box::new(NoWatch) as Box<dyn PttHandle>));
         let rt = VoiceRuntime::start(
             Box::new(api.clone()),
-            Box::new(move |_l: &LocalVoice| {
-                Ok(Media {
-                    mesh: Box::new(m.clone()),
-                    audio: Box::new(a.clone()),
-                })
-            }),
+            MediaFactory::new(
+                move |_l: &LocalVoice| Box::new(m.clone()),
+                move |_s: &VoiceSettings, _u: AudioUse| Ok(AudioStart::new(Box::new(a.clone()))),
+            ),
             VoiceSettings::default(),
             starter,
             Arc::new(|| {}),
