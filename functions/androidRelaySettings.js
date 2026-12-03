@@ -73,52 +73,7 @@ async function buildAndroidRelaySettings (opts = {}) {
   };
 }
 
-/**
- * `SC_MODE=sidecar`: the Android local-node settings on a desktop, for the
- * Rust app's Node sidecar (rust/docs/sidecar.md). Differences from Android:
- * HTTP port 0 (ephemeral) unless PORT is set; a per-launch token
- * (SC_SIDECAR_TOKEN, required, removed from the environment after reading);
- * Bitcoin proxy and Document Exchange follow settings/local.js and env
- * instead of being forced off; Fabric seeds from settings/local.js; history
- * kept in memory unless SC_SIDECAR_HISTORY=1 (the Rust app owns history).
- *
- * @param {Object} [opts] as buildAndroidRelaySettings, plus `localSettings`
- * @returns {Promise<Object>}
- */
-async function buildSidecarRelaySettings (opts = {}) {
-  const env = opts.env || process.env;
-  const local = opts.localSettings || {};
-  const token = String(env.SC_SIDECAR_TOKEN || '').trim();
-  if (token.length < 16) throw new Error('SC_MODE=sidecar needs SC_SIDECAR_TOKEN (16+ characters)');
-  if (env === process.env) delete process.env.SC_SIDECAR_TOKEN;
-  const base = await buildAndroidRelaySettings(opts);
-  const httpPort = Number(env.PORT);
-  const persistHistory = env.SC_SIDECAR_HISTORY === '1';
-  const bitcoinEnv = env.SC_BITCOIN === '1' ? { enable: true } : {};
-  const documentsEnv = env.SC_DOCUMENTS === '1' ? { enable: true } : {};
-  const { fabricPeerSeeds } = require('./fabricRelayBoot');
-  const seeds = fabricPeerSeeds({ localSettings: local });
-  if (seeds) base.peers = seeds;
-  return Object.assign(base, {
-    port: (env.PORT !== undefined && String(env.PORT).trim() !== '' && Number.isFinite(httpPort) && httpPort >= 0) ? httpPort : 0,
-    mode: 'sidecar',
-    httpHost: '127.0.0.1',
-    sidecar: { token },
-    historyFile: persistHistory ? base.historyFile : false,
-    cursorsFile: false,
-    bitcoin: Object.assign({
-      enable: false,
-      hub: env.SC_BITCOIN_HUB || 'http://127.0.0.1:8080',
-      network: env.SC_BTC_NETWORK || 'regtest',
-      adminToken: env.FABRIC_HUB_ADMIN_TOKEN || null,
-      adminTokenFile: env.FABRIC_HUB_ADMIN_TOKEN_FILE || null
-    }, local.bitcoin || {}, bitcoinEnv),
-    documents: Object.assign({ enable: false }, local.documents || {}, documentsEnv)
-  });
-}
-
 module.exports = {
   buildAndroidRelaySettings,
-  buildSidecarRelaySettings,
   resolveAndroidSettingsDir
 };

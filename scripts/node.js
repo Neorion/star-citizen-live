@@ -12,12 +12,8 @@
  *   SC_MODE=server node scripts/node.js  public relay (signed HTTP, no Game.log,
  *                                        Fabric Peer on unless SC_FABRIC=0)
  *   SC_MODE=android node scripts/node.js mobile local node (no Game.log; Fabric Peer on)
- *   SC_MODE=sidecar node scripts/node.js headless node for the Rust desktop app
- *                                        (Android behaviour on loopback, per-launch
- *                                        token, Game.log lines via POST ingest/lines;
- *                                        rust/docs/sidecar.md)
  *
- * Public-seed operators: docs/PRODUCTION.md (nvm 24.15 + pm2).
+ * Public-seed operators: docs/PRODUCTION.md (nvm 26.13 + pm2).
  */
 
 const fs = require('fs');
@@ -31,7 +27,7 @@ const { Store } = require('../types/Store');
 const { applyFabricEnvConfig, loadRepoDotEnv } = require('../functions/fabricEnvIdentity');
 const { applyGoonCitizenEnvAliases } = require('../functions/goonCitizenEnvAliases');
 const { fabricBootBlock, fabricPeerSeeds } = require('../functions/fabricRelayBoot');
-const { buildAndroidRelaySettings, buildSidecarRelaySettings } = require('../functions/androidRelaySettings');
+const { buildAndroidRelaySettings } = require('../functions/androidRelaySettings');
 let resolveFabricPeerInterface;
 try {
   ({ resolveFabricPeerInterface } = require('@fabric/core/functions/fabricListenInterface'));
@@ -218,58 +214,13 @@ async function relaySettings () {
   };
 }
 
-/**
- * Sidecar: stop cleanly (flush store, close the Fabric peer) on SIGTERM,
- * SIGINT, POST …/sidecar/shutdown (Windows has no SIGTERM) or, with
- * SC_SIDECAR_WATCH_STDIN=1, end of stdin (the parent died), then exit.
- * Exits anyway after SC_SIDECAR_STOP_MS (default 8000) if stop() hangs.
- */
-function installSidecarShutdown (service) {
-  let stopping = null;
-  const shutdown = (via) => {
-    if (stopping) return stopping;
-    console.log(`[STAR-CITIZEN] sidecar stopping (${via})`);
-    const limit = Number(process.env.SC_SIDECAR_STOP_MS) > 0 ? Number(process.env.SC_SIDECAR_STOP_MS) : 8000;
-    const timer = setTimeout(() => {
-      console.error('[STAR-CITIZEN] sidecar stop timed out; exiting');
-      process.exit(1);
-    }, limit);
-    if (service.server && typeof service.server.closeIdleConnections === 'function') {
-      service.server.closeIdleConnections();
-    }
-    stopping = service.stop()
-      .then(() => {
-        clearTimeout(timer);
-        console.log('[STAR-CITIZEN] sidecar stopped');
-        process.exit(0);
-      })
-      .catch((e) => {
-        console.error('[STAR-CITIZEN] sidecar stop failed:', e && e.message ? e.message : e);
-        process.exit(1);
-      });
-    return stopping;
-  };
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  service.on('sidecar:shutdown', (info) => shutdown((info && info.via) || 'http'));
-  // The parent holds our stdin open; EOF means it exited without stopping us.
-  if (process.env.SC_SIDECAR_WATCH_STDIN === '1' && process.stdin) {
-    process.stdin.on('end', () => shutdown('parent-exit'));
-    process.stdin.on('error', () => shutdown('parent-exit'));
-    process.stdin.resume();
-  }
-}
-
 async function main () {
   loadRepoDotEnv();
   applyGoonCitizenEnvAliases(process.env);
   if (process.env.SC_UPLINK_URL) {
     console.warn('[STAR-CITIZEN] SC_UPLINK_URL is ignored (D-010 — use Fabric Peer seeds, not HTTPS uplink)');
   }
-  const sidecar = process.env.SC_MODE === 'sidecar';
-  // Sidecar: the Rust app holds the key and unlocks over loopback
-  // (POST …/identity/session); env / wallet-file identities are not loaded.
-  const { identity, updated, source } = sidecar ? {} : applyFabricEnvConfig(process.env);
+  const { identity, updated, source } = applyFabricEnvConfig(process.env);
   if (identity) {
     console.log(`[STAR-CITIZEN] publishing identity: ${identity.pubkey.slice(0, 16)}… (${source}${updated ? ', FABRIC_XPRV stamped' : ''})`);
   } else {
@@ -279,11 +230,8 @@ async function main () {
     ? await serverSettings()
     : process.env.SC_MODE === 'android'
       ? await buildAndroidRelaySettings()
-      : sidecar
-        ? await buildSidecarRelaySettings({ localSettings })
-        : await relaySettings();
+      : await relaySettings();
   const service = new LiveRelay(settings);
-  if (sidecar) installSidecarShutdown(service);
   await service.start();
   if (identity) service.setIdentity(identity);
   return { name: 'star-citizen', mode: settings.mode || 'relay', port: settings.port };
