@@ -2208,6 +2208,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gc-ptt"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+ "x11-dl",
+]
+
+[[package]]
 name = "gc-screen"
 version = "0.1.0"
 dependencies = [
@@ -2314,6 +2325,16 @@ dependencies = [
  "gc-ui-kit",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "gc-screens-voice"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "gc-ptt",
+ "gc-ui-kit",
 ]
 
 [[package]]
