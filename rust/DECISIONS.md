@@ -608,3 +608,48 @@ Newest first. "Open" items wait for Neo.
   (failed before: an unknown route was forwarded) and the proxy unit tests;
   gc-server's other tests now use allowed paths (the `/ledger` fallthrough
   without features answers 404 instead of 503).
+
+## Parity round (2026-12-03): group overlay, tray, auto-lock
+
+- Group overlay (feat-overlay agent):
+  - 2026-12-03, gc-overlay: the overlay can now draw a second view, the
+    Electron overlay's "Primary group" (`assets/overlay.html`): group name
+    (or "No primary group" and where to pick one), members online first
+    with an online dot, ship and location when known, and the voice line
+    ("Voice · not joined" unless the sidecar reports a joined room).
+    `OverlayView` is `Stats` (default, today's view), `Group` or `Both`
+    (counters, the group, then the lists, footer kept in view). It reads the
+    sidecar's `GET /services/star-citizen/overlay/primary-group` answer with
+    the JS overlay's own labelling rules; anything unreadable is one plain
+    line, never an error dump. Not ported: the owner-only composition
+    summary and mini map. Verified by the gc-overlay tests
+    `group::tests::*`, `group_view_*`, `both_view_*` and
+    `view_serde_round_trip_and_unknown_values` (all failed before).
+  - 2026-12-03, gc-app: Settings > Overlay gets "Shows: My stats / Primary
+    group / Both", saved as `overlay.view` in `app-settings.json` (serde
+    default `stats`, so existing players see no change; an unknown value
+    reads as `stats` and keeps the other settings). The group view polls
+    `GET /services/star-citizen/overlay/primary-group` every 2.5 s (the
+    Electron overlay's interval) with a gc-screen `Poller` ticked from the
+    overlay's own frames, so it schedules its own redraw (review finding 7)
+    and nothing is fetched while the overlay is hidden, the stats view is
+    chosen, or the group cannot be shown. The overlay has its own `Remote`
+    (one worker, gc-bridge `BridgeTransport`, the per-launch token) whose
+    answers wake only the overlay viewport; it never uses the local web
+    port. That route is on gc-server's `WEB_ALLOWED` list anyway (the
+    Electron overlay page needs it), so nothing changed there. The shell
+    passes a gate from the Groups tab's own gates (sidecar up, not Offline
+    Mode, identity unlocked); otherwise the overlay shows one plain line.
+    Stats changes no longer redraw the overlay while it shows only the
+    group. Verified by `overlay_view::tests::*` (polling stops when
+    hidden, plain error lines), `overlay_group_view_follows_settings_and_gates`,
+    `overlay_settings_choose_the_view` and
+    `overlay_view_round_trips_and_defaults_to_stats` (all failed before).
+    Not run against a real sidecar with a real group (inferred to work
+    from the route's code in `LiveRelay.getPrimaryGroupOverlay`).
+  - 2026-12-03, docs: three headless pictures of the new views
+    (`docs/screenshots/14b`, `14c`, `14d`), rendered by a feature-gated
+    test (`cargo test -p gc-overlay --features snapshots`, same approach as
+    gc-ui-kit's) with placeholder names over a dark stand-in for the game.
+    Off by default, so CI's `cargo test` is unchanged. Not a real window
+    over a game (verified render; look in a game inferred).

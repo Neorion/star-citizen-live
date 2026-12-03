@@ -23,6 +23,9 @@ Data: a synthetic log archive from `gc-perf gen` (placeholder pilots `TestPilot`
 | 12-settings-game-log.png | Settings > Game log (log path and imported archive) |
 | 13-settings-overlay.png | Settings > Overlay |
 | 14-overlay.png | The in-game overlay window (300x420) with live kills, a death (the player killed by Outlaw-Joe) and missions; long names cut with an ellipsis |
+| 14b-overlay-group.png | The overlay's "Primary group" view (300x420): group name, online count, voice line, members online first with ship and location; a long handle cut with an ellipsis. Rendered headless on 2026-12-03 (branch feat/overlay) by `cargo test -p gc-overlay --features snapshots` with placeholder data, over a dark stand-in for the game; not a real window |
+| 14c-overlay-no-group.png | The same view with no primary group picked: the hint to pick one in the Groups tab (same headless render) |
+| 14d-overlay-both.png | The "Both" view: counters, then the group; the kill, death and mission lists follow below the members (same headless render) |
 | 15-identity-menu.png | Header identity menu before setup |
 | 16-map.png | Map tab, universe view (needs the sidecar) |
 | 17-fleets.png | Fleets tab with a custom fleet (no identity) |

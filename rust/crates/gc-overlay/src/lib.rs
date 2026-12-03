@@ -6,11 +6,16 @@
 //!   lists are small and bounded.
 //! * [`ui`] draws it with the gc-ui-kit overlay theme. [`show`] also draws the interactive-mode
 //!   controls and reports [`OverlayAction`]s.
+//! * [`OverlayView`] picks what it shows: the player's stats (default), the primary group
+//!   ([`group`], the Electron overlay's content) or both stacked. [`show_view`] draws any of
+//!   them; the host fetches the group and hands in a [`GroupOverlay`].
 //! * Interactive mode (for repositioning) turns pass-through off: send
 //!   [`passthrough_command`] to the overlay viewport when the user toggles it.
 //!
 //! Exclusive-fullscreen games hide any overlay; only borderless windowed is supported (same as
 //! the Electron overlay).
+
+pub mod group;
 
 use std::collections::VecDeque;
 
@@ -18,7 +23,9 @@ use egui::{vec2, Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui, Vie
 use gc_model::{BusMessage, Counts, ParsedLine};
 use gc_ui_kit::names::friendly_entity;
 use gc_ui_kit::theme;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+pub use group::{GroupMember, GroupOverlay, GroupState, VoiceLine};
 
 /// Port spec this crate implements, relative to `rust/`.
 pub const SPEC: &str = "docs/port-specs/overlay-capture.md";
@@ -31,6 +38,52 @@ pub const MAX_LINES: usize = 6;
 pub const MAX_NAME_CHARS: usize = 24;
 /// A corpse line this soon after the player was killed is the same death.
 const SAME_DEATH_SECS: u32 = 15;
+
+/// What the overlay shows. Saved as `"stats"`, `"group"` or `"both"`;
+/// anything else reads as [`OverlayView::Stats`], so an unknown value never
+/// costs the player their other settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OverlayView {
+    /// The player's own kills, deaths and missions (the first Rust overlay).
+    #[default]
+    Stats,
+    /// The primary group's roster and voice line (the Electron overlay).
+    Group,
+    /// Both, stacked: counters, the group, then the lists.
+    Both,
+}
+
+impl<'de> Deserialize<'de> for OverlayView {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match serde_json::Value::deserialize(d)?.as_str() {
+            Some("group") => OverlayView::Group,
+            Some("both") => OverlayView::Both,
+            _ => OverlayView::Stats,
+        })
+    }
+}
+
+impl OverlayView {
+    pub const ALL: [OverlayView; 3] = [OverlayView::Stats, OverlayView::Group, OverlayView::Both];
+
+    /// Label for the settings choice.
+    pub fn label(self) -> &'static str {
+        match self {
+            OverlayView::Stats => "My stats",
+            OverlayView::Group => "Primary group",
+            OverlayView::Both => "Both",
+        }
+    }
+    /// Draws the player's stats (so stats changes need a redraw).
+    pub fn shows_stats(self) -> bool {
+        self != OverlayView::Group
+    }
+    /// Draws the primary group (so the host polls the sidecar).
+    pub fn shows_group(self) -> bool {
+        self != OverlayView::Stats
+    }
+}
 
 /// Where the overlay window sits; persist it as JSON between runs.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -283,8 +336,25 @@ pub fn ui(root: &mut Ui, model: &OverlayModel) {
     show(root, model, false);
 }
 
-/// Draws the overlay; with `interactive` it also draws Done/Close buttons and a drag handle.
+/// Draws the stats view; with `interactive` it also draws Done/Close buttons and a drag handle.
 pub fn show(root: &mut Ui, model: &OverlayModel, interactive: bool) -> Vec<OverlayAction> {
+    show_view(
+        root,
+        model,
+        &GroupOverlay::default(),
+        OverlayView::Stats,
+        interactive,
+    )
+}
+
+/// Draws the chosen view. `group` is used by the group and both views.
+pub fn show_view(
+    root: &mut Ui,
+    model: &OverlayModel,
+    group: &GroupOverlay,
+    view: OverlayView,
+    interactive: bool,
+) -> Vec<OverlayAction> {
     let ctx = root.ctx().clone();
     let mut actions = Vec::new();
     let frame = Frame::new()
@@ -292,16 +362,31 @@ pub fn show(root: &mut Ui, model: &OverlayModel, interactive: bool) -> Vec<Overl
         .stroke(Stroke::new(1.0, theme::OVERLAY_LINE))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(10));
+    let title = match view {
+        OverlayView::Group => group.title(),
+        _ => "GoonCitizen".to_string(),
+    };
     egui::CentralPanel::default()
         .frame(Frame::new())
         .show(root, |ui| {
             frame.show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("GoonCitizen")
-                            .strong()
-                            .color(theme::OVERLAY_INK),
+                    // Leave room for the buttons so a long title is cut, not pushed out.
+                    let reserve = if interactive { 110.0 } else { 0.0 };
+                    let w = (ui.available_width() - reserve).max(40.0);
+                    let h = ui.spacing().interact_size.y;
+                    ui.allocate_ui_with_layout(
+                        vec2(w, h),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(title).strong().color(theme::OVERLAY_INK),
+                                )
+                                .truncate(),
+                            );
+                        },
                     );
                     if interactive {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -325,6 +410,10 @@ pub fn show(root: &mut Ui, model: &OverlayModel, interactive: bool) -> Vec<Overl
                     }
                 }
                 ui.add_space(4.0);
+                if view == OverlayView::Group {
+                    group_body(ui, group, false);
+                    return;
+                }
                 ui.horizontal_wrapped(|ui| {
                     stat(ui, model.live_kills, "kills");
                     stat(ui, model.counts.deaths, "deaths");
@@ -338,6 +427,10 @@ pub fn show(root: &mut Ui, model: &OverlayModel, interactive: bool) -> Vec<Overl
                     .max_height((ui.available_height() - footer_h).max(40.0))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
+                        if view == OverlayView::Both {
+                            group_body(ui, group, true);
+                            ui.add_space(4.0);
+                        }
                         section(ui, "Kills", &model.kills, theme::FRIENDLY);
                         section(ui, "Deaths", &model.deaths, theme::HOSTILE);
                         section(ui, "Missions", &model.missions, theme::ACCENT_INK);
@@ -353,6 +446,137 @@ pub fn show(root: &mut Ui, model: &OverlayModel, interactive: bool) -> Vec<Overl
             });
         });
     actions
+}
+
+/// The group block: (in the stacked view) its title, then the online
+/// count, the voice line, a note, and the member rows.
+fn group_body(ui: &mut Ui, group: &GroupOverlay, with_title: bool) {
+    if with_title {
+        ui.add(
+            egui::Label::new(
+                RichText::new(group.title())
+                    .small()
+                    .strong()
+                    .color(theme::ACCENT_INK),
+            )
+            .truncate(),
+        );
+    }
+    if let Some(meta) = group.online_meta() {
+        ui.label(RichText::new(meta).small().color(theme::OVERLAY_MUTED));
+    }
+    voice_box(ui, &group.voice);
+    ui.add_space(4.0);
+    match &group.state {
+        GroupState::Message(text) => {
+            ui.label(RichText::new(text).small().color(theme::OVERLAY_MUTED));
+        }
+        GroupState::NoGroup => {
+            ui.label(
+                RichText::new("Pick one in the Groups tab: Make primary group.")
+                    .small()
+                    .color(theme::OVERLAY_MUTED),
+            );
+        }
+        GroupState::Group { members, note, .. } => {
+            if let Some(n) = note {
+                ui.label(RichText::new(n).small().color(theme::WARNING));
+            }
+            if members.is_empty() && note.is_none() {
+                ui.label(
+                    RichText::new("No members yet.")
+                        .small()
+                        .color(theme::OVERLAY_MUTED),
+                );
+            }
+            let body = |ui: &mut Ui| {
+                for m in members.iter().take(group::MAX_MEMBERS) {
+                    member_row(ui, m);
+                }
+                if members.len() > group::MAX_MEMBERS {
+                    ui.label(
+                        RichText::new(format!("+{} more", members.len() - group::MAX_MEMBERS))
+                            .small()
+                            .color(theme::OVERLAY_MUTED),
+                    );
+                }
+            };
+            if with_title {
+                // Already inside the stacked view's scroll area.
+                body(ui);
+            } else {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
+                    .show(ui, body);
+            }
+        }
+    }
+}
+
+fn voice_box(ui: &mut Ui, v: &VoiceLine) {
+    let (fill, stroke, ink) = if v.joined {
+        (
+            theme::fade(theme::SUCCESS, 0.10),
+            theme::fade(theme::SUCCESS, 0.28),
+            theme::OVERLAY_INK,
+        )
+    } else {
+        (
+            Color32::from_white_alpha(8),
+            theme::OVERLAY_LINE,
+            theme::OVERLAY_MUTED,
+        )
+    };
+    Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, stroke))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let mut t = RichText::new(&v.title).small().color(ink);
+            if v.joined {
+                t = t.strong();
+            }
+            ui.add(egui::Label::new(t).truncate());
+            if let Some(d) = &v.detail {
+                ui.add(
+                    egui::Label::new(RichText::new(d).small().color(theme::OVERLAY_MUTED))
+                        .truncate(),
+                );
+            }
+        });
+}
+
+/// One member: a dot (green when online), the name, ship and location.
+fn member_row(ui: &mut Ui, m: &GroupMember) {
+    ui.horizontal_top(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(8.0, 14.0), egui::Sense::hover());
+        let color = if m.online {
+            theme::SUCCESS
+        } else {
+            theme::OVERLAY_MUTED
+        };
+        ui.painter()
+            .circle_filled(egui::pos2(rect.center().x, rect.top() + 7.0), 4.0, color);
+        ui.vertical(|ui| {
+            ui.add(
+                egui::Label::new(RichText::new(&m.name).strong().color(theme::OVERLAY_INK))
+                    .truncate(),
+            );
+            ui.add(
+                egui::Label::new(RichText::new(&m.ship).small().color(theme::OVERLAY_MUTED))
+                    .truncate(),
+            );
+            if let Some(l) = &m.location {
+                ui.add(
+                    egui::Label::new(RichText::new(l).small().color(theme::OVERLAY_MUTED))
+                        .truncate(),
+                );
+            }
+        });
+    });
+    ui.add_space(2.0);
 }
 
 fn stat(ui: &mut egui::Ui, value: u64, label: &str) {
@@ -444,6 +668,128 @@ mod tests {
             passthrough_command(true),
             egui::ViewportCommand::MousePassthrough(false)
         );
+    }
+
+    #[test]
+    fn view_serde_round_trip_and_unknown_values() {
+        for v in OverlayView::ALL {
+            let text = serde_json::to_string(&v).unwrap();
+            assert_eq!(serde_json::from_str::<OverlayView>(&text).unwrap(), v);
+        }
+        assert_eq!(
+            serde_json::to_string(&OverlayView::Group).unwrap(),
+            r#""group""#
+        );
+        // Unknown or odd values read as the default, never an error.
+        for odd in [r#""map""#, "3", "null", "{}"] {
+            assert_eq!(
+                serde_json::from_str::<OverlayView>(odd).unwrap(),
+                OverlayView::Stats,
+                "{odd}"
+            );
+        }
+        assert!(OverlayView::Group.shows_group() && !OverlayView::Group.shows_stats());
+        assert!(OverlayView::Both.shows_group() && OverlayView::Both.shows_stats());
+        assert!(!OverlayView::Stats.shows_group());
+    }
+
+    fn group_harness(
+        group: GroupOverlay,
+        view: OverlayView,
+    ) -> Harness<'static, (OverlayModel, GroupOverlay)> {
+        let mut first = true;
+        let mut h = Harness::builder()
+            .with_size(vec2(300.0, 420.0))
+            .build_ui_state(
+                move |u, (m, g): &mut (OverlayModel, GroupOverlay)| {
+                    if first {
+                        theme::apply_overlay(u.ctx());
+                        first = false;
+                        return;
+                    }
+                    show_view(u, m, g, view, false);
+                },
+                (OverlayModel::default(), group),
+            );
+        h.run_steps(3);
+        h
+    }
+
+    fn sample_group(n: usize) -> GroupOverlay {
+        let members: Vec<Value> = (0..n)
+            .map(|i| {
+                json!({"pubkey": format!("02{i:02}aaaaaaaaaaaa"),
+                       "nickname": if i == 0 { "TestPilot".to_string() } else { format!("TestPilotTwo{i}") },
+                       "online": i % 2 == 0,
+                       "ship": {"name": "Cutlass Black", "type": "Fighter"},
+                       "location": {"name": "Port Olisar"}})
+            })
+            .collect();
+        GroupOverlay::from_payload(&json!({"data": {"groupId": "g1", "name": "Demo Wing",
+            "members": members, "voice": {"joined": false}}}))
+    }
+
+    #[test]
+    fn group_view_shows_the_roster() {
+        let h = group_harness(sample_group(3), OverlayView::Group);
+        h.get_by_label("Demo Wing");
+        h.get_by_label("2/3 online");
+        h.get_by_label("Voice \u{b7} not joined");
+        h.get_by_label("TestPilot");
+        h.get_by_label("TestPilotTwo1");
+        assert_eq!(
+            h.query_all_by_label("Cutlass Black \u{b7} Fighter").count(),
+            2
+        );
+        h.get_by_label("offline");
+        assert_eq!(h.query_all_by_label("Port Olisar").count(), 2);
+        // The stats lists are not part of the group view.
+        assert!(h.query_by_label("Kills").is_none());
+        // Online rows come first.
+        let on = h.get_by_label("TestPilot").rect();
+        let off = h.get_by_label("TestPilotTwo1").rect();
+        assert!(on.top() < off.top());
+    }
+
+    #[test]
+    fn group_view_without_a_group_gives_the_hint() {
+        let g = GroupOverlay::from_payload(&json!({"groupId": null, "members": []}));
+        let h = group_harness(g, OverlayView::Group);
+        h.get_by_label("No primary group");
+        h.get_by_label_contains("Groups tab");
+        h.get_by_label("Voice \u{b7} not joined");
+    }
+
+    #[test]
+    fn group_view_plain_message_when_sidecar_is_off() {
+        let msg = "The group view needs the Fabric sidecar, which is not running.";
+        let h = group_harness(GroupOverlay::message(msg), OverlayView::Group);
+        h.get_by_label(msg);
+        h.get_by_label("Primary group");
+    }
+
+    #[test]
+    fn group_view_long_names_and_many_members_stay_inside() {
+        let mut g = sample_group(MAX_NAME_CHARS + 30);
+        if let GroupState::Group { members, .. } = &mut g.state {
+            members[0].name = short_name("AVeryLongPlayerHandleThatGoesOnAndOn");
+        }
+        let h = group_harness(g, OverlayView::Group);
+        let long = h.get_by_label_contains("AVeryLong").rect();
+        assert!(long.right() <= 300.0, "{long:?}");
+        h.get_by_label_contains("more");
+    }
+
+    #[test]
+    fn both_view_stacks_stats_and_group_with_footer_in_view() {
+        let h = group_harness(sample_group(8), OverlayView::Both);
+        h.get_by_label("GoonCitizen");
+        h.get_by_label("kills");
+        h.get_by_label("Demo Wing");
+        h.get_by_label("Voice \u{b7} not joined");
+        h.get_by_label("TestPilot");
+        let footer = h.get_by_label("Log not found").rect();
+        assert!(footer.bottom() <= 420.0, "footer at {footer:?}");
     }
 
     #[test]

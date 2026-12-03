@@ -5,9 +5,11 @@
 use egui::vec2;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
+use gc_app::overlay_view::{GroupGate, SharedOverlay};
 use gc_app::settings::AppSettings;
 use gc_app::{AppEvent, HostCmd, Shell, ShellParts, SidecarPhase};
 use gc_model::{BusMessage, Counts};
+use gc_overlay::OverlayView;
 use gc_screen::testing::{FakeLocal, FakeTransport};
 use gc_screen::{
     Action, Cx, Gates, PageFactory, Prefs, Registry, Screen, ScreenClass, ShellEvent, Slot,
@@ -114,6 +116,9 @@ struct Env {
 
 impl Env {
     fn new(registry: Registry) -> Env {
+        Env::build(registry, AppSettings::default(), None)
+    }
+    fn build(registry: Registry, settings: AppSettings, overlay: Option<SharedOverlay>) -> Env {
         let (ev_tx, ev_rx) = mpsc::channel();
         let (host_tx, host_rx) = mpsc::channel();
         let dir = std::env::temp_dir().join("gc-app-shell-test");
@@ -122,12 +127,12 @@ impl Env {
             local: FakeLocal::new(),
             remote: FakeTransport::new().remote(),
             prefs: Prefs::default(),
-            settings: AppSettings::default(),
+            settings,
             data_dir: dir,
             events: ev_rx,
             host: host_tx,
             sidecar: SidecarPhase::Disabled("test".into()),
-            overlay: None,
+            overlay,
         });
         let mut h = Harness::builder()
             .with_size(vec2(1200.0, 800.0))
@@ -677,4 +682,49 @@ fn an_empty_banner_takes_no_room() {
         (with - without).abs() < 0.5,
         "an empty banner pushed the tabs down from {without} to {with}"
     );
+}
+
+/// The overlay's group view learns the chosen view and why the group can
+/// or cannot be fetched from the shell's gates.
+#[test]
+fn overlay_group_view_follows_settings_and_gates() {
+    let overlay = SharedOverlay::new(1.0);
+    let mut settings = AppSettings::default();
+    settings.overlay.view = OverlayView::Group;
+    let mut e = Env::build(fabric_registry(), settings, Some(overlay.clone()));
+    let gate = |o: &SharedOverlay| o.lock().group.gate();
+    assert_eq!(overlay.lock().view, OverlayView::Group);
+    assert!(!overlay.lock().visible, "the overlay is off");
+    assert_eq!(gate(&overlay), GroupGate::SidecarOff);
+    e.send(AppEvent::Sidecar(SidecarPhase::Starting));
+    assert_eq!(gate(&overlay), GroupGate::SidecarStarting);
+    e.sidecar_up();
+    assert_eq!(gate(&overlay), GroupGate::NoIdentity);
+    e.unlock();
+    assert_eq!(gate(&overlay), GroupGate::Ready);
+    e.h.state_mut()
+        .prefs_mut()
+        .set("offlineMode", Value::Bool(true));
+    e.h.run();
+    assert_eq!(gate(&overlay), GroupGate::OfflineMode);
+    e.send(AppEvent::Sidecar(SidecarPhase::Down("stopped".into())));
+    assert_eq!(gate(&overlay), GroupGate::SidecarOff);
+}
+
+/// Settings > Overlay offers the three views and saves the choice.
+#[test]
+fn overlay_settings_choose_the_view() {
+    let mut e = Env::build(
+        Registry::default(),
+        AppSettings::default(),
+        Some(SharedOverlay::new(1.0)),
+    );
+    e.h.state_mut().open_settings("app/overlay");
+    e.h.run();
+    e.h.get_by_label("My stats");
+    e.h.get_by_label("Both");
+    e.h.get_by_label("Primary group").click();
+    e.h.run();
+    assert_eq!(e.shell().settings().overlay.view, OverlayView::Group);
+    assert!(e.host_cmds().contains(&"save-settings"));
 }

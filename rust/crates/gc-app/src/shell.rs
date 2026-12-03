@@ -6,11 +6,11 @@
 //! The shell never repaints on its own: frames come from input, from
 //! [`AppEvent`]s (the sender wakes the window) and from toast timers.
 
-use crate::overlay_view::{overlay_id, SharedOverlay};
+use crate::overlay_view::{overlay_id, GroupGate, SharedOverlay};
 use crate::settings::AppSettings;
 use egui::{Align, Layout, RichText, Ui};
 use gc_model::{BusMessage, Counts, LocalApi};
-use gc_overlay::{OverlayAction, OverlayPlacement};
+use gc_overlay::{OverlayAction, OverlayPlacement, OverlayView};
 use gc_screen::{
     Action, Cx, Gates, Identity, PickKind, Prefs, Registry, Remote, Screen, ShellEvent, Slot,
     Toast, ToastKind,
@@ -812,14 +812,40 @@ impl Shell {
         }
     }
 
+    /// Whether the overlay's group view can fetch the primary group, from
+    /// the same gates as the Groups tab (`ScreenClass::Fabric`).
+    fn group_gate(&self) -> GroupGate {
+        let g = &self.st.gates;
+        if !g.sidecar_up {
+            match self.sidecar {
+                SidecarPhase::Starting | SidecarPhase::Running => GroupGate::SidecarStarting,
+                SidecarPhase::Disabled(_) | SidecarPhase::Down(_) => GroupGate::SidecarOff,
+            }
+        } else if g.offline {
+            GroupGate::OfflineMode
+        } else if !g.signed_in() {
+            GroupGate::NoIdentity
+        } else {
+            GroupGate::Ready
+        }
+    }
+
     fn handle_overlay(&mut self, ctx: &egui::Context) {
         let Some(o) = self.overlay.clone() else {
             return;
         };
+        let gate = self.group_gate();
         let (acts, pos) = {
             let mut g = o.lock();
             g.visible = self.settings.overlay.enabled;
             g.opacity = self.settings.overlay.opacity;
+            let mut redraw = g.view != self.settings.overlay.view;
+            g.view = self.settings.overlay.view;
+            redraw |= g.set_group_gate(gate);
+            // The overlay is a deferred viewport: it redraws only when asked.
+            if redraw && g.visible {
+                ctx.request_repaint_of(overlay_id());
+            }
             (std::mem::take(&mut g.actions), g.outer_pos)
         };
         for a in acts {
@@ -1505,6 +1531,22 @@ impl Shell {
         {
             self.set_overlay_interactive(ctx, edit);
         }
+        ui.horizontal(|ui| {
+            ui.label("Shows");
+            for v in OverlayView::ALL {
+                changed |= ui
+                    .radio_value(&mut self.settings.overlay.view, v, v.label())
+                    .changed();
+            }
+        });
+        ui.label(
+            RichText::new(
+                "Primary group lists your primary group's members with their ship and \
+                 location; pick the group in the Groups tab.",
+            )
+            .small()
+            .color(theme::DIM),
+        );
         ui.horizontal(|ui| {
             ui.label("Opacity");
             changed |= ui

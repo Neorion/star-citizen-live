@@ -304,7 +304,22 @@ impl Runtime {
         let main = Arc::clone(&waker.main);
         remote.set_repaint(move || main());
 
-        let overlay = SharedOverlay::new(cfg.settings.overlay.opacity);
+        // The overlay's group view gets its own client (one worker) whose
+        // answers wake only the overlay, never the often-minimized main
+        // window. Same bridge, same token; not the web port.
+        let overlay_remote = if sidecar_cfg.is_some() {
+            Remote::new(
+                Arc::new(BridgeTransport {
+                    slot: Arc::clone(&slot),
+                }),
+                1,
+            )
+        } else {
+            Remote::offline()
+        };
+        let wake_overlay = Arc::clone(&waker.overlay);
+        overlay_remote.set_repaint(move || wake_overlay());
+        let overlay = SharedOverlay::with_remote(cfg.settings.overlay.opacity, overlay_remote);
         let inner = Arc::new(Inner {
             core: Mutex::new(Some(core)),
             server: Mutex::new(server),
