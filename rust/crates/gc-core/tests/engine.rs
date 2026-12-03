@@ -1152,3 +1152,86 @@ fn another_channels_rotated_log_is_not_counted_twice() {
     assert_eq!(lines_stored(&api), 180);
     core.shutdown();
 }
+
+/// Review finding 12: the Electron app's `history.json` (in its own data
+/// folder) is imported only when the core is told to, which the app does
+/// only after the player's yes; once; and its files are left as they are.
+#[test]
+fn an_electron_history_is_imported_once_and_only_when_asked() {
+    let l = layout();
+    fs::write(&l.live, fillers(0, 20)).unwrap();
+    // The Electron app's history: the missions fixture, read there.
+    let mut electron = Store::open_in_memory().unwrap();
+    let lines: Vec<ParsedLine> = text("sample-missions")
+        .lines()
+        .filter_map(gc_parse::parse_line)
+        .collect();
+    let c = FileCursor {
+        path: "/placeholder/electron/Game.log".into(),
+        offset: 1,
+        size: 1,
+        mtime_ms: 1.0,
+    };
+    electron
+        .ingest(&IngestBatch {
+            cursor: &c,
+            from_offset: 0,
+            lines: &lines,
+            at_eof: true,
+            utc_offset_minutes: 0,
+        })
+        .unwrap();
+    let want = electron.counts().unwrap();
+    assert!(want.missions > 0);
+    let edir = l
+        .root
+        .join("electron-userdata")
+        .join("stores")
+        .join("gooncitizen");
+    fs::create_dir_all(&edir).unwrap();
+    let history = serde_json::to_string(&electron.export_history().unwrap()).unwrap();
+    fs::write(edir.join("history.json"), &history).unwrap();
+
+    // Not asked: nothing imported.
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || {
+        sync_done(&api) && lines_stored(&api) == 20
+    });
+    assert_eq!(counts(&api).missions, 0);
+    assert!(core.electron_import().is_none());
+    core.shutdown();
+
+    // Asked: imported in place of what the logs gave; the logs are read
+    // again on top (fillers add no records).
+    let asked = || CoreConfig {
+        electron_history: Some(edir.clone()),
+        ..config(&l, true)
+    };
+    let core = Core::start_with(asked(), tuning(4000)).unwrap();
+    let api = core.api();
+    assert!(
+        matches!(core.electron_import(), Some(gc_core::ElectronImport::Imported { rows }) if *rows > 0),
+        "{:?}",
+        core.electron_import()
+    );
+    wait_for("archive pass", || sync_done(&api));
+    assert_eq!(counts(&api).missions, want.missions);
+    core.shutdown();
+    assert_eq!(
+        fs::read_to_string(edir.join("history.json")).unwrap(),
+        history,
+        "the Electron app's file is left as it is"
+    );
+
+    // Once: a later start with the same request changes nothing.
+    let core = Core::start_with(asked(), tuning(4000)).unwrap();
+    let api = core.api();
+    assert_eq!(
+        core.electron_import(),
+        Some(&gc_core::ElectronImport::AlreadyDone)
+    );
+    wait_for("archive pass", || sync_done(&api));
+    assert_eq!(counts(&api).missions, want.missions);
+    core.shutdown();
+}

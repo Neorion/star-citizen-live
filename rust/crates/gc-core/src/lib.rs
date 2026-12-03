@@ -73,6 +73,25 @@ pub struct CoreConfig {
     pub backfill: bool,
     /// Feature modules fed every stored batch (see [`observe`]).
     pub observers: Observers,
+    /// The Electron app's history folder (`<userData>/stores/gooncitizen`,
+    /// holding `history.json` and `log-cursors.json`). When set, it is
+    /// imported once at start in place of what the store holds (review
+    /// finding 12); its files are only read. Set it only after the
+    /// player's yes: the core reads nothing there otherwise.
+    pub electron_history: Option<PathBuf>,
+}
+
+/// What importing the Electron app's history did at start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ElectronImport {
+    /// Imported: record rows taken over.
+    Imported { rows: u64 },
+    /// A legacy history was imported before; nothing done.
+    AlreadyDone,
+    /// No `history.json` in that folder.
+    NotFound,
+    /// Reading or importing failed; the store is unchanged.
+    Failed(String),
 }
 
 /// Timing and discovery knobs. [`Core::start`] uses the defaults; tests and
@@ -313,6 +332,7 @@ impl Shared {
 
 /// The running engine.
 pub struct Core {
+    electron: Option<ElectronImport>,
     shared: Arc<Shared>,
     engine: Option<JoinHandle<()>>,
     worker: Option<JoinHandle<()>>,
@@ -332,6 +352,10 @@ impl Core {
         let db = config.data_dir.join(DB_FILE);
         let mut store = Store::open(&db).map_err(std::io::Error::other)?;
         import_legacy_once(&mut store, &config.data_dir);
+        let electron = config
+            .electron_history
+            .as_deref()
+            .map(|dir| import_electron(&mut store, dir));
         let reader = Store::open(&db).map_err(std::io::Error::other)?;
         let counts = store.counts().map_err(std::io::Error::other)?;
 
@@ -387,10 +411,17 @@ impl Core {
             .name("gc-core-live".into())
             .spawn(move || engine::run(sh, worker_tx))?;
         Ok(Core {
+            electron,
             shared,
             engine: Some(engine),
             worker: Some(worker),
         })
+    }
+
+    /// What importing the Electron app's history did at start; `None` when
+    /// it was not asked for ([`CoreConfig::electron_history`]).
+    pub fn electron_import(&self) -> Option<&ElectronImport> {
+        self.electron.as_ref()
     }
 
     /// The local API shared by gc-server and gc-app.
@@ -538,6 +569,41 @@ impl Replayer {
                 .wait_timeout(running, left)
                 .map(|(g, _)| g)
                 .unwrap_or_else(|e| e.into_inner().0);
+        }
+    }
+}
+
+/// Import the Electron app's `history.json` (+ `log-cursors.json`) from
+/// `dir` in place of what the store holds, once (review finding 12). The
+/// files are only read, never renamed: the Electron app may still use them.
+fn import_electron(store: &mut Store, dir: &std::path::Path) -> ElectronImport {
+    let history = dir.join("history.json");
+    if !history.is_file() {
+        return ElectronImport::NotFound;
+    }
+    let read = |p: &std::path::Path| -> Result<serde_json::Value, String> {
+        let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let h = match read(&history) {
+        Ok(v) => v,
+        Err(e) => return ElectronImport::Failed(e),
+    };
+    let cursors_file = dir.join("log-cursors.json");
+    let cursors = if cursors_file.is_file() {
+        match read(&cursors_file) {
+            Ok(v) => Some(v),
+            Err(e) => return ElectronImport::Failed(e),
+        }
+    } else {
+        None
+    };
+    match store.replace_with_legacy(&h, cursors.as_ref()) {
+        Ok(rep) => ElectronImport::Imported { rows: rep.rows },
+        Err(gc_store::Error::NotEmpty) => ElectronImport::AlreadyDone,
+        Err(e) => {
+            eprintln!("gc-core: Electron history import failed: {e}");
+            ElectronImport::Failed(e.to_string())
         }
     }
 }
