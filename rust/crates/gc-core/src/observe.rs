@@ -162,6 +162,20 @@ impl Observers {
         o
     }
 
+    /// How many observers there are.
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// The observers, in the order they were added.
+    pub fn shared(&self) -> Vec<SharedObserver> {
+        self.list.iter().map(|e| Arc::clone(&e.obs)).collect()
+    }
+
     /// Modules switched off after a panic, oldest first.
     pub fn faults(&self) -> Vec<ObserverFault> {
         lock_faults(&self.faults).list.clone()

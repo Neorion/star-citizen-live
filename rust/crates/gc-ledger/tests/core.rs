@@ -26,8 +26,8 @@ fn install_adds_the_observer_and_two_tabs() {
     let mut obs = Observers::default();
     let mut r = Registry::default();
     gc_ledger::install(d.path(), &mut obs, &mut r);
-    assert_eq!(obs.0.len(), 1);
-    assert_eq!(obs.0[0].lock().unwrap().name(), OBSERVER);
+    assert_eq!(obs.len(), 1);
+    assert_eq!(obs.shared()[0].lock().unwrap().name(), OBSERVER);
     let ids: Vec<&str> = r.tabs.iter().map(|(_, s)| s.id()).collect();
     assert_eq!(ids, ["ledger", "mining"]);
     assert!(

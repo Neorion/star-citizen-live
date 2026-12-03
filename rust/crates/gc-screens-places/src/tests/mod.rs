@@ -273,7 +273,7 @@ fn install_adds_no_observers_or_files() {
     crate::install(dir.path(), &mut obs, &mut r);
     assert_eq!(r.tabs.len(), 1);
     assert_eq!(r.pages.len(), 2);
-    assert!(obs.0.is_empty());
+    assert!(obs.is_empty());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
