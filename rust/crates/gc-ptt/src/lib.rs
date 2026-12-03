@@ -10,7 +10,7 @@
 mod bind;
 pub mod codes;
 
-pub use bind::{key_label, normalize_code, PttBind, MODIFIER_CODES};
+pub use bind::{key_label, normalize_code, KeyEvent, PttBind, MODIFIER_CODES};
 #[cfg(feature = "egui")]
 pub mod egui_keys;
 mod os;

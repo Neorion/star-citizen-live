@@ -173,3 +173,16 @@ fn persist_request_matches_the_settings_screen() {
     assert_eq!(path, "/settings/voice");
     assert_eq!(body["value"]["mode"], "ptt");
 }
+
+/// One bind type: what the settings store is what the global watcher and
+/// the widgets take, with no conversion through JSON.
+#[test]
+fn the_stored_bind_is_the_push_to_talk_crates_bind() {
+    let stored = VoiceSettings::default().ptt_key;
+    let watcher_bind: gc_ptt::PttBind = stored.clone();
+    assert_eq!(watcher_bind, gc_ptt::PttBind::default());
+    // Same rules both ways: a string bind, a modifier release.
+    let b: gc_ptt::PttBind = PttBind::from_value(&json!("ctrl+alt+v"));
+    assert_eq!(b.label(), "Ctrl+Alt+V");
+    assert!(gc_ptt::PttBind::default().released_by(&ev("ShiftLeft", "Shift", false)));
+}

@@ -2407,6 +2407,7 @@ name = "gc-voice"
 version = "0.1.0"
 dependencies = [
  "gc-model",
+ "gc-ptt",
  "gc-screen",
  "gc-voice",
  "serde",

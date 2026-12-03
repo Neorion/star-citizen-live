@@ -17,7 +17,7 @@
 
 use gc_voice::client::VoiceApi;
 use gc_voice::session::{MediaFactory, SessionSnapshot, VoiceCommand, VoiceSession};
-use gc_voice::settings::{PttBind, TalkMode, VoiceSettings};
+use gc_voice::settings::{TalkMode, VoiceSettings};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -55,17 +55,6 @@ pub fn os_ptt_starter() -> PttStarter {
     Box::new(|bind, on_change| {
         gc_ptt::PttWatcher::start_notify(bind, on_change).map(|w| Box::new(w) as Box<dyn PttHandle>)
     })
-}
-
-/// The stored bind (gc-voice) as the watcher's bind (gc-ptt), through the
-/// shared Electron JSON shape `{code, shift, alt, ctrl, meta}`.
-pub fn to_ptt_bind(b: &PttBind) -> gc_ptt::PttBind {
-    gc_ptt::PttBind::sanitize(&serde_json::to_value(b).unwrap_or_default())
-}
-
-/// The widgets' bind back to the stored one.
-pub fn from_ptt_bind(b: &gc_ptt::PttBind) -> PttBind {
-    PttBind::from_value(&serde_json::to_value(b).unwrap_or_default())
 }
 
 /// Where push-to-talk comes from right now.
@@ -322,7 +311,7 @@ impl Worker {
             self.ptt_status = PttStatus::Off;
             return;
         }
-        let bind = to_ptt_bind(&snap.settings.ptt_key);
+        let bind = snap.settings.ptt_key.clone();
         if self.watcher_bind.as_ref() == Some(&bind) {
             return;
         }
@@ -607,21 +596,5 @@ mod tests {
         assert!(wait_until(|| r.rt.state().session.ptt_held));
         r.rt.set_ui_ptt(false);
         assert!(wait_until(|| !r.rt.state().session.ptt_held));
-    }
-
-    #[test]
-    fn binds_convert_through_the_electron_shape() {
-        let stored = PttBind {
-            shift: false,
-            alt: true,
-            ctrl: true,
-            meta: false,
-            code: "KeyV".into(),
-        };
-        let ptt = to_ptt_bind(&stored);
-        assert_eq!(ptt.code, "KeyV");
-        assert!(ptt.ctrl && ptt.alt && !ptt.shift && !ptt.meta);
-        assert_eq!(from_ptt_bind(&ptt), stored);
-        assert_eq!(to_ptt_bind(&PttBind::default()), gc_ptt::PttBind::default());
     }
 }

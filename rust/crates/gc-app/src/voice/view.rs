@@ -3,7 +3,7 @@
 //! devices, bind capture) into a [`VoiceView`], and [`VoiceUi::apply`] maps
 //! each [`VoiceAction`] back to a session command or a settings save.
 
-use super::runtime::{from_ptt_bind, to_ptt_bind, PttStatus, VoiceRuntime, VoiceState};
+use super::runtime::{PttStatus, VoiceRuntime, VoiceState};
 use gc_audio::DeviceList;
 use gc_overlay::VoiceLine;
 use gc_ptt::egui_keys::InWindowPtt;
@@ -107,7 +107,7 @@ pub fn voice_view(state: &VoiceState, local: &Local) -> VoiceView {
                 TalkMode::Ptt => ViewMode::Ptt,
                 TalkMode::Vad => ViewMode::Vad,
             },
-            bind: to_ptt_bind(&settings.ptt_key),
+            bind: settings.ptt_key.clone(),
             ptt_held: s.ptt_held,
             transmitting: s.transmitting,
             input_level: s.input_level,
@@ -368,7 +368,7 @@ impl VoiceUi {
             && self.state.session.mode == TalkMode::Ptt
             && !self.local.capturing_bind;
         if in_window {
-            let bind = to_ptt_bind(&self.state.session.settings.ptt_key);
+            let bind = self.state.session.settings.ptt_key.clone();
             let (events, mods) = ctx.input(|i| (i.events.clone(), i.modifiers));
             self.in_window.update(&bind, &events, mods);
         } else {
@@ -499,7 +499,7 @@ impl VoiceUi {
             VoiceAction::SetBind(b) => {
                 self.local.capturing_bind = false;
                 let mut n = self.settings_now();
-                n.ptt_key = from_ptt_bind(&b);
+                n.ptt_key = b;
                 self.save(n, false);
             }
             VoiceAction::SetInputDevice(d) => {

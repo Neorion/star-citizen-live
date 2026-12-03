@@ -912,7 +912,7 @@ Newest first. "Open" items wait for Neo.
     unmapped key) switches to the window's own keys (`InWindowPtt`) and
     the Voice settings show why. Stored bind stays
     `gc_voice::settings::PttBind`, converted through the Electron JSON
-    shape. Verified by `the_watcher_runs_only_while_joined_in_push_to_talk`,
+    shape (superseded the same day: one type, see "Voice gaps" below). Verified by `the_watcher_runs_only_while_joined_in_push_to_talk`,
     `without_global_keys_push_to_talk_falls_back_to_the_window`,
     `binds_convert_through_the_electron_shape`.
   - Media: `voice::media::real_factory` builds `RtcMesh::new(MeshConfig
@@ -1013,3 +1013,16 @@ Newest first. "Open" items wait for Neo.
     `a_group_page_opened_by_slug_reports_the_group_id` and voice_shell
     `a_group_page_opened_by_slug_shows_leave_for_the_room_we_are_in`,
     `joining_from_a_slug_page_uses_the_group_id`.
+  - One push-to-talk bind type: `gc_ptt::PttBind` (gc-ptt has no heavy
+    dependencies, so gc-voice now depends on gc-ptt; the other way round
+    would pull gc-screen and egui into gc-ptt). `gc_voice::settings`
+    re-exports it with `KeyEvent`, `key_label`, `normalize_code` and
+    `MODIFIER_CODES`; the JSON round trip in gc-app (`to_ptt_bind`,
+    `from_ptt_bind`) and its test are gone. The merged type keeps
+    gc-voice's stricter port where the two differed: JS truthiness for
+    `code`/`key` (a number code is kept as text) and `keyLabel`'s exact
+    `Key[A-Z]`/`Digit[0-9]` rule (gc-ptt labelled `Key3` as `3`); fields
+    in Electron's order `{shift, alt, ctrl, meta, code}`. `sanitize` and
+    `from_value` are the same function. Verified by gc-voice
+    `the_stored_bind_is_the_push_to_talk_crates_bind` (did not compile
+    before) and the existing gc-voice settings and gc-ptt bind tests.
