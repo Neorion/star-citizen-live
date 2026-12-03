@@ -246,12 +246,11 @@ fn unnamed_controls(h: &Harness<'static, GalleryState>) -> Vec<String> {
         let control = d.supports_action(Action::Click) || d.supports_action(Action::Focus);
         let skip = matches!(
             n.role(),
-            Role::ScrollBar | Role::Window | Role::Pane | Role::Splitter
+            // Static text (selectable, so it takes clicks) is not a control.
+            Role::ScrollBar | Role::Window | Role::Pane | Role::Splitter | Role::Label
         );
         let named = |s: &str| s.chars().any(char::is_alphanumeric);
-        let has_name = n.label().is_some_and(|l| named(&l))
-            || n.placeholder().is_some_and(named)
-            || (n.role() == Role::Label && n.value().is_some_and(|v| named(&v)));
+        let has_name = n.label().is_some_and(|l| named(&l)) || n.placeholder().is_some_and(named);
         control && !skip && !has_name && !n.is_hidden()
     }))
     .map(|n| format!("{:?} at {:?}", n.accesskit_node().role(), n.rect()))

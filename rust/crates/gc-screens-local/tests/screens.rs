@@ -650,3 +650,58 @@ fn no_screen_calls_local_api_on_the_ui_thread() {
     }
     assert_fast(&h, "library");
 }
+
+/// Controls a screen reader would announce with no name (or only a
+/// symbol): anything that takes a click or keyboard focus, static text
+/// aside (review finding 17, item 6).
+fn unnamed_controls<S>(h: &Harness<'static, St<S>>) -> Vec<String> {
+    use egui::accesskit::{Action, Role};
+    use egui_kittest::kittest::by;
+    h.query_all(by().predicate(|n| {
+        let d = n.data();
+        let control = d.supports_action(Action::Click) || d.supports_action(Action::Focus);
+        let skip = matches!(
+            n.role(),
+            Role::ScrollBar | Role::Window | Role::Pane | Role::Splitter | Role::Label
+        );
+        let named = |s: &str| s.chars().any(char::is_alphanumeric);
+        let has_name = n.label().is_some_and(|l| named(&l)) || n.placeholder().is_some_and(named);
+        control && !skip && !has_name && !n.is_hidden()
+    }))
+    .map(|n| {
+        let a = n.accesskit_node();
+        format!(
+            "{:?} {:?} {:?} at {:?}",
+            a.role(),
+            a.label(),
+            a.value(),
+            n.rect()
+        )
+    })
+    .collect()
+}
+
+#[test]
+fn home_with_data_names_its_controls() {
+    let e = engine();
+    let mut h = harness(HomeScreen::new(), e.core.api());
+    until(&mut h, "the donut legend", |h| has(h, "Completed: 1"));
+    let mut bad: Vec<String> = unnamed_controls(&h)
+        .into_iter()
+        .map(|c| format!("Missions: {c}"))
+        .collect();
+    for (view, ready) in [
+        ("Quantum", "rs_ext_cru-leo1"),
+        ("When you fly", "When you fly: busiest"),
+        ("Deaths & kills", "Deaths \u{2014} 3 in range"),
+    ] {
+        h.get_by_label(view).click();
+        until(&mut h, view, |h| has(h, ready));
+        bad.extend(
+            unnamed_controls(&h)
+                .into_iter()
+                .map(|c| format!("{view}: {c}")),
+        );
+    }
+    assert_eq!(bad, Vec::<String>::new());
+}

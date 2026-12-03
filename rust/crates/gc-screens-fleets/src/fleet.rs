@@ -632,11 +632,20 @@ impl FleetScreen {
                 }
                 let busy = self.busy();
                 ui.horizontal_wrapped(|ui| {
+                    // Named for screen readers even once it holds text
+                    // (the hint is only a placeholder).
                     ui.add(
                         egui::TextEdit::singleline(&mut self.new_fleet_name)
                             .hint_text("New fleet name")
                             .desired_width(160.0),
-                    );
+                    )
+                    .widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::TextEdit,
+                            true,
+                            "New fleet name",
+                        )
+                    });
                     ui.add_enabled_ui(!busy, |ui| {
                         if primary_button(ui, "New fleet").clicked() {
                             self.create(cx);
@@ -898,15 +907,28 @@ impl FleetScreen {
                                     "count": n,
                                 })
                             };
-                            if ui.small_button("+").on_hover_text("One more").clicked() {
+                            // Named for screen readers: "+" alone says
+                            // nothing about what it adds to.
+                            let more = format!("One more {}", l.label());
+                            let fewer = format!("One fewer {}", l.label());
+                            let plus = ui.small_button("+");
+                            plus.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &more)
+                            });
+                            if plus.on_hover_text("One more").clicked() {
                                 self.ship_op(cx, set((l.qty() + 1).min(9999)));
                             }
                             ui.label(RichText::new(format!("×{}", l.qty())).color(theme::INK));
-                            if ui
-                                .add_enabled(l.qty() > 1, egui::Button::new("−").small())
-                                .on_hover_text("One fewer")
-                                .clicked()
-                            {
+                            let can_drop = l.qty() > 1;
+                            let minus = ui.add_enabled(can_drop, egui::Button::new("−").small());
+                            minus.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Button,
+                                    can_drop,
+                                    &fewer,
+                                )
+                            });
+                            if minus.on_hover_text("One fewer").clicked() {
                                 self.ship_op(cx, set(l.qty() - 1));
                             }
                         });

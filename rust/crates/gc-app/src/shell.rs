@@ -1364,14 +1364,31 @@ impl Shell {
         let mut voice_action = None;
         let (screens, st) = (&mut self.screens, &mut self.st);
         let selected = self.selected.clone();
-        let mut back = false;
+        // Back from the keyboard: Alt+Left, or Escape when no text box,
+        // popup or the settings window wants it.
+        let mut back = !screens.stack.is_empty()
+            && !self.settings_open
+            && ui
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft));
+        if !back && !screens.stack.is_empty() && !self.settings_open {
+            let ctx = ui.ctx();
+            let free = ctx.memory(|m| m.focused().is_none()) && !ctx.any_popup_open();
+            back = free
+                && ui
+                    .ctx()
+                    .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        }
         let mut network_sub = self.network_sub.clone();
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((route, page)) = screens.stack.last_mut() {
                 let visible = shows(page.as_ref(), &st.gates);
                 // One Back per page: the page's own when it draws one.
                 if !(visible && page.draws_back()) {
-                    if widgets::ghost_button(ui, "Back").clicked() {
+                    if widgets::ghost_button(ui, "Back")
+                        .on_hover_text("Back (Esc or Alt+Left)")
+                        .clicked()
+                    {
                         back = true;
                     }
                     ui.add_space(4.0);
@@ -1749,9 +1766,11 @@ impl Shell {
             .color(theme::DIM),
         );
         ui.add_space(6.0);
-        ui.label("Release feed");
+        let feed_label = ui.label("Release feed");
         ui.horizontal(|ui| {
-            let r = ui.text_edit_singleline(&mut self.update_feed_edit);
+            let r = ui
+                .text_edit_singleline(&mut self.update_feed_edit)
+                .labelled_by(feed_label.id);
             if r.lost_focus() {
                 let v = self.update_feed_edit.trim().to_string();
                 if v == self.settings.updates.feed_url {
@@ -1828,9 +1847,11 @@ impl Shell {
 
     fn log_settings(&mut self, ui: &mut Ui) {
         widgets::section_label(ui, "Game log");
-        ui.label("Game.log path (empty: find it automatically)");
+        let path_label = ui.label("Game.log path (empty: find it automatically)");
         ui.horizontal(|ui| {
-            let r = ui.text_edit_singleline(&mut self.log_path_edit);
+            let r = ui
+                .text_edit_singleline(&mut self.log_path_edit)
+                .labelled_by(path_label.id);
             if r.lost_focus() {
                 let v = self.log_path_edit.trim();
                 let new = (!v.is_empty()).then(|| v.to_string());
@@ -1906,13 +1927,14 @@ impl Shell {
             .checkbox(&mut s.enabled, "Take snapshots automatically")
             .changed();
         ui.horizontal(|ui| {
-            ui.label("Every");
+            let l = ui.label("Every");
             changed |= ui
                 .add(
                     egui::DragValue::new(&mut s.interval_secs)
                         .range(2..=3600)
                         .suffix(" s"),
                 )
+                .labelled_by(l.id)
                 .changed();
         });
         changed |= ui
@@ -1920,13 +1942,14 @@ impl Shell {
             .changed();
         ui.add_enabled_ui(s.auto_purge, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Limit");
+                let l = ui.label("Limit");
                 changed |= ui
                     .add(
                         egui::DragValue::new(&mut s.max_mb)
                             .range(16..=65536)
                             .suffix(" MB"),
                     )
+                    .labelled_by(l.id)
                     .changed();
             });
         });
@@ -1983,15 +2006,11 @@ impl Shell {
             .small()
             .color(theme::DIM),
         );
-        ui.horizontal(|ui| {
-            ui.label("Opacity");
-            changed |= ui
-                .add(egui::Slider::new(
-                    &mut self.settings.overlay.opacity,
-                    0.2..=1.0,
-                ))
-                .changed();
-        });
+        // The slider's own text names both the slider and its number box
+        // for screen readers.
+        changed |= ui
+            .add(egui::Slider::new(&mut self.settings.overlay.opacity, 0.2..=1.0).text("Opacity"))
+            .changed();
         if widgets::secondary_button(ui, "Reset position").clicked() {
             let monitor = ctx.input(|i| i.viewport().monitor_size);
             let p = match monitor {

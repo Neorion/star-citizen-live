@@ -1125,3 +1125,34 @@ Newest first. "Open" items wait for Neo.
     copy starts on a real desktop is inferred (not run here); if the
     services take longer than the 2.6 s shutdown budget the new copy starts
     anyway, as the old one is about to exit.
+  - Keyboard and screen-reader gaps (2026-12-03): tests now walk the
+    accessibility tree (AccessKit, through egui_kittest) for controls a
+    screen reader would announce with no name or only a symbol; static
+    text is left out. Fixed: table rows are named after their cells and
+    report selected or not; tabs and table rows draw the kit's focus ring
+    (`widgets::focus_ring`, the one buttons already drew) when Tab reaches
+    them; Back works from the keyboard with Alt+Left, and with Escape when
+    no text box, popup or the Settings window wants the key; the Game.log
+    path, release feed, snapshot interval and limit fields are labelled by
+    their visible labels; the overlay opacity and mining safety margin
+    sliders now carry their own text (shown to the right of the slider,
+    the usual egui layout, so the number box is named too); the mining
+    laser and module pickers, the new fleet name field (named even once it
+    holds text) and the fleet "+" and "−" buttons ("One more <ship>",
+    "One fewer <ship>") have names. Verified by gc-ui-kit
+    `every_gallery_control_has_a_name`, `tabs_take_keyboard_focus_and_show_it`,
+    `table_rows_have_a_name_and_show_keyboard_focus`; gc-app
+    `escape_and_alt_left_go_back_from_a_page`,
+    `escape_in_settings_does_not_leave_the_page`,
+    `shell_and_settings_controls_have_names`, `every_app_tab_names_its_controls`;
+    gc-screens-fleets `create_then_add_bump_and_remove_ships`; and
+    gc-screens-local `home_with_data_names_its_controls` (passed before
+    too: Home was already named). Each of the others failed before.
+    Not done: egui has no tab index, so the chat dock (a side panel, which
+    egui must lay out before the page) comes before the page in Tab order;
+    `FAINT` text contrast (about 3.5 to 1) is left for the look-and-feel
+    decision; the voice sensitivity slider's number box is still unnamed
+    (only the slider is). The tab audit covers every tab with no data;
+    screens full of data were checked only for Home and the fleet page.
+    The focus ring's look on a real screen is inferred (the tests check
+    that it is painted around the focused control).

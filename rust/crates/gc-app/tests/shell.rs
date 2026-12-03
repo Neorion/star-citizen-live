@@ -3,7 +3,7 @@
 //! repainting.
 
 use egui::vec2;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use gc_app::overlay_view::{GroupGate, SharedOverlay};
 use gc_app::settings::AppSettings;
@@ -859,4 +859,153 @@ fn the_log_path_in_use_needs_no_restart() {
     e.h.run();
     assert!(e.h.query_by_label("Restart now").is_none());
     assert!(e.h.query_by_label_contains("after a restart").is_none());
+}
+
+// ----- Keyboard and screen readers (review finding 17, item 6) -----
+
+fn page_env() -> Env {
+    let mut r = Registry::default();
+    r.tab(
+        0,
+        TestScreen::new("home", "Home", ScreenClass::Local).link("Open group", "/groups/abc"),
+    );
+    r.page(Groups);
+    let mut e = Env::new(r);
+    e.h.get_by_label("Open group").click();
+    e.h.run();
+    assert_eq!(e.shell().page(), Some("/groups/abc"));
+    e
+}
+
+/// Back works from the keyboard: Escape (when nothing has the keyboard)
+/// and Alt+Left, as in a browser.
+#[test]
+fn escape_and_alt_left_go_back_from_a_page() {
+    let mut e = page_env();
+    e.h.key_press(egui::Key::Escape);
+    e.h.run();
+    assert_eq!(e.shell().page(), None, "Escape goes back");
+
+    e.h.get_by_label("Open group").click();
+    e.h.run();
+    e.h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowLeft);
+    e.h.run();
+    assert_eq!(e.shell().page(), None, "Alt+Left goes back");
+
+    // On a tab, with no page open, the keys change nothing.
+    e.h.key_press(egui::Key::Escape);
+    e.h.run();
+    assert_eq!(e.shell().selected(), "home");
+}
+
+/// Escape in the settings window closes it, not the page under it.
+#[test]
+fn escape_in_settings_does_not_leave_the_page() {
+    let mut e = page_env();
+    e.h.state_mut().open_settings("app/general");
+    e.h.run();
+    e.h.key_press(egui::Key::Escape);
+    e.h.run();
+    assert!(!e.shell().settings_open());
+    assert_eq!(e.shell().page(), Some("/groups/abc"));
+}
+
+/// Controls a screen reader would announce with no name (or only a
+/// symbol): anything that takes a click or keyboard focus.
+fn unnamed_controls(e: &Env) -> Vec<String> {
+    use egui::accesskit::{Action, Role};
+    use egui_kittest::kittest::by;
+    e.h.query_all(by().predicate(|n| {
+        let d = n.data();
+        let control = d.supports_action(Action::Click) || d.supports_action(Action::Focus);
+        let skip = matches!(
+            n.role(),
+            // Static text (selectable, so it takes clicks) is not a control.
+            Role::ScrollBar | Role::Window | Role::Pane | Role::Splitter | Role::Label
+        );
+        let named = |s: &str| s.chars().any(char::is_alphanumeric);
+        let has_name = n.label().is_some_and(|l| named(&l)) || n.placeholder().is_some_and(named);
+        control && !skip && !has_name && !n.is_hidden()
+    }))
+    .map(|n| {
+        let a = n.accesskit_node();
+        format!(
+            "{:?} {:?} {:?} {:?} at {:?}",
+            a.role(),
+            a.label(),
+            a.value(),
+            a.placeholder(),
+            n.rect()
+        )
+    })
+    .collect()
+}
+
+/// Every control in the window and in each local Settings section has a
+/// name a screen reader can say.
+#[test]
+fn shell_and_settings_controls_have_names() {
+    let mut e = page_env();
+    assert_eq!(unnamed_controls(&e), Vec::<String>::new(), "page");
+    for section in [
+        "app/general",
+        "app/log",
+        "app/snapshots",
+        "app/overlay",
+        "app/updates",
+        "app/data",
+    ] {
+        e.h.state_mut().open_settings(section);
+        e.h.run();
+        assert_eq!(unnamed_controls(&e), Vec::<String>::new(), "{section}");
+    }
+}
+
+/// Every tab of the real app, with no data yet, names its controls.
+#[test]
+fn every_app_tab_names_its_controls() {
+    let dir = std::env::temp_dir().join("gc-app-a11y-tabs");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut e = Env::new(gc_app::registry(&dir));
+    e.h.state_mut()
+        .prefs_mut()
+        .set("advancedMode", Value::Bool(true));
+    e.h.run();
+    e.sidecar_up();
+    e.unlock();
+    // The tab strip's buttons: toggled (selected or not), on one row.
+    let tabs: Vec<(String, f32)> = {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::by;
+        e.h.query_all(by().role(Role::Button).predicate(|n| n.toggled().is_some()))
+            .filter_map(|n| n.accesskit_node().label().map(|l| (l, n.rect().top())))
+            .collect()
+    };
+    let row = tabs.iter().map(|t| t.1).fold(f32::MAX, f32::min);
+    let titles: Vec<String> = tabs
+        .into_iter()
+        .filter(|t| (t.1 - row).abs() < 1.0)
+        .map(|t| t.0)
+        .collect();
+    assert!(titles.len() >= 5, "tabs found: {titles:?}");
+    let mut bad = Vec::new();
+    for tab in titles {
+        {
+            use egui::accesskit::Role;
+            use egui_kittest::kittest::by;
+            e.h.query_all(
+                by().role(Role::Button)
+                    .label(&tab)
+                    .predicate(|n| n.toggled().is_some()),
+            )
+            .next()
+            .expect("tab")
+            .click();
+        }
+        e.h.run();
+        for c in unnamed_controls(&e) {
+            bad.push(format!("{tab}: {c}"));
+        }
+    }
+    assert_eq!(bad, Vec::<String>::new());
 }
