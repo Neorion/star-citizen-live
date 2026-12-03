@@ -403,6 +403,50 @@ fn a_peer_that_signals_before_the_roster_shows_it_gets_a_grace_period() {
 }
 
 #[test]
+fn a_late_signal_from_a_peer_that_left_leaves_no_dead_link() {
+    let mut r = joined_rig(me_only(), room_of_three());
+    run(&mut r.s, 20, 1_020);
+    // cc leaves the room.
+    let two = voice(
+        true,
+        &[
+            ("aa", Some("TestPilotTwo"), 1_000, false),
+            ("bb", Some("TestPilot"), 2_000, false),
+        ],
+        json!({}),
+    );
+    r.api.set_default(RequestKind::Fetch, Ok(two));
+    run(&mut r.s, 1_040, 2_020);
+    assert_eq!(r.mesh.with(|m| m.removed.clone()), vec![id("cc")]);
+    // Then its last ICE candidate arrives: the mesh makes a link for it.
+    r.api.push(
+        RequestKind::DrainSignals,
+        Ok(json!({"data": [{"fromPeerId": id("cc"), "signal": {"type": "ice", "candidate": {"candidate": "c"}}}]})),
+    );
+    run(&mut r.s, 2_040, 2_400);
+    assert!(r.mesh.with(|m| m.links.contains_key(&id("cc"))));
+    // After the grace window the roster still lacks cc: the link is gone
+    // from the mesh and the audio, and the member list never showed it.
+    run(
+        &mut r.s,
+        2_420,
+        2_400 + SIGNAL_PEER_GRACE_MS + ROSTER_POLL_MS + 100,
+    );
+    assert!(!r.mesh.with(|m| m.links.contains_key(&id("cc"))));
+    assert_eq!(r.mesh.with(|m| m.removed.clone()), vec![id("cc"), id("cc")]);
+    assert_eq!(
+        r.audio.with(|a| a.removed.clone()),
+        vec![id("cc"), id("cc")]
+    );
+    assert!(r
+        .s
+        .snapshot()
+        .members
+        .iter()
+        .all(|m| m.webrtc_peer_id != id("cc")));
+}
+
+#[test]
 fn leave_stops_everything_and_polling_ends() {
     let mut r = joined_rig(me_only(), room_of_three());
     run(&mut r.s, 20, 1_100);
