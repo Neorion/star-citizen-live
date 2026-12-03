@@ -57,7 +57,8 @@ These rules are not optional:
 | Fixes | Review findings 1 to 8 | Done 2026-12-03, merged at `3f1bc27`: every fix has a test that failed before it (verified); CI run 47037113073 passed every job on Windows, Linux and macOS, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 628 and 522 ms, 57 MB, idle CPU 0.03 %) (verified). See "Review fix round" below |
 | Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
 | Voice | Group voice and push-to-talk | Built 2026-12-03, final merge `0c29aeb`: two app copies talk over a real WebRTC mesh with fake audio devices and push-to-talk gates the sound; the mesh links with a real headless Chrome both ways, including Chrome's hidden (mDNS) addresses, here and on the Linux CI machine (verified). CI run 47089648029 passed the Windows and Linux tests and both speed tests (Windows 4 GiB: launch to live feed 675 and 633 ms, 55 to 59 MB, idle CPU 0.01 to 0.03 %) (verified); the MSI installed, passed its self-check with the bundled Node sidecar healthy, and uninstalled cleanly (verified). macOS was not tested: GitHub had no macOS machine free on three runs (jobs cancelled with "not acquired by Runner"); run `cargo test --workspace` on the MacBook first. Real microphones, speakers, an Electron peer and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
-| Next | Try voice on SNOWFLAKE with a second machine or an Electron user; the review's low findings 9 to 17; features from other branches (stability tracking first); new features in "Feature backlog" below | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
+| Round 5 | Review findings 9 to 17 (not 14), Passport leftovers, stability and ship-usage tracking | Built 2026-12-03, merged at `8019c11`: 915 Rust tests pass (verified, Linux). CI on that commit: see "Round 5" below. Real game logs on SNOWFLAKE, an installed Electron history folder and a real phone scanning the QR code not tried yet (inferred) |
+| Next | Try voice and the Stability tab on SNOWFLAKE; finding 14 and the open decisions below (Neo's call); per-app account-sync rows; new features in "Feature backlog" below | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
 and macOS on every push under `rust/`, plus the speed test, the Windows
@@ -358,11 +359,64 @@ Known gaps for the next agent:
 - Real microphones and speakers have not been opened by these fixes (the
   device restart and the microphone test ran on fake devices only).
 
+## Round 5 (2026-12-03)
+
+The review's low findings (except 14, a workflow on `master` that is
+Neo's call), the Passport leftovers and stability tracking. Four branches
+(`round5/data`, `round5/sec`, `round5/ui`, `round5/stability`), merged at
+`8019c11`. Every fix has a test that failed before it unless noted
+(verified); notes in `DECISIONS.md` under "Round 5".
+
+| # | Fix | Proof |
+|---|---|---|
+| 9 | Each log module (deaths, shards, ledger, places, fleets, files) runs inside its own crash guard; one that panics is switched off until restart, the rest keep saving, and the window shows an error | `a_panicking_observer_is_switched_off_and_history_keeps_saving`, `a_module_that_panics_is_reported_to_the_window` (verified) |
+| 10 | The "moved log counted twice" check covers every channel (PTU and other installs), not only the followed log | `another_channels_rotated_log_is_not_counted_twice` (verified) |
+| 11 | Deaths save when a file ends; a crash mid-line no longer breaks the journals; the ledger saves at file end and within 0.5 s of a live change | 4 tests (verified). Up to 2 s of ledger rows can still be lost to a crash mid-archive (inferred) |
+| 12 | Settings > Data folder > "Import the Electron app's history": nothing in Electron's folder is read before that yes; the import runs once at the next start | `an_electron_history_is_imported_once_and_only_when_asked` and 5 more (verified). Electron folder name "GoonCitizen" read from the build settings, not from an installed copy (inferred) |
+| 13 | The local web server refuses cross-site requests on every method except top-level page loads; the opt-in LAN bind now works from another device's browser | `cross_site_requests_are_refused_except_top_level_page_loads`, `lan_dashboard_is_same_origin_by_its_host` (verified) |
+| 15 | Every action in `rust.yml` is pinned by commit SHA with its tag in a comment; a Linux CI step fails on any unpinned action | The step listed 20 unpinned lines before (verified) |
+| 16 | An installed build (bundled `node/` beside the exe) accepts only its own `app` folder for the sidecar; dev builds keep the search | `an_installed_build_accepts_only_its_own_app_folder` (verified) |
+| 17 | Overlay position saved whenever edit mode ends (Settings, hide, quit); a new log path says a restart is needed and offers "Restart now"; screen-reader names and keyboard focus on every tab and Settings section, Alt+Left and Escape go Back; answers for an old filter are dropped; uploads of 256 KiB or more go one at a time on their own lane | 12 tests, including accessibility-tree walks of every tab (verified). Visible change: two sliders (overlay opacity, mining safety margin) show their label on the right |
+
+Passport leftovers done: unlock carries account and network; the Wallet
+tab's group rows hold the group withdrawal panel; the "Share encoding"
+section that wrote `fabricShareEncoding` is gone; the pairing invitation
+shows a QR code (crate `qrcode`). Left: per-app account-sync rows and the
+`FabricAccountVault` import (see "Known gaps").
+
+**Stability tab** (new crate `gc-stability`, tab after Ledger):
+- Reads `<Channel Process Disconnection>` lines (the game's real
+  disconnect and crash cause, from the fork's
+  `feature/stability-session-health`) with its cause map (crash, idle,
+  server and so on), and builds the per-build session health and per-ship
+  usage rollups from `feat/stability-ship-usage`.
+- Keeps only cause, reason, host type and uptime: no handle, GEID,
+  session id or address (`the_rule_keeps_no_player_id_or_name`,
+  `nothing_personal_is_stored`, verified). Local only: own SQLite file in
+  the data folder, no web server routes.
+- Every number is labelled verified (from an explicit log line) or
+  inferred (for example, a session with no disconnect line counted as a
+  crash).
+- Works with the resumable archive read and replays add nothing twice
+  (`a_replay_adds_nothing_twice`, `data_survives_a_restart_and_a_resumed_read`,
+  verified). An existing install owes one replay, asked once.
+- Cost about 2 % of parse time on a 256 MiB archive (verified locally);
+  the 4 GiB speed test result is in the CI run.
+- Screenshots 27 and 27b.
+
+Other changes to know: the history database is schema version 3 (an
+older build refuses it; nothing is released, so no one is affected);
+`gc_core::Observers` hides its list (use `shared()`) and `ObservedBatch`
+has `end_of_file`.
+
+Neo decided (2026-12-03): no toggle to ignore `logbackups`, since the app
+remembers how far it read each file.
+
 ## Feature backlog (Neo's requests)
 
-New features Neo asked for, not started. Neither exists in the Electron
-app today (verified: no keycard or door timer code at the repo root), so
-these are new work, not ports. What each timer tracks and where its
+New features Neo asked for, not started. None exists in the Electron
+app today (verified for the timers: no keycard or door timer code at the
+repo root), so these are new work, not ports. What each timer tracks and where its
 start time comes from (game log events, or the player starting it by
 hand) is not yet decided; ask Neo before building.
 
@@ -370,6 +424,8 @@ hand) is not yet decided; ask Neo before building.
 |---|---|---|
 | 2026-12-03 | CZ (Contested Zone) card timer | Neo's words: "CZ card timer". Not started |
 | 2026-12-03 | Ruin door timer | Neo's words: "ruin door timer" (Ruin Station is in the location catalog). Not started |
+| 2026-12-03 | Pop-out tabs | Open any tab (for example Ledger) in its own native window with egui's multi-viewport, as the overlay does, so it can be dragged to a second screen. Works on Windows, macOS and Linux; on Wayland the window position can't be restored. Not started |
+| 2026-12-03 | Docking layout | Drag, dock and rearrange panels inside the main window, with the layout saved. Needs a docking crate such as `egui_dock` or `egui_tiles`. Not started |
 
 ## Open decisions (need Neo)
 
@@ -401,7 +457,7 @@ taken on 2026-12-03: yes.)
 
 ## Known gaps and next steps
 
-- Passport follow-ups (2026-12-03, not done):
+- Passport follow-ups (2026-12-03):
   - Done 2026-12-03 (round 5): `Action::Unlock` and `HostCmd::Unlock`
     carry the key file's account and network to the sidecar unlock.
   - Upstream Electron's new `FabricAccountVault` identity files cannot be
@@ -442,8 +498,8 @@ taken on 2026-12-03: yes.)
 - Map is hidden when the sidecar is off (it needs the sidecar's data).
 
 Suggested order: Neo's slow-PC measurement
-(decision 2); then the review's lows 9 to 17 beside the decisions Neo
-takes. WiX 6 can go any time; it needs only the CI runner.
+(decision 2); then the decisions Neo takes (the review's lows are done,
+except 14). WiX 6 can go any time; it needs only the CI runner.
 
 ## Where the history is
 

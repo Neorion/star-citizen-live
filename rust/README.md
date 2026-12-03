@@ -117,6 +117,7 @@ throwaway demo identity.
 | ![Network peers](docs/screenshots/22-network-peers.png) **Network > Peers** | ![Settings](docs/screenshots/23-settings-identity.png) **Settings > Identity and presence** |
 | ![Overlay](docs/screenshots/14-overlay.png) **In-game overlay** (300 x 420) | ![Settings overlay](docs/screenshots/13-settings-overlay.png) **Settings > Overlay** |
 | ![Voice panel](docs/screenshots/15a-voice-panel-talking.png) **Group voice panel** (headless render) | ![Voice settings](docs/screenshots/15c-voice-settings-ptt.png) **Settings > Voice** (headless render) |
+| ![Stability](docs/screenshots/27-stability-health.png) **Stability: session health per game build** (headless render, sample data) | ![Ship usage](docs/screenshots/27b-stability-ships.png) **Stability: hours per ship** (headless render, sample data) |
 
 All 30 screenshots, with what each shows: [`docs/screenshots/index.md`](docs/screenshots/index.md).
 
@@ -177,6 +178,7 @@ sync) are in [`PICKUP.md`](PICKUP.md).
 | `crates/gc-app`, `gc-screen`, `gc-ui-kit` | App shell, screen interface, design kit |
 | `crates/gc-screens-*` | Screens: local, identity, social, places, fleets, files |
 | `crates/gc-insights`, `gc-ledger` | Deaths and shards; ledger and mining |
+| `crates/gc-stability` | Crashes and disconnects per game build, hours per ship (local only, no player ids) |
 | `crates/gc-overlay`, `gc-capture` | In-game overlay; screen capture |
 | `crates/gc-voice`, `gc-voice-rtc`, `gc-audio`, `gc-ptt`, `gc-screens-voice` | Group voice: session and settings, WebRTC (Web Real-Time Communication) mesh, microphone/speakers and Opus, push-to-talk keys, voice screens |
 | `crates/gc-update`, `gc-perf` | Updater; synthetic archive and speed test |
