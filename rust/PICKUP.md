@@ -3,8 +3,10 @@
 You are picking up the Rust rebuild of the GoonCitizen desktop app on the
 `rust-rebuild` branch of `Neorion/star-citizen-live`. Read this file, then
 [`README.md`](README.md) for the picture, then [`DECISIONS.md`](DECISIONS.md)
-before you change anything shared. State as of 2026-12-02, branch head
-`4edd6b1` plus the commit that added this file.
+before you change anything shared. State as of 2026-12-03: the
+`feature/passport` sync is merged (see "Bringing in upstream features"),
+and an independent review with options is in
+[`docs/review-2026-12-03/`](docs/review-2026-12-03/README.md).
 
 Labels used below: **verified** means a test or a run showed it;
 **inferred** means read from code or estimated, not run.
@@ -50,7 +52,8 @@ These rules are not optional:
 | 1 | Log parser, log follower, SQLite history, design kit | Done: reproduces the Electron app's history exactly on the golden files (verified) |
 | 2 | App window, every screen, overlay, capture, sidecar bridge, local web server, sidecar mode in the JS | Done: every screen ported including Passport, Fabric, map, deaths, ledger, fleets, files (verified by tests and 30 screenshots) |
 | 3 | Windows installer, updater, speed test, UI polish | Done, with open decisions below. Installer passes install, upgrade and uninstall on a Windows runner (verified, CI run 46882270439). Speed targets met on a Windows runner with a 4 GiB (gibibyte) archive (verified). Updater built, off, refuses every update until a real key exists (verified by test) |
-| Next | Sync to the newest upstream work; measure on Neo's PC | Waiting on Neo (below) |
+| Sync | Upstream `feature/passport` (Passport v2, Node 26.13.0) | Done 2026-12-03: sidecar identity routes, linked signers, group wallet, sealed files, installer and CI on Node 26 (verified locally on macOS: 581 Rust tests, 13 sidecar tests, self-check; Windows CI and the MSI test on Node 26 not yet seen) |
+| Next | Fix round from the review (findings 1 to 8); measure on Neo's PC | See `docs/review-2026-12-03/README.md` and the open decisions below |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
 and macOS on every push under `rust/`, plus the speed test, the Windows
@@ -82,11 +85,17 @@ gh api "repos/Neorion/star-citizen-live/actions/runs?branch=rust-rebuild&per_pag
 
 1. Install Rust with rustup (`https://rustup.rs`). The repo pins the stable
    channel in `rust/rust-toolchain.toml`; CI and earlier agents used 1.100.1.
-2. Install Node 24.15.0 (the exact version `package.json` asks for), for
-   example with a Node version manager. Ask Neo before installing anything.
-3. From the repository root: `npm ci --omit=dev`. This fetches the
-   `@fabric/*` packages from GitHub at their pinned commits (`.npmrc` sets
-   `allow-git=all` for that).
+2. Install Node 26.13.0 (the exact version `package.json` asks for), for
+   example with fnm, a Node version manager (`fnm install 26.13.0`). Ask Neo
+   before installing anything.
+3. From the repository root:
+   `PUPPETEER_SKIP_DOWNLOAD=1 ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --omit=dev --allow-git=all`.
+   This fetches the `@fabric/*` packages from GitHub at the commits the lock
+   file pins. The two skip settings stop npm downloading Chrome and Electron
+   while it prepares those packages; neither is needed by the sidecar, and
+   on Neo's Mac both downloads failed (root-owned caches, verified
+   2026-12-03). If `~/.npm` has root-owned folders, add
+   `--cache <some empty folder>`.
 4. Build and test:
 
 ```bash
@@ -121,7 +130,10 @@ Useful environment variables: `GC_DATA_DIR` (data folder, default
 `GC_SIDECAR_APP_DIR` (the JS tree), `GC_ASSETS_DIR` (web assets),
 `SC_FABRIC=0` (sidecar with the peer network off).
 
-macOS notes: the macOS CI job passes (verified). One `gc-core` test once
+macOS notes: never regenerate the golden files on a Mac. `/tmp` is a link
+to `/private/tmp` there and history session ids hash the real path, so
+every session id would change; `golden/gen.js` now refuses to run there
+(verified 2026-12-03). The macOS CI job passes (verified). One `gc-core` test once
 timed out on macOS only; a likely cause was fixed and it has passed since
 (details in `DECISIONS.md` item 13). The Windows installer and the
 PowerShell scripts can only be run on Windows or in CI.
@@ -188,7 +200,7 @@ How it works today (verified, the tool ran):
    report lists, run the gate, then merge into `rust-rebuild` only with
    Neo's ok.
 
-What the last runs found (2026-12-02):
+What the runs found:
 
 - **Upstream `master`** (last changed 2026-08-12) is **older** than our base
   (`feature/rsi`, 2026-10-13) and shares no git history with it. Syncing to
@@ -197,21 +209,27 @@ What the last runs found (2026-12-02):
   nothing newer to take from it yet. When `master` moves, the weekly
   `upstream-drift` workflow reports it, and the same tool handles it,
   because it works on trees, not shared history.
-- **Upstream `feature/passport`** (2026-11-20) builds on our base and can be
-  synced (verified). The parser is unchanged. The work, estimated at one to
-  two weeks with agents in parallel (inferred from the diff): one patch
-  conflict in `LiveRelay.js` (resolved by hand once, verified), port the
-  sidecar identity routes to Passport v2, new identity screens
-  (`PassportSignIn`, `LinkedSigners`), group wallet route changes, Node
-  26.13.0 in the installer and CI, and upstream's `package-lock.json` is out
-  of step so `npm ci` fails until it is regenerated. Full list:
-  `docs/upstream/feature-passport.md`.
+- **Upstream `feature/passport`** (`dfbe14d`, 2026-11-20) is **merged into
+  `rust-rebuild` (2026-12-03, Neo's yes)**. What it took, and what is left,
+  is in `docs/upstream/feature-passport.md` under "Outcome". In short:
+  - One patch conflict in `LiveRelay.js`, resolved by keeping only our
+    sidecar hook line.
+  - Sidecar identity routes ported to Passport v2. The same seed gives the
+    same pubkey as before, so existing key files keep working (verified).
+    `fabric://login` is gone upstream; websites reach the identity through
+    **linked signers**, now a Rust screen.
+  - Group wallet withdrawals (k-of-n, upstream `GroupWallets.js`), sealed
+    file tree, wording.
+  - Node 26.13.0 in the installer and CI. Upstream's lock file now installs
+  with `npm ci` (verified with npm 11.20 on Node 26).
+  - The parser is unchanged (verified: golden files identical).
 
 ## Open decisions (need Neo)
 
-1. **Sync to `feature/passport` now, or wait for `master`?** Asked, not yet
-   answered. Recommended: sync to passport, since Neo asked to include
-   Passport and its newest version lives there.
+Each has options and a recommendation in
+`docs/review-2026-12-03/README.md`. (Decision 1, the passport sync, was
+taken on 2026-12-03: yes.)
+
 2. **Baseline on his slow PC.** Run `tools/measure-electron.ps1`, then
    `tools/measure-rust.ps1 -ElectronResults <file>` on his Windows gaming PC
    to compare the two apps there. Read-only; he runs them.
@@ -220,16 +238,40 @@ What the last runs found (2026-12-02):
    the screenshots (`DECISIONS.md` item 10). Signing in from the contracts
    screen needs his nod on the shape (item 12).
 4. **Fabric package pins.** Confirm with Eric, the upstream author, that the
-   pinned `@fabric/*` commits stay fetchable (item 7). Neo asks; agents do
-   not contact upstream.
+   pinned `@fabric/*` commits stay fetchable (item 7). More pressing since
+   passport: `package.json` names branches (`feature/testnet5`,
+   `feature/passport`); only the lock file pins commits. Neo asks; agents
+   do not contact upstream.
 5. **Release signing key and where releases go** (item 15): who holds the
    private key, and whether to publish on the fork's GitHub Releases.
    Nothing is published until he decides.
 6. **Beside Electron or instead of it** (item 4), and the sidecar's inbound
    Fabric connections (item 6).
+7. **Privacy in old branches.** The fork is public, and its `master` history
+   and two feature branches hold player handles, ids that may be real and an
+   IP address (review, backlog report). Leave, rewrite history (destructive)
+   or make the fork private.
 
 ## Known gaps and next steps
 
+- Passport follow-ups (2026-12-03, not done):
+  - `Action::Unlock` carries only the xprv; account and network do not yet
+    reach the sidecar unlock (gc-bridge is ready; gc-screen and gc-app need
+    a small change). No effect today: the app only makes account 0 keys
+    (inferred).
+  - Upstream Electron's new `FabricAccountVault` identity files cannot be
+    imported; the import says to restore from the seed phrase. Reading
+    them needs a sidecar route, since Rust must not reimplement Fabric.
+  - The Wallet tab's group rows still use the old group panel; the group
+    page has the new withdrawal panel (`gc_screens_social::group_wallet`).
+  - Settings still writes `fabricShareEncoding`, which upstream removed.
+  - Invitation QR code and per-app account-sync rows are not ported.
+  - Group withdrawal signing (`POST …/withdrawals/:id/signatures`) is
+    still forwarded from the web port, as upstream serves it on loopback;
+    review it with finding 4 of the review.
+  - The sync report's "removed route" rows for group withdrawals and RSI
+    citizens were false alarms (both still exist, verified by reading and
+    by running `rsiService`).
 - Fixed 2026-12-02: detail pages no longer show two Back buttons. A page
   that draws its own Back (profile, map location, contract, group, My logs)
   says so with `Screen::draws_back`, and the shell then skips its generic
@@ -247,8 +289,9 @@ What the last runs found (2026-12-02):
   differences from the JS, recorded as items 8 and 9.
 - Map is hidden when the sidecar is off (it needs the sidecar's data).
 
-Suggested order once Neo answers: passport sync (if yes), then the release
-key setup. WiX 6 can go any time; it needs only the CI runner.
+Suggested order: watch the first CI run on Node 26 (MSI test); then the
+review's fix round (findings 1 to 8, about a week); then the decisions Neo
+takes. WiX 6 can go any time; it needs only the CI runner.
 
 ## Where the history is
 

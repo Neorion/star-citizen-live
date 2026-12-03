@@ -4,6 +4,24 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-03 Sync to upstream `feature/passport`** (Neo: "yes bring in
+  passport sync from feature/passport"). Merged into `rust-rebuild` after
+  the full gate passed on macOS (581 Rust tests, 13 sidecar tests, lint,
+  format, patch check, app self-check; verified). Choices made in the port,
+  each reversible:
+  - `fabric-login/open` and `/resolve` removed from the sidecar: upstream
+    retired `fabric://login`; websites reach the identity through linked
+    signers (`delegation` routes), now a Rust screen.
+  - gc-server refuses delegation writes from its web port (they act as the
+    unlocked identity); the Rust UI reaches the sidecar directly. The web
+    dashboard therefore cannot approve linked-signer requests.
+  - Group withdrawals follow upstream: the typed form is the only
+    confirmation (the old Rust confirm step is gone); nothing is broadcast
+    until k signers sign.
+  - The root `README.md` is fork-owned (sync keeps ours) and describes the
+    Rust app.
+  - `golden/gen.js` refuses to run where `/tmp` is a symlink (macOS).
+
 - **2026-12-02 How upstream features flow in** (Neo: "This will need to
   consume features from upstream from the master branch. We must ensure
   that's possible even if it requires rework before it can work with the

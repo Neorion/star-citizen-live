@@ -288,15 +288,8 @@
     },
     "DocumentExchange.js": {
       "crate": "gc-screens-files",
-      "module": "src/files_tab.rs",
+      "module": "src/files_tab.rs, src/sealed.rs",
       "screen": "files tab",
-      "class": "F",
-      "status": "ported"
-    },
-    "FabricLoginModal.js": {
-      "crate": "gc-screens-identity",
-      "module": "src/identity.rs",
-      "screen": "fabric:// sign-in prompt",
       "class": "F",
       "status": "ported"
     },
@@ -337,7 +330,7 @@
     },
     "GroupBitcoinPanel.js": {
       "crate": "gc-screens-social",
-      "module": "src/group_detail.rs",
+      "module": "src/group_wallet.rs, src/group_detail.rs",
       "screen": "group page wallet",
       "class": "F",
       "status": "ported"
@@ -413,13 +406,6 @@
       "module": "src/library.rs",
       "screen": "library",
       "class": "L",
-      "status": "ported"
-    },
-    "LinkedDevices.js": {
-      "crate": "gc-screens-identity",
-      "module": "src/identity.rs, src/settings.rs",
-      "screen": "account devices",
-      "class": "F",
       "status": "ported"
     },
     "LocalGroups.js": {
@@ -632,6 +618,20 @@
       "class": "F",
       "status": "not-ported",
       "note": "Served to the browser dashboard; no native page (inferred)."
+    },
+    "LinkedSigners.js": {
+      "crate": "gc-screens-identity",
+      "module": "src/signers.rs, src/notifications.rs, src/settings.rs",
+      "screen": "account linked signers",
+      "class": "F",
+      "status": "ported"
+    },
+    "PassportSignIn.js": {
+      "crate": "-",
+      "module": "-",
+      "screen": "browser-only sign-in; renders nothing in the desktop app",
+      "class": "F",
+      "status": "not needed"
     }
   },
   "rust_native_routes": {

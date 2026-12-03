@@ -7,8 +7,8 @@ reader, the history store, the local web server and the whole user interface
 (UI) are written in Rust, with the window drawn by egui (a Rust UI library).
 The Fabric peer network and Passport identity features keep running on the
 app's own JavaScript (JS), started as a small background program (a
-"sidecar") that the Rust app controls. The Electron app beside this folder is
-unchanged.
+"sidecar") that the Rust app controls. The JS beside this folder is upstream
+GoonCitizen's (currently `feature/passport`) plus five small fork patches.
 
 It lives on the `rust-rebuild` branch of the fork
 `Neorion/star-citizen-live`. Nothing from here goes to the upstream
@@ -120,11 +120,11 @@ All 30 screenshots, with what each shows: [`docs/screenshots/index.md`](docs/scr
 ## Build and run
 
 You need Rust (install with [rustup](https://rustup.rs)) and, for the Fabric
-and Passport features, Node 24.15.0 (the version `package.json` asks for).
+and Passport features, Node 26.13.0 (the version `package.json` asks for).
 
 ```bash
 # from the repository root: the JS the sidecar runs
-npm ci --omit=dev
+PUPPETEER_SKIP_DOWNLOAD=1 ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --omit=dev --allow-git=all
 
 cd rust
 cargo test --workspace     # every test
@@ -153,10 +153,11 @@ sync) are in [`PICKUP.md`](PICKUP.md).
 ## Windows installer and updates
 
 - **Installer:** a per-user Microsoft Installer package (MSI) built with
-  WiX (Windows Installer XML) 5. It bundles the official Node 24.15.0 and the
+  WiX (Windows Installer XML) 5. It bundles the official Node 26.13.0 and the
   app's JS. A CI (continuous integration) test installs it, upgrades over an
   older version, runs the self-check (Node, `@fabric` packages, sidecar
-  health) and uninstalls it; it passes (verified). It is built on every push
+  health) and uninstalls it; it passed with Node 24.15.0 (verified) and runs
+  again with 26.13.0 on the next push. It is built on every push
   as a workflow download, not published.
 - **Updates:** built in and off by default. They install only an MSI signed
   with the app's release key, and today's key is a placeholder, so every
