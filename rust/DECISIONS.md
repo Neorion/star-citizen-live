@@ -725,3 +725,11 @@ Newest first. "Open" items wait for Neo.
     in VAD mode publishes speaking even while muted: the Rust side never
     shows a muted operator as speaking. Verified by
     `gc-voice/tests/gate.rs`.
+  - Roster (2026-12-03): `gc_voice::roster` reads the `GroupVoice`
+    snapshot (`groupVoice.js` `snapshot` + `settings`), leniently (bad
+    member rows dropped, missing fields defaulted), and the drained
+    signals (rows with no sender or an unknown signal type skipped).
+    `diff_roster` is Electron `syncMembers`: add unlinked remote members
+    with `should_offer`, remove linked peers that left. A member row
+    without `webrtcPeerId` gets one from its pubkey (Electron would skip
+    it). Verified by `gc-voice/tests/roster.rs`.

@@ -11,6 +11,7 @@
 
 pub mod api;
 pub mod gate;
+pub mod roster;
 pub mod settings;
 
 pub use api::*;
