@@ -18,9 +18,11 @@ pub mod self_check;
 pub mod server_feeds;
 pub mod settings;
 pub mod shell;
+pub mod tray;
 
 pub use server_feeds::ServerFeeds;
 pub use shell::{AppEvent, HostCmd, Shell, ShellParts, SidecarPhase};
+pub use tray::TrayCmd;
 
 use gc_core::Observers;
 use gc_screen::Registry;
@@ -58,12 +60,23 @@ pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers, ServerFeeds
     (r, obs, feeds)
 }
 
-/// The eframe app: one shell, drawn into the root viewport.
+/// The eframe app: one shell, drawn into the root viewport, and the tray
+/// icon where there is one.
 pub struct App {
     pub shell: Shell,
+    pub tray: Option<tray::Tray>,
 }
 
 impl eframe::App for App {
+    /// Runs before each frame, and alone while the window is hidden to the
+    /// tray (eframe then runs no ui pass): tray commands, the close button.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.shell.logic(ctx);
+        if let Some(t) = &self.tray {
+            t.set_overlay(self.shell.overlay_enabled());
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.shell.ui(ui);
     }

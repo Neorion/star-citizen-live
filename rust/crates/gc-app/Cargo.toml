@@ -44,6 +44,10 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # Desktop notifications; Linux uses a no-op (it would pull a second zbus).
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 notify-rust = "4"
+# System tray icon and its menu (hide to tray on close). Not on Linux: there
+# it needs GTK and appindicator, and closing the window quits instead.
+tray-icon = { version = "0.28", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Process CPU, memory and read counters for the measurement mode (`perf`).
 [target.'cfg(windows)'.dependencies]

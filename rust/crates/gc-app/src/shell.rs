@@ -8,6 +8,7 @@
 
 use crate::overlay_view::{overlay_id, SharedOverlay};
 use crate::settings::AppSettings;
+use crate::tray::TrayCmd;
 use egui::{Align, Layout, RichText, Ui};
 use gc_model::{BusMessage, Counts, LocalApi};
 use gc_overlay::{OverlayAction, OverlayPlacement};
@@ -296,6 +297,15 @@ pub struct Shell {
     update_installing: bool,
     update_close_sent: bool,
     update_feed_edit: String,
+
+    /// Commands from the tray icon; `None` when there is no tray (Linux, or
+    /// it failed to start), and closing the window then quits.
+    tray: Option<Receiver<TrayCmd>>,
+    /// Hidden to the tray: no screens draw until it shows again.
+    hidden: bool,
+    /// The window is closing for real (tray Quit, a quitting close, an
+    /// update install): a close request is no longer turned into a hide.
+    quitting: bool,
 }
 
 impl Shell {
@@ -373,6 +383,126 @@ impl Shell {
             update_installing: false,
             update_close_sent: false,
             update_feed_edit,
+            tray: None,
+            hidden: false,
+            quitting: false,
+        }
+    }
+
+    // ----- tray and window lifetime -----
+
+    /// A tray icon exists: its commands arrive on `rx`, and closing the
+    /// window hides it (unless "Closing the window quits the app" is on).
+    pub fn attach_tray(&mut self, rx: Receiver<TrayCmd>) {
+        self.tray = Some(rx);
+    }
+    pub fn has_tray(&self) -> bool {
+        self.tray.is_some()
+    }
+    /// Hidden to the tray.
+    pub fn window_hidden(&self) -> bool {
+        self.hidden
+    }
+    /// The window is closing for real.
+    pub fn quitting(&self) -> bool {
+        self.quitting
+    }
+    /// The in-game overlay setting (the tray's check item follows it).
+    pub fn overlay_enabled(&self) -> bool {
+        self.settings.overlay.enabled
+    }
+
+    /// eframe's `App::logic`: runs before each frame and, while the window
+    /// is hidden, alone whenever something wakes it. Handles the tray's
+    /// commands and the close button, and keeps taking events while hidden
+    /// so they do not pile up.
+    pub fn logic(&mut self, ctx: &egui::Context) {
+        let cmds: Vec<TrayCmd> = self
+            .tray
+            .as_ref()
+            .map(|rx| rx.try_iter().collect())
+            .unwrap_or_default();
+        for c in cmds {
+            self.tray_cmd(ctx, c);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
+            if self.tray.is_some() && !self.settings.quit_on_close {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.hide_window(ctx);
+            } else {
+                self.quitting = true;
+            }
+        }
+        if self.hidden {
+            self.drain_events();
+        }
+    }
+
+    fn tray_cmd(&mut self, ctx: &egui::Context, cmd: TrayCmd) {
+        match cmd {
+            TrayCmd::Show => self.show_window(ctx),
+            TrayCmd::Toggle => {
+                let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+                if self.hidden || minimized {
+                    self.show_window(ctx);
+                } else {
+                    self.hide_window(ctx);
+                }
+            }
+            TrayCmd::ToggleOverlay => {
+                self.settings.overlay.enabled = !self.settings.overlay.enabled;
+                if !self.settings.overlay.enabled && self.overlay_interactive {
+                    self.set_overlay_interactive(ctx, false);
+                }
+                self.save_settings();
+                ctx.request_repaint();
+            }
+            TrayCmd::Quit => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    fn hide_window(&mut self, ctx: &egui::Context) {
+        self.hidden = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+
+    fn show_window(&mut self, ctx: &egui::Context) {
+        self.hidden = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
+    /// A frame while hidden (eframe still runs the ui on Windows when woken,
+    /// and while the overlay shows): no screens, toasts or pollers, so
+    /// nothing asks for more frames; only events, the overlay and saving.
+    fn hidden_frame(&mut self, ctx: &egui::Context) {
+        self.drain_events();
+        self.st.gates = self.compute_gates();
+        self.handle_overlay(ctx);
+        self.process_actions(ctx);
+        self.close_for_update(ctx);
+        if self.st.prefs.take_dirty() {
+            let _ = self
+                .host
+                .send(HostCmd::SavePrefs(self.st.prefs.map().clone()));
+        }
+    }
+
+    /// The host armed the update installer: close the window for real.
+    fn close_for_update(&mut self, ctx: &egui::Context) {
+        if self.update_installing && !self.update_close_sent {
+            // The app starts the installer after its services stop.
+            self.update_close_sent = true;
+            self.quitting = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
@@ -855,6 +985,10 @@ impl Shell {
             ctx.request_repaint();
             return;
         }
+        if self.hidden {
+            self.hidden_frame(&ctx);
+            return;
+        }
         let now = Instant::now();
         self.drain_events();
         self.st.gates = self.compute_gates();
@@ -888,11 +1022,7 @@ impl Shell {
         self.toasts.show(&ctx);
         self.handle_overlay(&ctx);
         self.process_actions(&ctx);
-        if self.update_installing && !self.update_close_sent {
-            // The app starts the installer after its services stop.
-            self.update_close_sent = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+        self.close_for_update(&ctx);
         if self.st.prefs.take_dirty() {
             let _ = self
                 .host
@@ -1273,6 +1403,22 @@ impl Shell {
                 .small()
                 .color(theme::DIM),
         );
+        if self.tray.is_some() {
+            changed |= ui
+                .checkbox(
+                    &mut self.settings.quit_on_close,
+                    "Closing the window quits the app",
+                )
+                .changed();
+            ui.label(
+                RichText::new(
+                    "Off: closing hides the window to the tray icon, and the log feed, \
+                     overlay, presence and chat keep running. Quit from the tray menu.",
+                )
+                .small()
+                .color(theme::DIM),
+            );
+        }
         if changed {
             self.save_settings();
         }

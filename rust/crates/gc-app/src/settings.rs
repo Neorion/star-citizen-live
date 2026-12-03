@@ -129,6 +129,9 @@ pub struct AppSettings {
     /// Local web server port (the Electron app uses 3041 too; we fall back).
     pub server_port: u16,
     pub updates: UpdateSettings,
+    /// Closing the window quits the app instead of hiding it to the tray
+    /// (Electron hides; off by default). Only offered where there is a tray.
+    pub quit_on_close: bool,
 }
 
 impl Default for AppSettings {
@@ -144,6 +147,7 @@ impl Default for AppSettings {
             sidecar: true,
             server_port: gc_server::DEFAULT_PORT,
             updates: UpdateSettings::default(),
+            quit_on_close: false,
         }
     }
 }
@@ -291,6 +295,7 @@ mod tests {
         assert_eq!(AppSettings::load(dir.path()), AppSettings::default());
         assert!(!AppSettings::default().start_with_windows);
         assert!(!AppSettings::default().snapshots.enabled);
+        assert!(!AppSettings::default().quit_on_close, "close hides to tray");
         assert!(
             !AppSettings::default().updates.enabled,
             "updates are opt-in"

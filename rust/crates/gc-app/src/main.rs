@@ -78,7 +78,8 @@ fn main() -> eframe::Result {
             cfg.feeds = Some(feeds);
             let (rt, started) = Runtime::start(cfg, waker)?;
             *slot_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(rt);
-            let shell = Shell::new(ShellParts {
+            let overlay_on = app_settings.overlay.enabled;
+            let mut shell = Shell::new(ShellParts {
                 registry,
                 local: started.local,
                 remote: started.remote,
@@ -90,7 +91,23 @@ fn main() -> eframe::Result {
                 sidecar: started.sidecar,
                 overlay: Some(started.overlay),
             });
-            Ok(Box::new(App { shell }))
+            // Hide to tray where there is one; without it closing quits.
+            let tray = if gc_app::tray::SUPPORTED {
+                let (tx, rx) = mpsc::channel();
+                match gc_app::tray::Tray::new(&cc.egui_ctx, tx, overlay_on) {
+                    Ok(t) => {
+                        shell.attach_tray(rx);
+                        Some(t)
+                    }
+                    Err(e) => {
+                        eprintln!("gc-app: no tray icon ({e}); closing the window quits");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            Ok(Box::new(App { shell, tray }))
         }),
     );
 

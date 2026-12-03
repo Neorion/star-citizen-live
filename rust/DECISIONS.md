@@ -608,3 +608,30 @@ Newest first. "Open" items wait for Neo.
   (failed before: an unknown route was forwarded) and the proxy unit tests;
   gc-server's other tests now use allowed paths (the `/ledger` fallthrough
   without features answers 404 instead of 503).
+
+## Parity round (2026-12-03): group overlay, tray, auto-lock
+
+- Tray and auto-lock (feat-tray):
+  - Tray (2026-12-03, gc-app): a system tray icon with hide to tray, ported
+    from Electron's `createTray` and close handler (`main.js`). Tooltip
+    "GoonCitizen", a click toggles the window, a double click shows it, menu
+    Show GoonCitizen, Overlay (check item, follows Settings > Overlay), Quit.
+    Closing the window hides it by default; Settings > General "Closing the
+    window quits the app" turns that off. Quit closes the window for real,
+    so services and the sidecar stop as before. No open-at-login entry is
+    added. Crate: `tray-icon` 0.28 (Tauri's, same author as `muda`), on
+    Windows and macOS only. Linux has no tray: it would need GTK and
+    appindicator (CI apt packages and a GTK loop on its own thread) for a
+    platform the game does not run on, so there closing quits and the
+    setting is hidden; the same applies if the icon fails to start. Hidden
+    window: the shell draws no screens, toasts or pollers, so nothing asks
+    for frames; events are still drained (verified by
+    `hidden_window_draws_nothing_and_stays_idle`). eframe 0.36.2 runs the ui
+    of a hidden window only when something requests a repaint, at most
+    every 100 ms (read in its `native/run.rs`; inferred, not measured on a
+    real hidden window). Limits (inferred): on macOS eframe runs only
+    `App::logic` for a hidden window, so turning the overlay on from the
+    tray while hidden shows it when the window next shows; the Dock icon
+    stays (Electron hides it). Verified by `gc-app/tests/tray.rs`; the tray
+    code was compiled and linted for Windows and macOS targets in a scratch
+    crate (the full app needs a C compiler for those targets).
