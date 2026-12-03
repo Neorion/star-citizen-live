@@ -3,7 +3,8 @@
 The non-Rust part of this branch is exactly the upstream tree named
 below, plus the fork's JS sidecar patch series
 (`rust/tools/upstream-sync/patches/`). The Rust tree (`rust/`) and the
-fork's workflows (`rust.yml`, `upstream-drift.yml`) are fork-only. `sync.py`
+fork's workflows (`rust.yml`, `upstream-drift.yml`) and the root `README.md`
+are fork-only. `sync.py`
 reads this file to diff the next upstream ref against this base. Written
 by the tool; edit only the prose, never the block.
 
