@@ -647,3 +647,9 @@ Newest first. "Open" items wait for Neo.
     `overlay_view_round_trips_and_defaults_to_stats` (all failed before).
     Not run against a real sidecar with a real group (inferred to work
     from the route's code in `LiveRelay.getPrimaryGroupOverlay`).
+  - 2026-12-03, docs: three headless pictures of the new views
+    (`docs/screenshots/14b`, `14c`, `14d`), rendered by a feature-gated
+    test (`cargo test -p gc-overlay --features snapshots`, same approach as
+    gc-ui-kit's) with placeholder names over a dark stand-in for the game.
+    Off by default, so CI's `cargo test` is unchanged. Not a real window
+    over a game (verified render; look in a game inferred).
