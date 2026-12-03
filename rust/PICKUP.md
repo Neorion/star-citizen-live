@@ -56,7 +56,8 @@ These rules are not optional:
 | Sync | Upstream `feature/passport` (Passport v2, Node 26.13.0) | Done 2026-12-03: sidecar identity routes, linked signers, group wallet, sealed files, installer and CI on Node 26 (verified locally on macOS: 581 Rust tests, 13 sidecar tests, self-check; Windows CI and the MSI install test on Node 26 passed too, CI run 47008581836 on `c11ab59`, verified) |
 | Fixes | Review findings 1 to 8 | Done 2026-12-03, merged at `3f1bc27`: every fix has a test that failed before it (verified); CI run 47037113073 passed every job on Windows, Linux and macOS, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 628 and 522 ms, 57 MB, idle CPU 0.03 %) (verified). See "Review fix round" below |
 | Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
-| Next | The review's low findings 9 to 17; group voice and push-to-talk; features from other branches (stability tracking first) | Neo tried the fixed build on SNOWFLAKE on 2026-12-03 and said performance is great (his words; the measurement scripts' numbers were not shared) |
+| Voice | Group voice and push-to-talk | Built 2026-12-03 and merged at `6d03264`: two app copies talk over a real WebRTC mesh with fake audio devices, push-to-talk gates the sound, idle cost unchanged (verified by tests and the speed test); CI run 47073522274 passed the Windows and Linux tests, the MSI install and self-check and both speed tests (Windows 4 GiB: launch to live feed 562 and 551 ms, 55 to 62 MB, idle CPU 0.02 %) (verified); GitHub never started its macOS job (no runner), so macOS was checked on the next run: MAC_PENDING. Real microphones, speakers, Electron/Chrome peers and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
+| Next | Try voice on SNOWFLAKE with a second machine or an Electron user; the review's low findings 9 to 17; features from other branches (stability tracking first) | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
 and macOS on every push under `rust/`, plus the speed test, the Windows
@@ -292,6 +293,46 @@ feature are in `DECISIONS.md` under "Parity round (2026-12-03)". CI run
   counts from unlock or the last signing use; Rust counts from unlock or the
   last key, click, scroll or touch in the app (mouse movement doesn't
   count) and may lock up to 10 s early. Tests verified.
+
+## Voice round (2026-12-03)
+
+Neo asked for the biggest backlog item, group voice and push-to-talk,
+built in parallel pieces and stopped around 9 AM Alaska time. Design notes
+per crate are in `DECISIONS.md` under "Voice round (2026-12-03)".
+
+How it works: the Node sidecar keeps doing what it did for Electron
+(presence, and relaying SDP (Session Description Protocol) offers/answers
+and ICE (Interactive Connectivity Establishment) candidates through the
+Fabric Hub). The Rust app replaces the Electron renderer's part: the
+WebRTC (Web Real-Time Communication) mesh, microphone and speakers, Opus
+audio, voice activity detection and push-to-talk. Signal shapes and the
+"who offers" rule match the renderer, so mixed rooms should work
+(inferred, not yet tried with a real Electron peer).
+
+| Crate | What it does | State |
+|---|---|---|
+| `gc-voice` | Shared contract (`api.rs`), settings (saved with `PUT /settings/voice`, same as Electron), talk gate, roster, sidecar client, `VoiceSession` | Tests pass (verified); 25 session flows against a fake sidecar |
+| `gc-voice-rtc` | WebRTC mesh on str0m 0.26 (`rust-crypto`; builds aws-lc, prebuilt NASM on Windows), one UDP socket, thread only while a peer exists | Loopback 2- and 3-peer tests pass (verified); real Chrome/Electron peer and STUN through a real NAT not tried (inferred); Chrome's mDNS `.local` candidates are skipped |
+| `gc-audio` | cpal devices, own resampler, Opus 0.4 (libopus built with cmake, static), jitter buffer, mixer, per-peer volume 0 to 2 | 40 tests on a fake backend pass (verified); real devices not tried (inferred) |
+| `gc-ptt` | Push-to-talk read in-process from OS key state every 20 ms, only while joined in push-to-talk mode; does not swallow the key. Windows `GetAsyncKeyState`, macOS `CGEventSourceKeyState` (asks for Input Monitoring once, on first use), Linux X11; falls back to in-window keys | Logic tests pass; X11 path passed under Xvfb (verified); Windows and macOS key reading not tried on a real keyboard (inferred) |
+| `gc-screens-voice` | Join/Leave button, active voice panel, voice settings panel | Widget tests and headless screenshots 15a to 15g (verified) |
+| `gc-app` | `VoiceRuntime` thread (ticks 20 ms only while joined, sleeps otherwise), wiring, quit leaves the room | End-to-end test `two_sessions_talk_over_a_loopback_mesh_with_push_to_talk` and runtime tests pass (verified); speed test idle CPU 0.01 %, memory about 63 to 66 MB (verified, local release build) |
+
+Where a user finds it: Groups tab, open a group, "Join voice" above the
+group page; while joined, a voice panel on the right; Settings > Voice for
+talk mode, push-to-talk key, sensitivity with a live meter, and devices;
+the overlay's voice line follows the call.
+
+Known gaps for the next agent:
+- Changing a device applies on the next join, not mid-call.
+- No microphone test while out of voice.
+- Per-peer volume is not saved between sessions.
+- A group opened by its slug can show "Join" for a room you are already in.
+- `gc_voice::settings::PttBind` and `gc_ptt::PttBind` are two types for the
+  same Electron shape, converted through JSON; unify them.
+- Speaking is re-published every 600 ms while talking (Electron publishes
+  once per press); the session leaves the room if the microphone or mesh
+  can't start (Electron stays joined, silent).
 
 ## Open decisions (need Neo)
 

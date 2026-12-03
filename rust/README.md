@@ -32,7 +32,9 @@ measured there):
   helper and polls the keyboard every 40 ms for as long as it runs.
 
 The Rust app reads only new log lines, keeps history in a small database
-(SQLite) that it updates line by line, and does no scanning or polling.
+(SQLite) that it updates line by line, and does no scanning. It reads the
+push-to-talk key in-process, only while you are in a voice call in
+push-to-talk mode.
 
 ## Results so far
 
@@ -114,6 +116,7 @@ throwaway demo identity.
 | ![Onboarding](docs/screenshots/01b-onboarding-fabric-on.png) **First run**: create or import an identity | ![Unlock](docs/screenshots/24-identity-locked-unlock.png) **Unlock** at launch |
 | ![Network peers](docs/screenshots/22-network-peers.png) **Network > Peers** | ![Settings](docs/screenshots/23-settings-identity.png) **Settings > Identity and presence** |
 | ![Overlay](docs/screenshots/14-overlay.png) **In-game overlay** (300 x 420) | ![Settings overlay](docs/screenshots/13-settings-overlay.png) **Settings > Overlay** |
+| ![Voice panel](docs/screenshots/15a-voice-panel-talking.png) **Group voice panel** (headless render) | ![Voice settings](docs/screenshots/15c-voice-settings-ptt.png) **Settings > Voice** (headless render) |
 
 All 30 screenshots, with what each shows: [`docs/screenshots/index.md`](docs/screenshots/index.md).
 
@@ -175,6 +178,7 @@ sync) are in [`PICKUP.md`](PICKUP.md).
 | `crates/gc-screens-*` | Screens: local, identity, social, places, fleets, files |
 | `crates/gc-insights`, `gc-ledger` | Deaths and shards; ledger and mining |
 | `crates/gc-overlay`, `gc-capture` | In-game overlay; screen capture |
+| `crates/gc-voice`, `gc-voice-rtc`, `gc-audio`, `gc-ptt`, `gc-screens-voice` | Group voice: session and settings, WebRTC (Web Real-Time Communication) mesh, microphone/speakers and Opus, push-to-talk keys, voice screens |
 | `crates/gc-update`, `gc-perf` | Updater; synthetic archive and speed test |
 | `golden/` | Sample logs and what the Electron app's JS produces from them; the Rust port must match |
 | `docs/port-specs/` | What each part of the JS does, for the agents that port it |
