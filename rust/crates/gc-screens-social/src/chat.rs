@@ -650,16 +650,16 @@ impl Screen for ChatScreen {
             self.messages.refresh();
         }
         let now = cx.now;
-        util::tick(ui, &mut self.channels, cx.remote, now, CHAT_EVERY);
-        if self.messages.tick(cx.remote, now) {
+        util::tick(ui, &mut self.channels, cx.remote, now);
+        if self.messages.tick(ui.ctx(), cx.remote, now) {
             self.pin_override.clear();
         }
         if let Some(ins) = self.insight.as_mut() {
-            ins.tick(cx.remote, now);
+            ins.tick(ui.ctx(), cx.remote, now);
         }
-        self.discord.tick(cx.remote, now);
-        self.groups.tick(cx.remote, now);
-        self.settings.tick(cx.remote, now);
+        self.discord.tick(ui.ctx(), cx.remote, now);
+        self.groups.tick(ui.ctx(), cx.remote, now);
+        self.settings.tick(ui.ctx(), cx.remote, now);
         self.finish();
 
         let rows = self.rows();

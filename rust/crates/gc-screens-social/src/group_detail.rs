@@ -175,7 +175,7 @@ impl GroupDetail {
             self.refresh_all();
         }
         let now = cx.now;
-        util::tick(ui, &mut self.group, cx.remote, now, GROUP_EVERY);
+        util::tick(ui, &mut self.group, cx.remote, now);
         self.sync_children();
         for p in [
             &mut self.proposals,
@@ -185,7 +185,7 @@ impl GroupDetail {
         .into_iter()
         .flatten()
         {
-            p.tick(cx.remote, now);
+            p.tick(ui.ctx(), cx.remote, now);
         }
         self.finish(ui);
         let wallet_id = self
@@ -200,7 +200,7 @@ impl GroupDetail {
             .cloned();
         if self
             .vault
-            .tick(cx, &wallet_id, wallet_now.as_ref(), GROUP_EVERY)
+            .tick(ui.ctx(), cx, &wallet_id, wallet_now.as_ref(), GROUP_EVERY)
         {
             if let Some(w) = &mut self.wallet {
                 w.refresh();

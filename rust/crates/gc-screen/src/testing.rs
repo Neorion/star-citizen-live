@@ -226,12 +226,51 @@ mod tests {
         f.on("GET /x", 200, serde_json::json!(1));
         let r = f.remote();
         let mut p = crate::Poller::new("/x", Duration::from_secs(60));
+        let ctx = egui::Context::default();
         let t0 = Instant::now();
-        p.tick(&r, t0);
+        p.tick(&ctx, &r, t0);
         std::thread::sleep(Duration::from_millis(200));
-        assert!(p.tick(&r, t0 + Duration::from_millis(200)));
+        assert!(p.tick(&ctx, &r, t0 + Duration::from_millis(200)));
         assert_eq!(p.value(), Some(&serde_json::json!(1)));
-        p.tick(&r, t0 + Duration::from_secs(1));
+        p.tick(&ctx, &r, t0 + Duration::from_secs(1));
         assert_eq!(f.requests().len(), 1);
+    }
+
+    /// Repaint delay egui asks for after one pass that runs `f`.
+    fn delay_after(ctx: &egui::Context, f: impl FnMut(&mut egui::Ui)) -> Duration {
+        let mut out = ctx.run_ui(egui::RawInput::default(), f);
+        out.textures_delta.clear();
+        out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    }
+
+    /// Review finding 7: a shown poller schedules the redraw at which it
+    /// is next due, so it refreshes while nobody touches the window, and
+    /// never sooner than its interval.
+    #[test]
+    fn poller_schedules_its_next_redraw() {
+        let f = FakeTransport::new();
+        f.on("GET /x", 200, serde_json::json!(1));
+        let r = f.remote();
+        let every = Duration::from_secs(10);
+        let mut p = crate::Poller::new("/x", every);
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            delay_after(&ctx, |_| {});
+        }
+        let t0 = Instant::now();
+        delay_after(&ctx, |ui| {
+            p.tick(ui.ctx(), &r, t0);
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let t1 = t0 + Duration::from_millis(200);
+        let d = delay_after(&ctx, |ui| {
+            assert!(p.tick(ui.ctx(), &r, t1), "answer collected");
+        });
+        assert!(d <= every, "next redraw scheduled, got {d:?}");
+        assert!(d >= every - Duration::from_secs(1), "not sooner: {d:?}");
+
+        // Nothing drew the poller: no redraw of its own is asked for.
+        let d = delay_after(&ctx, |_| {});
+        assert_eq!(d, Duration::MAX, "idle without a shown poller");
     }
 }

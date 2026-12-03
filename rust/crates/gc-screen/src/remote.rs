@@ -213,8 +213,15 @@ impl Pending {
     }
 }
 
+/// Shortest wait a [`Poller`] schedules a redraw for, whatever its interval.
+const MIN_WAKE: Duration = Duration::from_millis(250);
+
 /// Re-fetches one GET route every `every` while it is being shown, and
 /// keeps the last good answer. Call [`Poller::tick`] from `show` only.
+///
+/// Each tick schedules one redraw for when the poller is next due, so a
+/// shown screen keeps refreshing while nobody touches the window; once the
+/// screen is no longer drawn, nothing more is scheduled.
 pub struct Poller {
     path: String,
     every: Duration,
@@ -252,9 +259,11 @@ impl Poller {
         self.last_sent = None;
     }
 
-    /// Send when due, collect the answer if it arrived. Returns true when a
-    /// new answer (good or bad) came in on this tick.
-    pub fn tick(&mut self, remote: &Remote, now: Instant) -> bool {
+    /// Send when due, collect the answer if it arrived, and schedule a
+    /// redraw for when the next fetch is due (the answer itself wakes the
+    /// window through [`Remote::set_repaint`]). Returns true when a new
+    /// answer (good or bad) came in on this tick.
+    pub fn tick(&mut self, ctx: &egui::Context, remote: &Remote, now: Instant) -> bool {
         let mut changed = false;
         if let Some(p) = self.inflight.as_mut() {
             if let Some(r) = p.take() {
@@ -277,6 +286,13 @@ impl Poller {
             self.inflight = Some(remote.get(&self.path));
             self.last_sent = Some(now);
         }
+        // While a request is out its answer wakes the window; a redraw one
+        // interval on is only a fallback. egui keeps the soonest request.
+        let wait = match (&self.inflight, self.last_sent) {
+            (None, Some(t)) => self.every.saturating_sub(now.saturating_duration_since(t)),
+            _ => self.every,
+        };
+        ctx.request_repaint_after(wait.max(MIN_WAKE));
         changed
     }
 

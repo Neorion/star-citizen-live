@@ -428,10 +428,10 @@ impl Screen for SettingsSection {
     }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         if self.kind != Kind::Identity {
-            self.settings.tick(cx.remote, cx.now);
+            self.settings.tick(ui.ctx(), cx.remote, cx.now);
         }
         if let Some(p) = self.sync.as_mut() {
-            p.tick(cx.remote, cx.now);
+            p.tick(ui.ctx(), cx.remote, cx.now);
         }
         for ((), r) in self.writes.drain() {
             settings_result(&r, cx.actions, &mut self.error);

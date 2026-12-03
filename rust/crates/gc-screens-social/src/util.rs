@@ -5,7 +5,7 @@ use gc_model::{ApiError, ApiResult};
 use gc_screen::{Cx, Pending, Poller, Remote, P};
 use gc_ui_kit::theme;
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// `encodeURIComponent` (keeps `A-Z a-z 0-9 - _ . ! ~ * ' ( )`).
 pub fn enc(s: &str) -> String {
@@ -211,11 +211,9 @@ impl Reopen {
     }
 }
 
-/// Tick a poller and keep one repaint scheduled at its interval.
-pub fn tick(ui: &Ui, poller: &mut Poller, remote: &Remote, now: Instant, every: Duration) -> bool {
-    let changed = poller.tick(remote, now);
-    ui.ctx().request_repaint_after(every);
-    changed
+/// Tick a poller; it keeps one repaint scheduled for when it is next due.
+pub fn tick(ui: &Ui, poller: &mut Poller, remote: &Remote, now: Instant) -> bool {
+    poller.tick(ui.ctx(), remote, now)
 }
 
 /// A muted line of text.

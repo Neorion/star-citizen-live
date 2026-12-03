@@ -479,3 +479,13 @@ Newest first. "Open" items wait for Neo.
   meanwhile. Verified by `health_down_only_after_misses_in_a_row`,
   `health_reports_up_after_a_reported_exit` and
   `sidecar_outage_returns_player_to_their_tab_and_page`.
+- Finding 7 (2026-12-03, fix-ui): `Poller::tick` now takes the egui
+  context and schedules one redraw for when it is next due (one interval
+  on while a request is out, never under 250 ms), so every shown sidecar
+  screen refreshes while the window is untouched. Nothing is scheduled once
+  a screen is no longer drawn, so an idle window with no sidecar screens
+  stays asleep. The signature change makes every caller schedule; the
+  social helper `util::tick` no longer adds its own. Verified by
+  `poller_schedules_its_next_redraw` and
+  `bell_and_peers_schedule_their_next_refresh`; idle CPU impact inferred
+  (at most one frame per shown poller interval, the shortest being 2 s).
