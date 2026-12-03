@@ -1,0 +1,12 @@
+[package]
+name = "gc-voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Group voice: the shared contract (signals, peers, audio packets) plus settings, talk gate and the session that drives the sidecar's voice routes"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
