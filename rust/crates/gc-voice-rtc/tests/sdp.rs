@@ -42,6 +42,9 @@ fn offer_contains_what_chrome_needs() {
         "a=mid:",
         "a=sendrecv",
         "a=rtcp-mux",
+        "a=group:BUNDLE ",
+        // Electron's ontrack plays only tracks that come with a stream.
+        "a=msid:",
     ] {
         assert!(offer.contains(need), "offer lacks {need:?}:\n{offer}");
     }
@@ -166,6 +169,8 @@ fn chrome_offer_is_answered_with_opus_and_dtls() {
         "a=mid:0",
         "a=sendrecv",
         "a=rtcp-mux",
+        "a=group:BUNDLE 0",
+        "a=msid:",
     ] {
         assert!(answer.contains(need), "answer lacks {need:?}:\n{answer}");
     }
