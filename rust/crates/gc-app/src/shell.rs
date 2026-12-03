@@ -9,6 +9,8 @@
 use crate::overlay_view::{overlay_id, GroupGate, SharedOverlay};
 use crate::settings::AppSettings;
 use crate::tray::TrayCmd;
+use crate::voice::view::{group_from_route, overlay_line, Outcome};
+use crate::voice::VoiceUi;
 use egui::{Align, Layout, RichText, Ui};
 use gc_model::{BusMessage, Counts, LocalApi};
 use gc_overlay::{OverlayAction, OverlayPlacement, OverlayView};
@@ -181,6 +183,12 @@ const LOCAL_SECTIONS: &[(&str, &str)] = &[
     ("app/data", "Data folder"),
 ];
 
+/// The Voice settings section (shown while voice is attached and the
+/// sidecar is up).
+pub const VOICE_SECTION: &str = "app/voice";
+/// Width of the active voice panel on the right while in voice.
+const VOICE_PANEL_WIDTH: f32 = 260.0;
+
 /// The identity crate's "Identity & presence" settings section; the shell
 /// adds the auto-lock choice under it.
 const IDENTITY_SETTINGS: &str = "settings/identity";
@@ -317,6 +325,11 @@ pub struct Shell {
     /// When input last restarted the auto-lock countdown (`None`: not
     /// since the last unlock or lock).
     activity_sent: Option<Instant>,
+
+    /// Group voice, when the app runs it (`None` in most tests).
+    voice: Option<VoiceUi>,
+    /// The (sidecar up, identity) the voice state was last read for.
+    voice_refreshed: Option<Option<String>>,
 }
 
 impl Shell {
@@ -398,6 +411,8 @@ impl Shell {
             hidden: false,
             quitting: false,
             activity_sent: None,
+            voice: None,
+            voice_refreshed: None,
         }
     }
 
@@ -407,6 +422,14 @@ impl Shell {
     /// window hides it (unless "Closing the window quits the app" is on).
     pub fn attach_tray(&mut self, rx: Receiver<TrayCmd>) {
         self.tray = Some(rx);
+    }
+    /// Group voice: Join and Leave on group pages, the active panel while
+    /// in voice, and the Voice settings section.
+    pub fn attach_voice(&mut self, voice: VoiceUi) {
+        self.voice = Some(voice);
+    }
+    pub fn voice(&self) -> Option<&VoiceUi> {
+        self.voice.as_ref()
     }
     pub fn has_tray(&self) -> bool {
         self.tray.is_some()
@@ -447,6 +470,12 @@ impl Shell {
         }
         if self.hidden {
             self.drain_events();
+        }
+        if self.quitting {
+            // Leave the voice room before the services stop.
+            if let Some(v) = self.voice.as_mut() {
+                v.quit();
+            }
         }
     }
 
@@ -497,6 +526,9 @@ impl Shell {
     /// nothing asks for more frames; only events, the overlay and saving.
     fn hidden_frame(&mut self, ctx: &egui::Context) {
         self.drain_events();
+        if let Some(v) = self.voice.as_mut() {
+            v.sync();
+        }
         self.st.gates = self.compute_gates();
         self.handle_overlay(ctx);
         self.process_actions(ctx);
@@ -986,6 +1018,14 @@ impl Shell {
             let mut redraw = g.view != self.settings.overlay.view;
             g.view = self.settings.overlay.view;
             redraw |= g.set_group_gate(gate);
+            let live = self
+                .voice
+                .as_ref()
+                .and_then(|v| overlay_line(&v.state().session));
+            if g.voice != live {
+                g.voice = live;
+                redraw = true;
+            }
             // The overlay is a deferred viewport: it redraws only when asked.
             if redraw && g.visible {
                 ctx.request_repaint_of(overlay_id());
@@ -1034,6 +1074,7 @@ impl Shell {
         self.note_activity(&ctx, now);
         self.st.gates = self.compute_gates();
         self.fix_selection();
+        self.voice_frame(&ctx, now);
 
         let gate_idx = {
             let g = &self.st.gates;
@@ -1057,6 +1098,7 @@ impl Shell {
             // The dock is a bottom panel laid out before the content, so the
             // content ends above it and the button never covers rows.
             self.dock(ui, now);
+            self.voice_panel(ui);
             self.content(ui, now);
             self.settings_modal(&ctx, now);
         }
@@ -1255,12 +1297,18 @@ impl Shell {
     }
 
     fn content(&mut self, ui: &mut Ui, now: Instant) {
+        let voice = self
+            .voice
+            .as_ref()
+            .filter(|_| self.st.gates.allows(gc_screen::ScreenClass::Fabric));
+        let voice_view = voice.map(|v| v.view());
+        let mut voice_action = None;
         let (screens, st) = (&mut self.screens, &mut self.st);
         let selected = self.selected.clone();
         let mut back = false;
         let mut network_sub = self.network_sub.clone();
         egui::CentralPanel::default().show(ui, |ui| {
-            if let Some((_, page)) = screens.stack.last_mut() {
+            if let Some((route, page)) = screens.stack.last_mut() {
                 let visible = shows(page.as_ref(), &st.gates);
                 // One Back per page: the page's own when it draws one.
                 if !(visible && page.draws_back()) {
@@ -1270,6 +1318,17 @@ impl Shell {
                     ui.add_space(4.0);
                 }
                 if visible {
+                    // Electron shows Join voice in the group's header.
+                    if let (Some(view), Some(v), Some(key)) =
+                        (&voice_view, voice, group_from_route(route))
+                    {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Group voice").color(theme::DIM));
+                            voice_action =
+                                gc_screens_voice::join_button(ui, view, &v.button_group_for(&key));
+                        });
+                        ui.add_space(4.0);
+                    }
                     let mut cx = st.cx(now);
                     page.show(ui, &mut cx);
                 } else {
@@ -1300,6 +1359,83 @@ impl Shell {
         self.network_sub = network_sub;
         if back {
             self.screens.stack.pop();
+        }
+        if let Some(a) = voice_action {
+            self.voice_apply(a);
+        }
+    }
+
+    // ----- group voice -----
+
+    fn voice_frame(&mut self, ctx: &egui::Context, now: Instant) {
+        let open = self.settings_open && self.settings_section == VOICE_SECTION;
+        let up = self.st.gates.sidecar_up;
+        let who = self.identity.as_ref().map(|i| i.pubkey.clone());
+        let Some(v) = self.voice.as_mut() else {
+            return;
+        };
+        v.frame(ctx, now, open);
+        if !open {
+            // Listed again on the next open (devices come and go).
+            v.forget_devices();
+        }
+        // Read the saved settings (and a room the sidecar still has us
+        // in) when the sidecar comes up and on each unlock.
+        if up {
+            if self.voice_refreshed.as_ref() != Some(&who) {
+                v.refresh();
+                self.voice_refreshed = Some(who);
+            }
+        } else {
+            self.voice_refreshed = None;
+        }
+    }
+
+    fn voice_apply(&mut self, a: gc_screens_voice::model::VoiceAction) {
+        let (pubkey, handle) = match &self.identity {
+            Some(i) => (Some(i.pubkey.clone()), i.nickname.clone()),
+            None => (None, None),
+        };
+        let Some(v) = self.voice.as_mut() else {
+            return;
+        };
+        if let Outcome::Navigate(route) = v.apply(a, pubkey, handle) {
+            self.navigate(&route);
+        }
+    }
+
+    /// The active voice panel on the right while in voice (or joining).
+    fn voice_panel(&mut self, ui: &mut Ui) {
+        let Some(v) = self.voice.as_ref() else {
+            return;
+        };
+        let view = v.view();
+        if !(view.joined || (view.busy && view.group_id.is_some())) {
+            return;
+        }
+        let mut action = None;
+        egui::Panel::right("gc-voice")
+            .resizable(false)
+            .exact_size(VOICE_PANEL_WIDTH)
+            .show(ui, |ui| {
+                action = gc_screens_voice::active_panel(ui, &view);
+            });
+        if let Some(a) = action {
+            self.voice_apply(a);
+        }
+    }
+
+    fn voice_settings(&mut self, ui: &mut Ui) {
+        let Some(v) = self.voice.as_ref() else {
+            return;
+        };
+        widgets::section_label(ui, "Voice");
+        let view = v.view();
+        if let Some(e) = &view.error {
+            ui.label(RichText::new(e).color(theme::WARNING));
+        }
+        if let Some(a) = gc_screens_voice::settings_panel(ui, &view) {
+            self.voice_apply(a);
         }
     }
 
@@ -1363,6 +1499,12 @@ impl Shell {
                 .filter(|(_, s)| shows(s.as_ref(), &g))
                 .map(|(_, s)| (s.id().to_string(), s.title().to_string())),
         );
+        if self.voice.is_some() && g.sidecar_up {
+            sections.insert(
+                LOCAL_SECTIONS.len(),
+                (VOICE_SECTION.to_string(), "Voice".to_string()),
+            );
+        }
         if !sections.iter().any(|(id, _)| *id == self.settings_section) {
             self.settings_section = sections[0].0.clone();
         }
@@ -1411,6 +1553,7 @@ impl Shell {
             "app/snapshots" => self.snapshot_settings(ui),
             "app/overlay" => self.overlay_settings(ui, ctx),
             "app/updates" => self.update_settings(ui),
+            VOICE_SECTION => self.voice_settings(ui),
             "app/data" => {
                 widgets::section_label(ui, "Data folder");
                 ui.label("Settings, history and snapshots live here, apart from the Electron app.");

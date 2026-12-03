@@ -112,6 +112,9 @@ pub struct OverlayState {
     pub view: OverlayView,
     /// The primary group, for the group and both views.
     pub group: GroupFeed,
+    /// The voice line from this app's own voice session while it is in a
+    /// room (drawn instead of the sidecar's); `None` uses the sidecar's.
+    pub voice: Option<gc_overlay::VoiceLine>,
     /// Done / Close pressed in the overlay, for the shell to handle.
     pub actions: Vec<OverlayAction>,
     /// Last known top-left of the window while in edit mode.
@@ -213,7 +216,18 @@ impl SharedOverlay {
             ui.multiply_opacity(g.opacity.clamp(0.2, 1.0));
             g.poll_group(ui.ctx(), Instant::now());
             let st = &*g;
-            let acts = gc_overlay::show_view(ui, &st.model, &st.group.shown, st.view, interactive);
+            let live;
+            let group = match &st.voice {
+                Some(v) => {
+                    live = gc_overlay::GroupOverlay {
+                        voice: v.clone(),
+                        ..st.group.shown.clone()
+                    };
+                    &live
+                }
+                None => &st.group.shown,
+            };
+            let acts = gc_overlay::show_view(ui, &st.model, group, st.view, interactive);
             if interactive {
                 if let Some(r) = ui.ctx().input(|i| i.viewport().outer_rect) {
                     g.outer_pos = Some([r.min.x, r.min.y]);

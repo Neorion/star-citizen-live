@@ -79,6 +79,16 @@ fn main() -> eframe::Result {
             let (rt, started) = Runtime::start(cfg, waker)?;
             *slot_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(rt);
             let overlay_on = app_settings.overlay.enabled;
+            // Group voice on its own thread; it wakes the window only when
+            // what the voice widgets show changes.
+            let voice_ctx = cc.egui_ctx.clone();
+            let voice = gc_app::voice::VoiceRuntime::start(
+                Box::new(gc_voice::client::RemoteVoiceApi::new(started.voice_remote)),
+                gc_app::voice::media::real_factory(),
+                gc_voice::settings::VoiceSettings::default(),
+                gc_app::voice::runtime::os_ptt_starter(),
+                Arc::new(move || voice_ctx.request_repaint_of(egui::ViewportId::ROOT)),
+            );
             let mut shell = Shell::new(ShellParts {
                 registry,
                 local: started.local,
@@ -91,6 +101,7 @@ fn main() -> eframe::Result {
                 sidecar: started.sidecar,
                 overlay: Some(started.overlay),
             });
+            shell.attach_voice(gc_app::voice::VoiceUi::new(voice));
             // Hide to tray where there is one; without it closing quits.
             let tray = if gc_app::tray::SUPPORTED {
                 let (tx, rx) = mpsc::channel();

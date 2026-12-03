@@ -894,3 +894,47 @@ Newest first. "Open" items wait for Neo.
     `idle_panel_does_not_ask_for_frames` and
     `live_panel_asks_for_frames_at_a_slow_pace`). Screenshots 15a to 15g
     are headless renders of the widgets alone.
+- App integration (2026-12-03, gc-app `voice` module):
+  - Runtime: `VoiceRuntime` owns the `VoiceSession` on a `gc-voice`
+    thread. Out of voice it blocks on its channel (no timer); while joined
+    it ticks at `next_tick_ms` (20 ms; 50 ms while a request is in
+    flight). The UI reads an `Arc<Mutex<VoiceState>>` and is woken only
+    when that state changes; the input level counts as a change only
+    while the Voice settings section is open (the meter). Voice requests
+    go through their own `Remote` (2 workers) with no repaint callback,
+    so the 300 ms signal drain does not repaint the window. `Remote` is
+    already `Send`; no change was needed. Verified by
+    `voice::runtime::tests::{not_joined_the_thread_does_no_work,
+    ticks_while_joined_but_wakes_the_ui_only_on_change}`.
+  - Push-to-talk: the runtime starts `gc_ptt::PttWatcher` only while
+    joined in push-to-talk mode and stops it on leave, a mode change or
+    quit (restarts it on a new bind); a watcher error (Unsupported,
+    unmapped key) switches to the window's own keys (`InWindowPtt`) and
+    the Voice settings show why. Stored bind stays
+    `gc_voice::settings::PttBind`, converted through the Electron JSON
+    shape. Verified by `the_watcher_runs_only_while_joined_in_push_to_talk`,
+    `without_global_keys_push_to_talk_falls_back_to_the_window`,
+    `binds_convert_through_the_electron_shape`.
+  - Media: `voice::media::real_factory` builds `RtcMesh::new(MeshConfig
+    ::default())` (Electron's STUN) and `AudioEngine::start` on the saved
+    devices (by name; gone means default), gain 1, threshold 0.03.
+    Device changes apply on the next join (the running call keeps its
+    devices). Devices are listed on a short-lived thread each time the
+    Voice settings open. The meter is live only while joined; out of
+    voice nothing opens the microphone (no test-mic engine).
+  - Late signals: a peer that left and then signals gets a link that the
+    session removes after its 5 s grace window; already the case, pinned
+    by `gc-voice` `a_late_signal_from_a_peer_that_left_leaves_no_dead_link`.
+  - UI: Join/Leave voice sits above each `/groups/<id or slug>` page
+    (the group page is in gc-screens-social, so the shell draws it;
+    Electron has it in the group chat header). The active panel is a
+    260 pt right-hand panel while joined or joining. Settings has a
+    "Voice" section (sidecar up). The overlay's voice line comes from the
+    session while joined, else from the sidecar as before. Settings saves
+    are immediate except the sensitivity slider (saved 400 ms after it
+    rests). Per-peer volume is kept in the app for the session (not
+    persisted). Leave on quit: `Shell::logic` quits the runtime as soon as
+    the close is a real quit (tray Quit, quitting close, update install),
+    before the services stop. Verified by `tests/voice_shell.rs` and the
+    end-to-end `tests/voice_e2e.rs`
+    (`two_sessions_talk_over_a_loopback_mesh_with_push_to_talk`).

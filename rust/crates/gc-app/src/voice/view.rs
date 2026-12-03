@@ -5,12 +5,13 @@
 
 use super::runtime::{from_ptt_bind, to_ptt_bind, PttStatus, VoiceRuntime, VoiceState};
 use gc_audio::DeviceList;
+use gc_overlay::VoiceLine;
 use gc_ptt::egui_keys::InWindowPtt;
 use gc_screens_voice::model::{
     Device, LinkState, MeView, TalkMode as ViewMode, VoiceAction, VoiceMember as ViewMember,
     VoiceView,
 };
-use gc_voice::session::{Phase, VoiceCommand};
+use gc_voice::session::{Phase, SessionSnapshot, VoiceCommand};
 use gc_voice::settings::{TalkMode, VoiceSettings};
 use gc_voice::PeerLink;
 use std::collections::BTreeMap;
@@ -118,6 +119,69 @@ pub fn voice_view(state: &VoiceState, local: &Local) -> VoiceView {
     }
 }
 
+/// The group key of a group page route (`/groups/<id or slug>[/...]`),
+/// percent-decoded.
+pub fn group_from_route(route: &str) -> Option<String> {
+    let rest = route.strip_prefix("/groups/")?;
+    let key = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let bytes = key.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    let key = String::from_utf8_lossy(&out).trim().to_string();
+    (!key.is_empty()).then_some(key)
+}
+
+/// The overlay's voice line from the session while in a room (Electron
+/// overlay `renderVoice`): `In voice · Wing · 2/8`, then the talk mode and
+/// who is talking. `None` when not in a room.
+pub fn overlay_line(s: &SessionSnapshot) -> Option<VoiceLine> {
+    if !s.joined {
+        return None;
+    }
+    let name = s
+        .group_name
+        .clone()
+        .or_else(|| s.group_id.clone())
+        .unwrap_or_else(|| "group".into());
+    let mode = match s.mode {
+        TalkMode::Vad => "Voice activity".to_string(),
+        TalkMode::Ptt => format!("PTT {}", s.ptt_label),
+    };
+    let talking: Vec<&str> = s
+        .members
+        .iter()
+        .filter(|m| m.speaking)
+        .take(4)
+        .map(|m| m.label.as_str())
+        .collect();
+    let detail = if talking.is_empty() {
+        mode
+    } else {
+        format!("{mode} \u{b7} talking: {}", talking.join(", "))
+    };
+    Some(VoiceLine {
+        joined: true,
+        title: format!(
+            "In voice \u{b7} {name} \u{b7} {}/{}",
+            s.members.len(),
+            s.cap
+        ),
+        detail: Some(detail),
+    })
+}
+
 /// What an action needs from the shell.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
@@ -138,6 +202,8 @@ pub struct VoiceUi {
     sent_ui_ptt: bool,
     devices_loading: Option<Arc<Mutex<Option<DeviceList>>>>,
     meter: bool,
+    /// The group key (id or slug) the last join was asked with.
+    join_key: Option<String>,
 }
 
 impl VoiceUi {
@@ -153,6 +219,7 @@ impl VoiceUi {
             sent_ui_ptt: false,
             devices_loading: None,
             meter: false,
+            join_key: None,
         }
     }
 
@@ -166,6 +233,22 @@ impl VoiceUi {
     /// The state as of the last [`VoiceUi::frame`].
     pub fn state(&self) -> &VoiceState {
         &self.state
+    }
+
+    /// Take the latest state only (a hidden window's frame).
+    pub fn sync(&mut self) {
+        self.state = self.runtime.state();
+    }
+
+    /// The group id to give the join button on the page of `key` (an id
+    /// or a slug): the room's id when we joined through this key, so the
+    /// button shows Leave there.
+    pub fn button_group_for(&self, key: &str) -> String {
+        let s = &self.state.session;
+        match (&s.group_id, &self.join_key) {
+            (Some(id), Some(k)) if (s.joined || s.phase != Phase::Idle) && k == key => id.clone(),
+            _ => key.to_string(),
+        }
     }
 
     pub fn view(&self) -> VoiceView {
@@ -291,11 +374,14 @@ impl VoiceUi {
     ) -> Outcome {
         let s = &self.state.session;
         match action {
-            VoiceAction::Join(group_id) => self.runtime.command(VoiceCommand::Join {
-                group_id,
-                pubkey,
-                handle,
-            }),
+            VoiceAction::Join(group_id) => {
+                self.join_key = Some(group_id.clone());
+                self.runtime.command(VoiceCommand::Join {
+                    group_id,
+                    pubkey,
+                    handle,
+                });
+            }
             VoiceAction::Leave => {
                 self.hold_button = false;
                 self.in_window.reset();
@@ -363,5 +449,110 @@ impl VoiceUi {
     pub fn quit(&mut self) {
         self.runtime
             .quit(super::runtime::QUIT_LEAVE_WAIT + Duration::from_millis(500));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gc_voice::session::MemberView;
+
+    fn joined() -> SessionSnapshot {
+        SessionSnapshot {
+            phase: Phase::Joined,
+            joined: true,
+            group_id: Some("g-wing".into()),
+            group_name: Some("Voice Wing".into()),
+            cap: 8,
+            local_peer_id: Some("gv-b".into()),
+            members: vec![
+                MemberView {
+                    webrtc_peer_id: "gv-a".into(),
+                    pubkey: String::new(),
+                    label: "TestPilotTwo".into(),
+                    is_local: false,
+                    speaking: true,
+                    link: Some(PeerLink::Connected),
+                },
+                MemberView {
+                    webrtc_peer_id: "gv-b".into(),
+                    pubkey: String::new(),
+                    label: "TestPilot".into(),
+                    is_local: true,
+                    speaking: false,
+                    link: None,
+                },
+            ],
+            mode: TalkMode::Ptt,
+            ptt_label: "Shift+Tab".into(),
+            ptt_held: false,
+            transmitting: false,
+            input_level: 0.0,
+            muted: false,
+            deafened: false,
+            settings: VoiceSettings::default(),
+            last_error: None,
+        }
+    }
+
+    #[test]
+    fn group_key_from_a_page_route() {
+        assert_eq!(
+            group_from_route("/groups/g-wing").as_deref(),
+            Some("g-wing")
+        );
+        assert_eq!(
+            group_from_route("/groups/demo%20wing/share").as_deref(),
+            Some("demo wing")
+        );
+        assert_eq!(group_from_route("/groups/").as_deref(), None);
+        assert_eq!(group_from_route("/missions/m-1").as_deref(), None);
+    }
+
+    #[test]
+    fn overlay_line_follows_the_session() {
+        let line = overlay_line(&joined()).unwrap();
+        assert!(line.joined);
+        assert_eq!(line.title, "In voice \u{b7} Voice Wing \u{b7} 2/8");
+        assert_eq!(
+            line.detail.as_deref(),
+            Some("PTT Shift+Tab \u{b7} talking: TestPilotTwo")
+        );
+        let mut idle = joined();
+        idle.joined = false;
+        assert_eq!(overlay_line(&idle), None);
+    }
+
+    #[test]
+    fn view_maps_members_links_volumes_and_settings() {
+        let state = VoiceState {
+            session: joined(),
+            ptt: PttStatus::InWindow("no X display".into()),
+        };
+        let mut local = Local::default();
+        local.volumes.insert("gv-a".into(), 1.5);
+        let v = voice_view(&state, &local);
+        assert!(v.joined && !v.busy);
+        assert_eq!(v.room_label(), "Voice Wing \u{b7} 2/8");
+        assert_eq!(v.members[0].volume, 1.5);
+        assert_eq!(v.members[0].link, LinkState::Connected);
+        assert_eq!(v.members[1].volume, 1.0);
+        assert!(v.members[1].is_me);
+        assert_eq!(v.me.mode, ViewMode::Ptt);
+        assert_eq!(v.me.bind, gc_ptt::PttBind::default());
+        assert!(v
+            .me
+            .ptt_note
+            .unwrap()
+            .contains("only while this window has focus"));
+        // A change not saved yet shows already.
+        local.pending = Some(VoiceSettings {
+            mode: TalkMode::Vad,
+            vad_sensitivity: 0.2,
+            ..VoiceSettings::default()
+        });
+        let v = voice_view(&state, &local);
+        assert_eq!(v.me.mode, ViewMode::Vad);
+        assert!((v.me.vad_sensitivity - 0.2).abs() < 1e-6);
     }
 }
