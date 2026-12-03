@@ -1102,3 +1102,53 @@ fn closing_the_app_stores_the_live_session_once_its_pilot_is_known() {
     let (_, sessions) = stored_heat_and_sessions(&l);
     assert_eq!(sessions, [("Outlaw-Joe".to_string(), ts(0))]);
 }
+
+/// Review finding 10: another channel's Game.log (here PTU), which the
+/// archive pass reads but the app does not follow, moves into its own
+/// logbackups between runs. The moved copy is not read again in full: only
+/// the lines written after the last scan are added, then the new file.
+#[test]
+fn another_channels_rotated_log_is_not_counted_twice() {
+    let l = layout();
+    File::create(&l.live).unwrap();
+    let ptu = l.root.join("PTU");
+    let ptu_backups = ptu.join("logbackups");
+    fs::create_dir_all(&ptu_backups).unwrap();
+    let ptu_log = ptu.join("Game.log");
+    fs::write(&ptu_log, fillers(0, 100)).unwrap();
+    let cfg = || CoreConfig {
+        corpus_dirs: vec![ptu.clone()],
+        ..config(&l, true)
+    };
+    let core = Core::start_with(cfg(), tuning(40)).unwrap();
+    let api = core.api();
+    wait_for("the PTU log", || {
+        sync_done(&api) && lines_stored(&api) == 100
+    });
+    core.shutdown();
+
+    // The PTU game writes more, then its next launch moves the log aside
+    // and starts a new one (with a different first line).
+    append(&ptu_log, &fillers(100, 50));
+    set_mtime(&ptu_log, 1_000_000);
+    fs::rename(&ptu_log, ptu_backups.join("Game Build(1) 01.log")).unwrap();
+    fs::write(&ptu_log, fillers(10_000, 30)).unwrap();
+    set_mtime(&ptu_log, 2_000_000);
+
+    let core = Core::start_with(cfg(), tuning(40)).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    assert_eq!(lines_stored(&api), 180, "every PTU line stored once");
+    let r = api.corpus_sync().unwrap();
+    assert_eq!(r["result"]["changed"], false, "a re-scan adds nothing");
+    assert_eq!(lines_stored(&api), 180);
+    core.shutdown();
+    assert_eq!(stored_heat_and_sessions(&l).0, 180, "heat counted once");
+
+    // A restart does not read the moved copy either.
+    let core = Core::start_with(cfg(), tuning(40)).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    assert_eq!(lines_stored(&api), 180);
+    core.shutdown();
+}

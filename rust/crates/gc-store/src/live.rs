@@ -37,6 +37,9 @@ pub struct LiveNote<'a> {
     pub live: Option<&'a LiveLog>,
     /// Record this moved log as covered.
     pub covered: Option<&'a CoveredLog>,
+    /// Store this as the identity of another channel's `Game.log` (one
+    /// row per path; schema version 3, review finding 10).
+    pub channel: Option<&'a LiveLog>,
 }
 
 pub(crate) fn write_note(conn: &Connection, note: &LiveNote<'_>) -> Result<()> {
@@ -46,14 +49,54 @@ pub(crate) fn write_note(conn: &Connection, note: &LiveNote<'_>) -> Result<()> {
     if let Some(c) = note.covered {
         add_covered(conn, c)?;
     }
+    if let Some(l) = note.channel {
+        set_channel(conn, l)?;
+    }
     Ok(())
 }
 
-pub(crate) fn set_live(conn: &Connection, l: &LiveLog) -> Result<()> {
-    let (hi, lo) = match l.file_id {
+fn id_text(l: &LiveLog) -> (Option<String>, Option<String>) {
+    match l.file_id {
         Some((a, b)) => (Some(a.to_string()), Some(b.to_string())),
         None => (None, None),
-    };
+    }
+}
+
+fn parse_id(hi: Option<String>, lo: Option<String>) -> Option<(u64, u64)> {
+    match (hi, lo) {
+        (Some(a), Some(b)) => a.parse().ok().zip(b.parse().ok()),
+        _ => None,
+    }
+}
+
+pub(crate) fn set_channel(conn: &Connection, l: &LiveLog) -> Result<()> {
+    let (hi, lo) = id_text(l);
+    conn.prepare_cached(
+        "INSERT OR REPLACE INTO channel_logs(path, id_hi, id_lo, header)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?
+    .execute(params![l.path, hi, lo, l.header])?;
+    Ok(())
+}
+
+pub(crate) fn channels(conn: &Connection) -> Result<HashMap<String, LiveLog>> {
+    let mut st = conn.prepare("SELECT path, id_hi, id_lo, header FROM channel_logs")?;
+    let rows = st.query_map([], |r| {
+        let path: String = r.get(0)?;
+        Ok((
+            path.clone(),
+            LiveLog {
+                path,
+                file_id: parse_id(r.get(1)?, r.get(2)?),
+                header: r.get(3)?,
+            },
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn set_live(conn: &Connection, l: &LiveLog) -> Result<()> {
+    let (hi, lo) = id_text(l);
     conn.prepare_cached(
         "INSERT OR REPLACE INTO live_log(slot, path, id_hi, id_lo, header)
          VALUES (1, ?1, ?2, ?3, ?4)",
@@ -76,15 +119,9 @@ pub(crate) fn live(conn: &Connection) -> Result<Option<LiveLog>> {
             "SELECT path, id_hi, id_lo, header FROM live_log WHERE slot = 1",
             [],
             |r| {
-                let hi: Option<String> = r.get(1)?;
-                let lo: Option<String> = r.get(2)?;
-                let file_id = match (hi, lo) {
-                    (Some(a), Some(b)) => a.parse().ok().zip(b.parse().ok()),
-                    _ => None,
-                };
                 Ok(LiveLog {
                     path: r.get(0)?,
-                    file_id,
+                    file_id: parse_id(r.get(1)?, r.get(2)?),
                     header: r.get(3)?,
                 })
             },

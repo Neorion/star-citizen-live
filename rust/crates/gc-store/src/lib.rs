@@ -363,6 +363,17 @@ impl Store {
         live::set_live(&self.conn, l)
     }
 
+    /// The stored identities of other channels' `Game.log` files, by path
+    /// key (see [`LiveNote::channel`]).
+    pub fn channel_logs(&self) -> Result<HashMap<String, LiveLog>> {
+        live::channels(&self.conn)
+    }
+
+    /// Store another channel's `Game.log` identity on its own.
+    pub fn set_channel_log(&mut self, l: &LiveLog) -> Result<()> {
+        live::set_channel(&self.conn, l)
+    }
+
     /// Moved live logs already read through the live cursor:
     /// path key -> (size, mtime ms).
     pub fn covered(&self) -> Result<HashMap<String, (u64, f64)>> {

@@ -14,7 +14,11 @@
 //!    covered and the next try resumes it (review finding 1).
 //! 3. **Archive backfill.** Discover the archive, oldest first, one batch of
 //!    up to `batch_lines` lines per step, checking for live work between
-//!    steps.
+//!    steps. Another channel's `Game.log` (PTU, another install) gets the
+//!    same identity and header matching as the followed one: when its game
+//!    moved it into its own `logbackups`, the rest of the moved copy is read
+//!    under that channel's cursor and marked covered, then the new file
+//!    starts from byte 0 (review finding 10).
 //!
 //! A live catch-up that ends early (an ingest error such as a database busy
 //! past its timeout, a read error, `stat` failing, including while settling
@@ -64,6 +68,8 @@ pub enum WorkerMsg {
 pub struct Ledger {
     live: Option<LiveIdent>,
     covered: HashMap<String, (u64, f64)>,
+    /// Other channels' `Game.log` identities, by key (review finding 10).
+    channels: HashMap<String, LiveIdent>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +104,12 @@ impl Ledger {
         Ledger {
             live: store.live_log().ok().flatten().map(LiveIdent::from_store),
             covered: store.covered().unwrap_or_default(),
+            channels: store
+                .channel_logs()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(k, l)| (k, LiveIdent::from_store(l)))
+                .collect(),
         }
     }
 
@@ -204,11 +216,38 @@ struct Reading {
     /// the session row waits until the file is finished (moved and
     /// settled) or the app closes with its pilot known (review finding 6).
     defer_session: bool,
+    /// Store this as another channel's `Game.log` identity with the next
+    /// stored batch (review finding 10).
+    note_channel: Option<LiveIdent>,
 }
+
+/// What the archive pass does with another channel's `Game.log` (one the
+/// app reads but does not follow), decided at discovery (review finding
+/// 10): the same identity and header matching the followed log gets.
+#[derive(Debug, Clone)]
+struct ChannelPlan {
+    /// Its old content now sits in that channel's `logbackups` and was not
+    /// all read yet: read the rest under this file's cursor first, then
+    /// mark the backup covered (path, key).
+    settle: Option<(PathBuf, String)>,
+    /// The file was replaced: read it from byte 0.
+    restart: bool,
+    /// Settling ended early (stop, read or write error): leave this file
+    /// alone this pass, so the new file does not overwrite the cursor that
+    /// still points inside the moved one.
+    blocked: bool,
+    /// Its identity now.
+    now: LiveIdent,
+}
+
+/// One file for the archive pass: path, cursor key, role.
+type ArchiveItem = (PathBuf, String, LogRole);
 
 struct Backfill {
     /// `None` until discovery ran.
-    files: Option<Vec<(PathBuf, String, LogRole)>>,
+    files: Option<Vec<ArchiveItem>>,
+    /// Other channels' `Game.log` files, by key.
+    channels: HashMap<String, ChannelPlan>,
     next: usize,
     current: Option<Reading>,
     done: u32,
@@ -245,6 +284,9 @@ pub struct Worker {
     /// A moved live log whose settling ended early: the archive pass skips
     /// it until [`Worker::finish_rotated`] has finished it.
     settling: Option<String>,
+    /// Moved logs of other channels that the archive pass reads through
+    /// their channel's cursor, not under their own name (review finding 10).
+    channel_settling: std::collections::HashSet<String>,
     /// Test hook ([`crate::LiveProbe::kill_after_batches`]): write nothing
     /// more, as if the process had been killed.
     killed: bool,
@@ -270,6 +312,7 @@ impl Worker {
             rerun: false,
             retry: None,
             settling: None,
+            channel_settling: std::collections::HashSet::new(),
             killed: false,
         }
     }
@@ -465,15 +508,25 @@ impl Worker {
         };
         let finishing = eof && !failed;
         let note_live = r.note_live.as_ref().map(LiveIdent::to_store);
+        let note_channel = r.note_channel.as_ref().map(LiveIdent::to_store);
         let note = LiveNote {
             live: note_live.as_ref(),
             covered: r.cover.as_ref().filter(|_| finishing),
+            channel: note_channel.as_ref(),
         };
         match self.store.ingest_with(&batch, &note) {
             Ok(out) => {
                 r.from = cursor.offset;
                 if let Some(l) = r.note_live.take() {
                     self.ledger.live = Some(l);
+                }
+                if let Some(l) = r.note_channel.take() {
+                    self.ledger.channels.insert(l.key.clone(), l);
+                }
+                if finishing {
+                    if let Some(c) = &r.cover {
+                        self.mark_covered(c);
+                    }
                 }
                 self.probe_after_batch();
                 let live = self.live.as_ref().is_some_and(|(_, k)| *k == r.key);
@@ -624,6 +677,7 @@ impl Worker {
                         note_live,
                         cover: None,
                         defer_session: true,
+                        note_channel: None,
                     };
                     loop {
                         let (done, _) = self.ingest_batch(&mut r);
@@ -700,6 +754,7 @@ impl Worker {
                         mtime_ms: st.mtime_ms,
                     }),
                     defer_session: false,
+                    note_channel: None,
                 };
                 let mut n = 0u32;
                 let mut done = false;
@@ -725,14 +780,22 @@ impl Worker {
         if !finished || self.killed {
             return false;
         }
-        // The batch that finished it also stored it as covered.
+        // The batch that finished it also stored it as covered (and
+        // `mark_covered` noted it).
         self.settling = None;
-        self.ledger
-            .covered
-            .insert(bkey.clone(), (st.size, st.mtime_ms));
-        self.sh.lock_covered().insert(bkey, (st.size, st.mtime_ms));
         self.sh.invalidate_history_caches();
         true
+    }
+
+    /// A moved log was stored as covered with the batch that finished it.
+    fn mark_covered(&mut self, c: &CoveredLog) {
+        self.ledger
+            .covered
+            .insert(c.path.clone(), (c.size, c.mtime_ms));
+        self.sh
+            .lock_covered()
+            .insert(c.path.clone(), (c.size, c.mtime_ms));
+        self.channel_settling.remove(&c.path);
     }
 
     fn start_backfill(&mut self) {
@@ -749,6 +812,7 @@ impl Worker {
         }
         self.backfill = Some(Backfill {
             files: None,
+            channels: HashMap::new(),
             next: 0,
             current: None,
             done: 0,
@@ -763,7 +827,8 @@ impl Worker {
             return;
         };
         if bf.files.is_none() {
-            let files = self.discover();
+            let (files, channels) = self.discover();
+            bf.channels = channels;
             let total = files.len() as u32;
             self.sh.lock_sync().files = u64::from(total);
             self.sh
@@ -780,6 +845,17 @@ impl Worker {
             bf.lines += n;
             bf.changed |= self.sh.counts() != before;
             self.sh.lock_sync().lines = bf.lines;
+            if let Some(plan) = bf.channels.get_mut(&r.key).filter(|_| r.cover.is_some()) {
+                // Settling a channel's moved log (counted with its file).
+                if finished {
+                    plan.settle = None;
+                    plan.blocked = r.failed || self.killed;
+                } else {
+                    bf.current = Some(r);
+                }
+                self.backfill = Some(bf);
+                return;
+            }
             if finished {
                 bf.done += 1;
                 self.sh.lock_sync().file_index = u64::from(bf.done);
@@ -797,6 +873,34 @@ impl Worker {
         let files = bf.files.as_ref().expect("discovered");
         if bf.next < files.len() {
             let (path, key, role) = files[bf.next].clone();
+            if let Some(plan) = bf.channels.get(&key).cloned() {
+                if plan.blocked {
+                    bf.next += 1;
+                    bf.done += 1;
+                    self.sh.lock_sync().file_index = u64::from(bf.done);
+                    self.sh.bus.publish(BusMessage::ArchiveProgress {
+                        done: bf.done,
+                        total,
+                    });
+                    self.backfill = Some(bf);
+                    return;
+                }
+                if let Some((backup, bkey)) = &plan.settle {
+                    // First the rest of the moved copy, under this file's
+                    // cursor; this file comes next (same index).
+                    match self.open_channel_settle(&key, backup, bkey) {
+                        Some(r) => bf.current = Some(r),
+                        None => {
+                            if let Some(p) = bf.channels.get_mut(&key) {
+                                p.settle = None;
+                                p.blocked = true;
+                            }
+                        }
+                    }
+                    self.backfill = Some(bf);
+                    return;
+                }
+            }
             bf.next += 1;
             // The live log may have rotated since discovery.
             if self.skip_in_archive(&key) {
@@ -811,8 +915,27 @@ impl Worker {
             }
             self.sh.lock_sync().current_file =
                 path.file_name().map(|n| n.to_string_lossy().to_string());
-            let cursor = self.store.cursor(&key).ok().flatten();
-            match ArchiveReader::from_cursor(&path, role, cursor.as_ref()) {
+            let plan = bf.channels.get(&key);
+            // A replaced channel log starts a new pass from byte 0.
+            let opened = if plan.is_some_and(|p| p.restart) {
+                ArchiveReader::open(&path, role, 0).map(Some)
+            } else {
+                let cursor = self.store.cursor(&key).ok().flatten();
+                ArchiveReader::from_cursor(&path, role, cursor.as_ref())
+            };
+            let note_channel = plan
+                .filter(|p| self.ledger.channels.get(&key) != Some(&p.now))
+                .map(|p| p.now.clone());
+            if let (Ok(None), Some(now)) = (&opened, &note_channel) {
+                // Nothing new to read: store a changed identity on its own.
+                match self.store.set_channel_log(&now.to_store()) {
+                    Ok(()) => {
+                        self.ledger.channels.insert(key.clone(), now.clone());
+                    }
+                    Err(e) => self.note_error(format!("{key}: {e}")),
+                }
+            }
+            match opened {
                 Ok(Some(reader)) => {
                     // 0 for a new pass, else the stored offset.
                     let from = reader.cursor().offset;
@@ -828,6 +951,7 @@ impl Worker {
                         note_live: None,
                         cover: None,
                         defer_session: false,
+                        note_channel,
                     });
                 }
                 Ok(None) | Err(_) => {
@@ -861,15 +985,90 @@ impl Worker {
         }
     }
 
-    /// A moved live log read (or being read) through the live cursor.
+    /// A moved live log read (or being read) through the live cursor, or
+    /// through another channel's cursor.
     fn skip_in_archive(&self, key: &str) -> bool {
-        self.ledger.covered.contains_key(key) || self.settling.as_deref() == Some(key)
+        self.ledger.covered.contains_key(key)
+            || self.settling.as_deref() == Some(key)
+            || self.channel_settling.contains(key)
+    }
+
+    /// A reader for the rest of another channel's moved log, from where
+    /// that channel's cursor stopped. `None` if it cannot be read now.
+    fn open_channel_settle(&mut self, key: &str, backup: &Path, bkey: &str) -> Option<Reading> {
+        let cur = self.store.cursor(key).ok().flatten()?;
+        let st = gc_tail::stat(backup).ok()?;
+        let reader = match ArchiveReader::open(backup, LogRole::Backup, cur.offset) {
+            Ok(r) => r,
+            Err(e) => {
+                self.note_error(format!("{}: {e}", backup.display()));
+                return None;
+            }
+        };
+        self.sh.lock_sync().current_file =
+            backup.file_name().map(|n| n.to_string_lossy().to_string());
+        Some(Reading {
+            reader: reader.include_unterminated_tail(true),
+            role: LogRole::Backup,
+            key: key.to_string(),
+            from: cur.offset,
+            failed: false,
+            note_live: None,
+            cover: Some(CoveredLog {
+                path: bkey.to_string(),
+                size: st.size,
+                mtime_ms: st.mtime_ms,
+            }),
+            defer_session: false,
+            note_channel: None,
+        })
+    }
+
+    /// Identity and header matching for another channel's `Game.log`, as
+    /// [`Worker::sync_live`] does for the followed one (review finding 10).
+    fn plan_channel(&mut self, path: &Path, key: &str) -> Option<ChannelPlan> {
+        let st = gc_tail::stat(path).ok()?;
+        let header = read_header(path);
+        let cur = self.store.cursor(key).ok().flatten();
+        let prev = self.ledger.channels.get(key).cloned();
+        let id_changed = prev
+            .as_ref()
+            .is_some_and(|p| matches!((p.id, st.id), (Some(a), Some(b)) if a != b));
+        let header_changed = prev
+            .as_ref()
+            .is_some_and(|p| matches!((&p.header, &header), (Some(a), Some(b)) if a != b));
+        let shrunk = cur.as_ref().is_some_and(|c| st.size < c.offset);
+        let restart = id_changed || header_changed || shrunk;
+        let mut settle = None;
+        if restart {
+            if let (Some(p), Some(c), Some(dir)) = (&prev, &cur, gc_tail::logbackups_beside(path)) {
+                if let Some(found) = find_rotated(&dir, p, c.offset) {
+                    let bkey = canonical_key(&found);
+                    let read = self.ledger.covered.contains_key(&bkey)
+                        || self.store.cursor(&bkey).ok().flatten().is_some();
+                    if !read {
+                        self.channel_settling.insert(bkey.clone());
+                        settle = Some((found, bkey));
+                    }
+                }
+            }
+        }
+        Some(ChannelPlan {
+            settle,
+            restart,
+            blocked: false,
+            now: LiveIdent {
+                key: key.to_string(),
+                id: st.id,
+                header,
+            },
+        })
     }
 
     /// Every archive file to fold, oldest first, minus the live log, the
     /// backups it already covers and any file that is the live log under
     /// another name.
-    fn discover(&mut self) -> Vec<(PathBuf, String, LogRole)> {
+    fn discover(&mut self) -> (Vec<ArchiveItem>, HashMap<String, ChannelPlan>) {
         let live_key = self.live.as_ref().map(|(_, k)| k.clone());
         let live_id = self
             .live
@@ -891,6 +1090,22 @@ impl Worker {
             });
         }
         gc_tail::sort_oldest_first(&mut found);
+        // Other channels' Game.log first: their moved copies are read
+        // through them, not on their own.
+        self.channel_settling.clear();
+        let mut channels = HashMap::new();
+        for f in &found {
+            let key = canonical_key(&f.path);
+            if f.role != LogRole::Live || Some(&key) == live_key.as_ref() {
+                continue;
+            }
+            if live_id.is_some() && gc_tail::stat(&f.path).ok().and_then(|s| s.id) == live_id {
+                continue;
+            }
+            if let Some(plan) = self.plan_channel(&f.path, &key) {
+                channels.insert(key, plan);
+            }
+        }
         let mut out = Vec::with_capacity(found.len());
         for f in found {
             let key = canonical_key(&f.path);
@@ -909,7 +1124,7 @@ impl Worker {
             out.push((f.path, key, f.role));
         }
         *self.sh.lock_files() = entries;
-        out
+        (out, channels)
     }
 }
 

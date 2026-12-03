@@ -1080,3 +1080,21 @@ Newest first. "Open" items wait for Neo.
     `a_panicking_observer_is_switched_off_and_history_keeps_saving` and
     gc-app `a_module_that_panics_is_reported_to_the_window` (both failed
     before).
+  - Finding 10 (2026-12-03): every other channel's `Game.log` that the
+    archive pass reads (role Live, not the followed log: PTU, another
+    install) now gets the followed log's rotation check. Its identity (file
+    id and first line) is stored per path in a new `channel_logs` table
+    (gc-store schema version 3, written with the batch it belongs to). At
+    discovery a changed identity, header or a shrunk file means the game
+    moved it: the moved copy in that channel's `logbackups` (found as
+    `finish_rotated` finds it) is read from that channel's cursor under the
+    channel's key, marked covered in the batch that finishes it, and left
+    out of the pass under its own name; then the new file is read from 0.
+    A settle that ends early leaves the channel's file alone that pass, so
+    the next pass resumes it. Not handled (inferred, as before): a channel
+    whose identity was never stored (a database from before this change,
+    on its first rotation), and a channel whose `Game.log` is missing
+    altogether when the pass runs; both read the moved copy in full once.
+    Schema version 3 means an older build refuses the database. Verified
+    by `another_channels_rotated_log_is_not_counted_twice` (280 lines
+    stored for 180 before).
