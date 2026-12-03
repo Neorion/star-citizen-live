@@ -34,6 +34,14 @@ impl fmt::Display for AudioError {
 }
 
 impl std::error::Error for AudioError {}
+pub mod backend;
+pub mod cpal_backend;
 pub mod device;
+mod engine;
+pub mod fake;
+
+pub use backend::{Backend, DeviceFormat};
+pub use device::DeviceList;
+pub use engine::{AudioConfig, AudioEngine};
 pub mod jitter;
 pub mod mixer;
