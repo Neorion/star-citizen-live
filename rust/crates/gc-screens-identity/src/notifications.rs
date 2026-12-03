@@ -41,6 +41,9 @@ pub(crate) fn target(item: &Value) -> String {
     let kind = s(item, "kind");
     let mission = s(refs, "missionId");
     let group = s(refs, "groupId");
+    if kind == "DelegationRequest" {
+        return "/account/signers".into();
+    }
     if !mission.is_empty() && !kind.starts_with("Wallet") {
         return format!("/missions/{}", enc(mission));
     }
@@ -77,6 +80,7 @@ fn kind_label(kind: &str) -> &str {
         "WalletEscrow" => "escrow",
         "WalletPayout" => "payout",
         "WalletWithdrawal" => "withdrawal",
+        "DelegationRequest" => "signing request",
         "" => "notice",
         k => k,
     }
@@ -437,6 +441,27 @@ impl NotificationsPage {
                                     Then::Refresh,
                                 );
                             }
+                        }
+                    }
+                }
+                "DelegationRequest" if pending => {
+                    // A linked signer asks this identity to sign (Passport
+                    // v2 delegation); nothing is signed without a click.
+                    let hash = s(refs, "request").to_string();
+                    let enabled = !busy && !hash.is_empty();
+                    for (label, action) in [("Sign", "sign"), ("Decline", "decline")] {
+                        let go = if action == "sign" {
+                            primary(ui, label, enabled)
+                        } else {
+                            ghost(ui, label, enabled)
+                        };
+                        if go {
+                            self.post(
+                                cx,
+                                format!("/delegation/requests/{}/{action}", enc(&hash)),
+                                json!({}),
+                                Then::Refresh,
+                            );
                         }
                     }
                 }

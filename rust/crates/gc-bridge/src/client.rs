@@ -65,6 +65,26 @@ struct UnlockReply {
 #[derive(Serialize)]
 struct UnlockBody<'a> {
     xprv: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network: Option<&'a str>,
+}
+
+/// The `identity/session` unlock body: `{xprv}` plus `account` and
+/// `network` when the key names them (Passport v2).
+fn unlock_body(key: &IdentityKey) -> Result<Zeroizing<Vec<u8>>> {
+    let mut body = Zeroizing::new(Vec::with_capacity(key.expose().len() + 64));
+    // Serialize from the borrowed key so no unzeroized copy is made.
+    serde_json::to_writer(
+        &mut *body,
+        &UnlockBody {
+            xprv: key.expose(),
+            account: key.account(),
+            network: key.network(),
+        },
+    )?;
+    Ok(body)
 }
 
 #[derive(Serialize)]
@@ -189,13 +209,12 @@ impl SidecarClient {
         )?)?)
     }
 
-    /// Unlock the sidecar's identity (`POST …/identity/session {xprv}`).
-    /// Returns the identity's public key. The request body holding the key
-    /// is zeroized after it is written; the key is never logged.
+    /// Unlock the sidecar's identity (`POST …/identity/session {xprv,
+    /// account?, network?}`). Returns the identity's public key. The request
+    /// body holding the key is zeroized after it is written; the key is
+    /// never logged.
     pub fn unlock(&self, key: &IdentityKey) -> Result<String> {
-        let mut body = Zeroizing::new(Vec::with_capacity(key.expose().len() + 32));
-        // Serialize from the borrowed key so no unzeroized copy is made.
-        serde_json::to_writer(&mut *body, &UnlockBody { xprv: key.expose() })?;
+        let body = unlock_body(key)?;
         let reply = self.call("POST", "/identity/session", Some(&body))?;
         drop(body);
         let r: UnlockReply = serde_json::from_slice(&reply)?;
@@ -260,5 +279,21 @@ mod tests {
         assert_eq!(c.timeout_for(usize::MAX), MAX_REQUEST_TIMEOUT);
         let slow = c.with_timeout(Duration::from_secs(600));
         assert_eq!(slow.timeout_for(usize::MAX), Duration::from_secs(600));
+    }
+
+    #[test]
+    fn unlock_body_adds_account_and_network_only_when_known() {
+        let v = |k: &IdentityKey| -> serde_json::Value {
+            serde_json::from_slice(&unlock_body(k).unwrap()).unwrap()
+        };
+        let plain = IdentityKey::new("xprv-test-only".into());
+        assert_eq!(v(&plain), serde_json::json!({ "xprv": "xprv-test-only" }));
+        let full = plain
+            .with_account(Some(0))
+            .with_network(Some("regtest".into()));
+        assert_eq!(
+            v(&full),
+            serde_json::json!({ "xprv": "xprv-test-only", "account": 0, "network": "regtest" })
+        );
     }
 }

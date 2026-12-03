@@ -3,8 +3,8 @@
 //! The format is the Electron app's own (`functions/identity.js`
 //! `encryptIdentity`, version 1): the secret JSON `{mnemonic, xprv}` sealed
 //! with AES-256-GCM under a key from scrypt (N = 16384, r = 8, p = 1, 32
-//! bytes), every binary field hex, public fields (`pubkey`, `xpub`) in the
-//! clear. That is app code, not Fabric code, and both parts are standard
+//! bytes), every binary field hex, public fields (`pubkey`, `account`,
+//! `network`, wallet xpubs) in the clear. That is app code, not Fabric code, and both parts are standard
 //! (scrypt is RFC 7914, AES-GCM is NIST SP 800-38D), so the Rust app writes
 //! exactly the same file. An Electron `identity.json` or `.enc.json` backup
 //! therefore imports as is, and a backup made here opens in Electron.
@@ -12,8 +12,16 @@
 //! Version 2 (PBKDF2-SHA256, 210 000 rounds) is the Android app's format; it
 //! is read for imports but never written.
 //!
-//! Nothing here derives keys from the seed: the pubkey and xpub come from
-//! the sidecar (Fabric code) and are stored as given.
+//! Fabric Passport v2: the secret `xprv` is the master key; `account` and
+//! `network` pick the identity under it (absent in older files: account 0,
+//! the sidecar's default network, which gives the same pubkey as before).
+//! Older files also carry an `xpub`; it is kept when read but no longer
+//! written or used. Upstream Electron now stores a `FabricAccountVault`
+//! (sealed by `@fabric/core`), which this file does not read: such a file is
+//! refused with a clear message, and the user restores from the seed.
+//!
+//! Nothing here derives keys from the seed: the public fields come from the
+//! sidecar (Fabric code) and are stored as given.
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -71,6 +79,35 @@ pub struct Blob {
     pub created_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,
+    /// Passport v2 account index under the master key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<u32>,
+    /// Wallet xpubs from a master-seed vault (public), so the wallet can be
+    /// watched while locked. Unlocked, the sidecar uses its own keys.
+    #[serde(
+        rename = "walletXpubs",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub wallet: Option<WalletXpubs>,
+}
+
+/// Public wallet keys of one account (`m/84'` SegWit and `m/44'` standard).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WalletXpubs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segwit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standard: Option<String>,
+}
+
+/// Public facts about a key, stored in the clear next to the sealed secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Public {
+    pub pubkey: String,
+    pub account: Option<u32>,
+    pub network: Option<String>,
+    pub wallet: Option<WalletXpubs>,
 }
 
 /// The decrypted secret. Wiped on drop; never printed.
@@ -185,9 +222,7 @@ fn derive_key(kdf: &Kdf, password: &str) -> Result<Zeroizing<[u8; KEY_LEN]>, Key
 /// purpose (about 16 MiB and a few hundred ms): call it off the UI thread.
 pub fn seal(
     secret: &Secret,
-    pubkey: &str,
-    xpub: Option<&str>,
-    network: Option<&str>,
+    public: &Public,
     password: &str,
     created_at: String,
 ) -> Result<Blob, KeyError> {
@@ -235,11 +270,13 @@ pub fn seal(
         iv: hex::encode(iv),
         tag: hex::encode(tag),
         ciphertext: hex::encode(sealed),
-        pubkey: pubkey.to_string(),
-        xpub: xpub.map(str::to_string),
-        id: Some(pubkey.to_string()),
+        pubkey: public.pubkey.clone(),
+        xpub: None,
+        id: Some(public.pubkey.clone()),
         created_at: Some(created_at),
-        network: network.map(str::to_string),
+        network: public.network.clone(),
+        account: public.account,
+        wallet: public.wallet.clone(),
     })
 }
 
@@ -283,6 +320,14 @@ pub fn open(blob: &Blob, password: &str) -> Result<Secret, KeyError> {
 
 /// Parse an identity file or an exported backup (the `type` field is ignored).
 pub fn parse(bytes: &[u8]) -> Result<Blob, KeyError> {
+    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(bytes) {
+        if v["type"] == "FabricAccountVault" {
+            return Err(KeyError::Unsupported(
+                "it is a newer GoonCitizen account vault; restore from your seed phrase instead"
+                    .into(),
+            ));
+        }
+    }
     let b: Blob =
         serde_json::from_slice(bytes).map_err(|e| KeyError::NotAnIdentity(e.to_string()))?;
     if b.ciphertext.is_empty() || b.pubkey.is_empty() {
@@ -536,20 +581,29 @@ mod tests {
             xprv: Zeroizing::new(e["xprv"].as_str().unwrap().into()),
             mnemonic: Some(Zeroizing::new(e["mnemonic"].as_str().unwrap().into())),
         };
+        let short = Public {
+            pubkey: "02ab".into(),
+            ..Public::default()
+        };
         assert_eq!(
-            seal(&secret, "02ab", None, None, "short", now_iso()).unwrap_err(),
+            seal(&secret, &short, "short", now_iso()).unwrap_err(),
             KeyError::PasswordTooShort
         );
-        let blob = seal(
-            &secret,
-            e["pubkey"].as_str().unwrap(),
-            e["xpub"].as_str(),
-            None,
-            "test-password-only",
-            now_iso(),
-        )
-        .unwrap();
+        let public = Public {
+            pubkey: e["pubkey"].as_str().unwrap().into(),
+            account: Some(0),
+            network: Some("regtest".into()),
+            wallet: Some(WalletXpubs {
+                segwit: Some("xpub-segwit-test".into()),
+                standard: None,
+            }),
+        };
+        let blob = seal(&secret, &public, "test-password-only", now_iso()).unwrap();
         let v = serde_json::to_value(&blob).unwrap();
+        assert_eq!(v["account"], 0);
+        assert_eq!(v["network"], "regtest");
+        assert_eq!(v["walletXpubs"]["segwit"], "xpub-segwit-test");
+        assert!(v.get("xpub").is_none());
         assert_eq!(v["kdf"]["N"], 16384);
         assert_eq!(v["kdf"]["algorithm"], "scrypt");
         assert_eq!(v["cipher"], "aes-256-gcm");
@@ -580,6 +634,17 @@ mod tests {
         assert!(backup_file_name(&back).starts_with("gooncitizen-identity-02df008d"));
         assert!(kf.remove().unwrap());
         assert!(!kf.remove().unwrap());
+    }
+
+    #[test]
+    fn old_files_without_account_still_load_and_vaults_are_refused() {
+        let blob = parse(&std::fs::read(format!("{FIX}/electron-identity.json")).unwrap()).unwrap();
+        assert_eq!(blob.account, None);
+        assert_eq!(blob.wallet, None);
+        // The old public xpub is kept as read.
+        assert_eq!(blob.xpub.as_deref(), expected()["xpub"].as_str());
+        let vault = br#"{"type":"FabricAccountVault","v":2,"seal":{},"current":{},"accounts":{}}"#;
+        assert!(matches!(parse(vault), Err(KeyError::Unsupported(m)) if m.contains("seed phrase")));
     }
 
     #[test]

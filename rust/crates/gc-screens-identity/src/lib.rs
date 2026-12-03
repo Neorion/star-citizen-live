@@ -17,6 +17,7 @@ pub mod network;
 pub mod notifications;
 pub mod onboarding;
 pub mod settings;
+pub mod signers;
 pub mod wallet;
 
 #[cfg(test)]

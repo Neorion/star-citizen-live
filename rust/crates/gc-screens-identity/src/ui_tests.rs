@@ -186,9 +186,10 @@ fn onboarding_create_stores_key_unlocks_and_unblocks() {
     fake.on(
         &format!("POST {P}/identity/derive"),
         200,
+        // Passport v2 shape: no xpub; account and network are kept.
         json!({ "type": "IdentityKeys", "data": {
-            "mnemonic": e["mnemonic"], "xprv": e["xprv"], "xpub": e["xpub"],
-            "pubkey": e["pubkey"], "network": "regtest" } }),
+            "mnemonic": e["mnemonic"], "xprv": e["xprv"], "pubkey": e["pubkey"],
+            "id": e["pubkey"], "account": 0, "network": "regtest" } }),
     );
     let keys = keys_in(d.path());
     let mut h = harness(Onboarding::new(keys.clone()), &fake, up());
@@ -205,10 +206,10 @@ fn onboarding_create_stores_key_unlocks_and_unblocks() {
         Some(Some(json!({ "create": true })))
     );
     assert!(d.path().join(crate::keyfile::FILE_NAME).exists());
-    assert_eq!(
-        keys.summary().unwrap().pubkey,
-        e["pubkey"].as_str().unwrap()
-    );
+    let sum = keys.summary().unwrap();
+    assert_eq!(sum.pubkey, e["pubkey"].as_str().unwrap());
+    assert_eq!(sum.account, Some(0));
+    assert_eq!(sum.network.as_deref(), Some("regtest"));
     // The seed backup holds the gate even once the shell is unlocked.
     assert_eq!(h.state().screen.step(), Some(Step::Backup));
     assert!(h.state().screen.blocking(&signed_in()));
@@ -273,9 +274,21 @@ fn wallet_send_confirms_before_posting() {
         200,
         json!({ "data": { "txid": "00" } }),
     );
+    // Unlocked, the sidecar watches its own wallet and names the xpub.
+    fake.on(
+        &format!("GET {P}/bitcoin/wallet"),
+        200,
+        json!({ "type": "BitcoinWallet", "data": { "balanceSats": 0 },
+                "watchXpub": "xpub-watch-test-only" }),
+    );
     let mut g = signed_in();
     g.features.insert("wallet".into(), true);
     let mut h = harness(WalletTab::new(keys_in(d.path())), &fake, g);
+    settle(&mut h, "wallet answer", |_| {
+        has_request(&fake, "GET", &format!("{P}/bitcoin/wallet")).is_some()
+    });
+    // No xpub in the query while unlocked.
+    assert!(!fake.requests().iter().any(|r| r.1.contains("xpub=")));
     h.step();
     click(&mut h, "Send");
     type_into(&mut h, "Send to address", "bcrt1qfakeaddressfortestsonly");
@@ -300,7 +313,7 @@ fn wallet_send_confirms_before_posting() {
         .unwrap();
     assert_eq!(body["to"], "bcrt1qfakeaddressfortestsonly");
     assert_eq!(body["amountSats"], 1500);
-    assert_eq!(body["xpub"], expected()["xpub"]);
+    assert_eq!(body["xpub"], "xpub-watch-test-only");
 }
 
 #[test]
@@ -605,4 +618,358 @@ fn registry_has_everything() {
     assert!(r.pages.iter().any(|p| p.open("/notifications").is_some()));
     assert!(r.chrome.iter().any(|(s, _)| *s == gc_screen::Slot::Gate));
     assert!(r.chrome.iter().any(|(s, _)| *s == gc_screen::Slot::Banner));
+}
+
+// ------------------------------------------------------------ Passport v2
+
+#[test]
+fn restore_body_takes_a_derivation_password_except_for_xprv() {
+    use crate::onboarding::restore_body;
+    let e = expected();
+    let words = e["mnemonic"].as_str().unwrap();
+    assert_eq!(restore_body(words, ""), json!({ "mnemonic": words }));
+    assert_eq!(
+        restore_body(&format!("  {words} "), "test-pass-only"),
+        json!({ "mnemonic": words, "passphrase": "test-pass-only" })
+    );
+    let x = e["xprv"].as_str().unwrap();
+    assert_eq!(restore_body(x, "ignored"), json!({ "xprv": x }));
+    assert_eq!(
+        restore_body("00".repeat(32).as_str(), ""),
+        json!({ "seed": "00".repeat(32) })
+    );
+}
+
+fn vault_preview() -> Value {
+    let e = expected();
+    json!({ "type": "MasterSeedVault", "data": {
+        "mnemonic": e["mnemonic"], "network": "regtest", "account": 0,
+        "identity": { "path": "m/44'/7778'/0'/0/0", "pubkey": e["pubkey"] },
+        "wallet": {
+            "segwit": { "path": "m/84'/1'/0'", "xpub": "xpub-segwit-test-only" },
+            "taproot": { "path": "m/86'/1'/0'", "xpub": "xpub-taproot-test-only" },
+            "standard": { "path": "m/44'/1'/0'", "xpub": "xpub-standard-test-only" },
+            "receive": "segwit"
+        },
+        "cosigner": { "path": "m/87'/1'/0'/0/0", "pubkey": "03cc" }
+    } })
+}
+
+#[test]
+fn master_seed_wizard_previews_public_keys_then_installs_by_deriving_again() {
+    let d = tempfile::tempdir().unwrap();
+    let e = expected();
+    let fake = FakeTransport::new();
+    // One route answers both calls: the vault preview first, the install after.
+    fake.on(&format!("POST {P}/identity/derive"), 200, vault_preview());
+    let keys = keys_in(d.path());
+    let mut h = harness(Onboarding::new(keys.clone()), &fake, up());
+    click(&mut h, "Master seed wizard");
+    click(&mut h, "Continue");
+    type_into(
+        &mut h,
+        "Derivation password (min 8 characters)",
+        "test-pass-only",
+    );
+    type_into(&mut h, "Confirm derivation password", "test-pass-only");
+    // The unlock password must differ from the derivation password.
+    type_into(&mut h, "Password (min 8 characters)", "test-pass-only");
+    type_into(&mut h, "Confirm password", "test-pass-only");
+    h.get_by_label_contains("different unlock password");
+    type_into(&mut h, "Password (min 8 characters)", "test-password-only");
+    type_into(&mut h, "Confirm password", "test-password-only");
+    click(&mut h, "Generate seed and keys");
+    wait_label(&mut h, "I wrote down the seed phrase.");
+    assert_eq!(
+        has_request(&fake, "POST", &format!("{P}/identity/derive")),
+        Some(Some(json!({ "vault": { "passphrase": "test-pass-only" } })))
+    );
+    // Seed words, identity pubkey, wallet xpubs and cosigner are shown.
+    h.get_by_label("12. about");
+    h.get_by_label(e["pubkey"].as_str().unwrap());
+    h.get_by_label_contains("Wallet m/84'/1'/0' (SegWit)");
+    h.get_by_label("03cc");
+
+    fake.on(
+        &format!("POST {P}/identity/derive"),
+        200,
+        json!({ "type": "IdentityKeys", "data": {
+            "mnemonic": e["mnemonic"], "xprv": e["xprv"], "pubkey": e["pubkey"],
+            "id": e["pubkey"], "account": 0, "network": "regtest" } }),
+    );
+    click(&mut h, "I wrote down the seed phrase.");
+    click(&mut h, "I wrote down the derivation password with it.");
+    click(&mut h, "Use this seed here");
+    settle(&mut h, "unlock after install", |st| {
+        unlocked_xprv(st).is_some()
+    });
+    let bodies: Vec<Value> = fake
+        .requests()
+        .into_iter()
+        .filter(|r| r.0 == "POST" && r.1 == format!("{P}/identity/derive"))
+        .filter_map(|r| r.2)
+        .collect();
+    assert_eq!(
+        bodies.last(),
+        Some(
+            &json!({ "mnemonic": e["mnemonic"], "passphrase": "test-pass-only",
+                      "account": 0, "network": "regtest" })
+        )
+    );
+    let sum = keys.summary().unwrap();
+    assert_eq!(sum.pubkey, e["pubkey"].as_str().unwrap());
+    let w = sum.wallet.unwrap();
+    assert_eq!(w.segwit.as_deref(), Some("xpub-segwit-test-only"));
+    assert_eq!(w.standard.as_deref(), Some("xpub-standard-test-only"));
+    // The seed words are not stored with the master key.
+    let blob = crate::keyfile::KeyFile::new(d.path())
+        .load()
+        .unwrap()
+        .unwrap();
+    let secret = crate::keyfile::open(&blob, "test-password-only").unwrap();
+    assert!(secret.mnemonic.is_none());
+    assert!(!h.state().screen.blocking(&signed_in()));
+}
+
+#[test]
+fn master_seed_install_refuses_a_key_that_does_not_match_the_preview() {
+    let d = tempfile::tempdir().unwrap();
+    let e = expected();
+    let fake = FakeTransport::new();
+    fake.on(&format!("POST {P}/identity/derive"), 200, vault_preview());
+    let keys = keys_in(d.path());
+    let mut h = harness(Onboarding::new(keys.clone()), &fake, up());
+    click(&mut h, "Master seed wizard");
+    click(&mut h, "Continue");
+    type_into(
+        &mut h,
+        "Derivation password (min 8 characters)",
+        "test-pass-only",
+    );
+    type_into(&mut h, "Confirm derivation password", "test-pass-only");
+    type_into(&mut h, "Password (min 8 characters)", "test-password-only");
+    type_into(&mut h, "Confirm password", "test-password-only");
+    click(&mut h, "Generate seed and keys");
+    wait_label(&mut h, "I wrote down the seed phrase.");
+    fake.on(
+        &format!("POST {P}/identity/derive"),
+        200,
+        json!({ "type": "IdentityKeys", "data": {
+            "xprv": e["xprv"], "pubkey": "03dd", "account": 0, "network": "regtest" } }),
+    );
+    click(&mut h, "I wrote down the seed phrase.");
+    click(&mut h, "I wrote down the derivation password with it.");
+    click(&mut h, "Use this seed here");
+    settle(&mut h, "mismatch error", |st| {
+        st.screen.error_text().is_some()
+    });
+    assert!(h
+        .state()
+        .screen
+        .error_text()
+        .unwrap()
+        .contains("does not match"));
+    assert!(unlocked_xprv(h.state()).is_none());
+    assert!(keys.summary().is_none());
+}
+
+#[test]
+fn wallet_watches_stored_vault_xpubs_while_locked() {
+    use crate::keyfile::WalletXpubs;
+    use crate::wallet::wallet_query;
+    assert_eq!(wallet_query(true, None).as_deref(), Some(""));
+    assert_eq!(wallet_query(false, None), None);
+    let w = WalletXpubs {
+        segwit: Some("xpub-a".into()),
+        standard: Some("xpub-b".into()),
+    };
+    assert_eq!(
+        wallet_query(false, Some(&w)).as_deref(),
+        Some("xpub=xpub-a&standardXpub=xpub-b")
+    );
+    assert_eq!(wallet_query(true, Some(&w)).as_deref(), Some(""));
+}
+
+fn signers_view(pairing: Value) -> Value {
+    json!({ "type": "LinkedSigners", "data": {
+        "pubkey": "02df",
+        "mailboxes": ["https://relay.example.test"],
+        "pairing": pairing,
+        "pending": [ { "hash": "aa11", "title": "Sign a message", "summary": "Test request",
+                       "from": { "label": "Passport" } } ],
+        "signers": [ {
+            "pubkey": "03ee00000000000000000000000000000000000000000000000000000000000001",
+            "label": "Passport", "sameIdentity": true, "linkedAt": "2026-01-01T00:00:00.000Z",
+            "given": [ { "hash": "bb22", "direction": "given", "scopes": ["identity", "passport"],
+                         "revoked": false } ],
+            "received": [ { "hash": "cc33", "direction": "received", "scopes": ["identity"],
+                            "revoked": false } ]
+        } ]
+    } })
+}
+
+fn signers_page(fake: &Arc<FakeTransport>) -> Harness<'static, St<crate::identity::AccountPage>> {
+    let d = tempfile::tempdir().unwrap();
+    let page =
+        crate::identity::AccountPage::new(keys_in(d.path()), crate::identity::Section::Signers);
+    harness(page, fake, signed_in())
+}
+
+#[test]
+fn account_routes_open_linked_signers() {
+    use crate::identity::Section;
+    assert_eq!(
+        Section::from_route("/account/signers"),
+        Some(Section::Signers)
+    );
+    // The old Devices route still lands on Linked signers.
+    assert_eq!(
+        Section::from_route("/account/devices"),
+        Some(Section::Signers)
+    );
+}
+
+#[test]
+fn linked_signers_lists_and_posts_the_delegation_routes() {
+    let fake = FakeTransport::new();
+    fake.on(
+        &format!("GET {P}/delegation"),
+        200,
+        signers_view(Value::Null),
+    );
+    for r in [
+        "invitations",
+        "invitations/accept",
+        "requests/aa11/sign",
+        "requests/aa11/decline",
+        "grants/bb22/revoke",
+        "signers/03ee00000000000000000000000000000000000000000000000000000000000001/unlink",
+    ] {
+        fake.on(
+            &format!("POST {P}/delegation/{r}"),
+            200,
+            json!({ "ok": true }),
+        );
+    }
+    let mut h = signers_page(&fake);
+    wait_label(&mut h, "Unlink Passport");
+    h.get_by_label("Same player");
+    h.get_by_label("You allow: Act as this player, Sign in to websites");
+    h.get_by_label("It allows you: Act as this player");
+    h.get_by_label("Passport · Test request");
+
+    let post = |r: &str| format!("{P}/delegation/{r}");
+    let wait = |h: &mut Harness<'static, St<crate::identity::AccountPage>>, r: &str| {
+        let path = post(r);
+        settle(h, r, |_| has_request(&fake, "POST", &path).is_some());
+        settle(h, "idle", |st| !st.screen.signers_busy());
+    };
+    click(&mut h, "Show an invitation");
+    wait(&mut h, "invitations");
+    assert_eq!(
+        has_request(&fake, "POST", &post("invitations")),
+        Some(Some(json!({ "hub": "https://relay.example.test" })))
+    );
+    type_into(&mut h, "Invitation", "fabric:test-invitation-only");
+    click(&mut h, "Use invitation");
+    wait(&mut h, "invitations/accept");
+    assert_eq!(
+        has_request(&fake, "POST", &post("invitations/accept")),
+        Some(Some(json!({ "invitation": "fabric:test-invitation-only" })))
+    );
+    click(&mut h, "Sign");
+    wait(&mut h, "requests/aa11/sign");
+    click(&mut h, "Decline");
+    wait(&mut h, "requests/aa11/decline");
+    click(&mut h, "Revoke");
+    wait(&mut h, "grants/bb22/revoke");
+    click(&mut h, "Unlink Passport");
+    wait(
+        &mut h,
+        "signers/03ee00000000000000000000000000000000000000000000000000000000000001/unlink",
+    );
+    // Nothing from the removed Passport v1 routes.
+    assert!(!fake
+        .requests()
+        .iter()
+        .any(|r| r.1.contains("fabric-login") || r.1.contains("cross-sign")));
+}
+
+#[test]
+fn linked_signers_pairing_confirms_the_chosen_scopes() {
+    let fake = FakeTransport::new();
+    fake.on(
+        &format!("GET {P}/delegation"),
+        200,
+        signers_view(json!({ "mode": "offer", "status": "confirm", "sas": "123456",
+                              "peerLabel": "Passport", "rendezvous": "https://relay.example.test" })),
+    );
+    fake.on(
+        &format!("POST {P}/delegation/pairing/confirm"),
+        200,
+        json!({ "ok": true }),
+    );
+    fake.on(
+        &format!("POST {P}/delegation/pairing/cancel"),
+        200,
+        json!({ "ok": true }),
+    );
+    let mut h = signers_page(&fake);
+    wait_label(&mut h, "123456");
+    // The add form is hidden while a pairing is open.
+    assert_eq!(h.query_all_by_label("Show an invitation").count(), 0);
+    click(&mut h, "Sign in to websites");
+    click(&mut h, "The codes match");
+    let path = format!("{P}/delegation/pairing/confirm");
+    settle(&mut h, "confirm", |_| {
+        has_request(&fake, "POST", &path).is_some()
+    });
+    assert_eq!(
+        has_request(&fake, "POST", &path),
+        Some(Some(json!({ "scopes": ["identity", "passport"] })))
+    );
+    settle(&mut h, "idle", |st| !st.screen.signers_busy());
+    click(&mut h, "Cancel");
+    let cancel = format!("{P}/delegation/pairing/cancel");
+    settle(&mut h, "cancel", |_| {
+        has_request(&fake, "POST", &cancel).is_some()
+    });
+}
+
+#[test]
+fn linked_signers_show_the_locked_answer() {
+    let fake = FakeTransport::new();
+    fake.on(
+        &format!("GET {P}/delegation"),
+        503,
+        json!({ "error": "Unlock your identity to manage linked signers.", "locked": true }),
+    );
+    let mut h = signers_page(&fake);
+    wait_label(&mut h, "Unlock your identity to manage linked signers.");
+}
+
+#[test]
+fn notifications_sign_a_delegation_request() {
+    let fake = FakeTransport::new();
+    fake.on(
+        &format!("GET {P}/inbox?scope=notifications"),
+        200,
+        json!({ "data": [
+            { "id": "delegation:aa11", "kind": "DelegationRequest", "status": "pending",
+              "title": "Sign a message", "refs": { "request": "aa11" } }
+        ] }),
+    );
+    fake.on(
+        &format!("POST {P}/delegation/requests/aa11/sign"),
+        200,
+        json!({ "ok": true, "status": "signed" }),
+    );
+    let mut h = harness(NotificationsPage::new(), &fake, signed_in());
+    wait_label(&mut h, "Sign");
+    h.get_by_label("signing request");
+    click(&mut h, "Sign");
+    let path = format!("{P}/delegation/requests/aa11/sign");
+    settle(&mut h, "sign", |_| {
+        has_request(&fake, "POST", &path).is_some()
+    });
 }

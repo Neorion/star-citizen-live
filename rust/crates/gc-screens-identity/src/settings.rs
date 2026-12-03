@@ -1,12 +1,12 @@
 //! Settings sections owned by this crate (port of the matching parts of
-//! `Settings.js`): Identity & presence, Privacy, Linked devices, Fabric
+//! `Settings.js`): Identity & presence, Privacy, Linked signers, Fabric
 //! network and Share encoding.
 //!
 //! Each reads `GET /settings` while shown, writes `PUT /settings/:name
 //! {value}`, then pushes `Action::SettingsChanged` so the shell reloads.
 
 use crate::common::{
-    self, arr, ghost, muted, primary, put_setting, s, secondary, settings_result, warn, Writes,
+    self, ghost, muted, primary, put_setting, secondary, settings_result, warn, Writes,
 };
 use crate::identity::sync_facts;
 use egui::{RichText, Ui};
@@ -60,7 +60,7 @@ impl Kind {
         match self {
             Kind::Identity => "Identity & presence",
             Kind::Privacy => "Privacy",
-            Kind::LinkedDevices => "Linked devices",
+            Kind::LinkedDevices => "Linked signers",
             Kind::FabricNetwork => "Fabric network",
             Kind::ShareEncoding => "Share encoding",
         }
@@ -340,7 +340,7 @@ impl SettingsSection {
     fn show_devices(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         muted(
             ui,
-            "Devices that share this identity. Revoking publishes a signed revoke on Fabric; a lost device stays you until another device revokes it.",
+            "Apps you link (Passport, GoonCitizen elsewhere, a Hub) keep their own keys. One you let act as this player gets your notes, groups, tags and recent chat over Fabric until you unlink it.",
         );
         if let Some(sync) = self.sync.as_ref().and_then(Poller::value) {
             let (head, facts) = sync_facts(gc_screen::data(sync));
@@ -349,33 +349,9 @@ impl SettingsSection {
                 muted(ui, &f);
             }
         }
-        let devices: Vec<Value> = arr(&self.val("linkedDevices")).to_vec();
-        if devices.is_empty() {
-            muted(ui, "No linked devices.");
+        if secondary(ui, "Manage linked signers", true) {
+            cx.actions.push(Action::Navigate("/account/signers".into()));
         }
-        for d in &devices {
-            let id = [s(d, "peerFabricId"), s(d, "pubkey"), s(d, "id")]
-                .into_iter()
-                .find(|x| !x.is_empty())
-                .unwrap_or("");
-            let label = [s(d, "label"), s(d, "name")]
-                .into_iter()
-                .find(|x| !x.is_empty())
-                .unwrap_or("device");
-            ui.horizontal(|ui| {
-                ui.label(label);
-                common::mono(ui, &common::short_key(id));
-            });
-        }
-        ui.horizontal(|ui| {
-            if secondary(ui, "Manage linked devices", true) {
-                cx.actions.push(Action::Navigate("/account/devices".into()));
-            }
-            if ghost(ui, "Add a device", true) {
-                cx.actions
-                    .push(Action::Navigate("/account/security".into()));
-            }
-        });
     }
 
     fn show_fabric(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
