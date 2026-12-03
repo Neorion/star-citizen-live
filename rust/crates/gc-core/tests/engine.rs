@@ -104,6 +104,26 @@ fn reference_counts(files: &[&str]) -> Counts {
 
 /// Same, for log files given by content.
 fn reference_counts_of(texts: &[String]) -> Counts {
+    reference_store(texts, false).counts().unwrap()
+}
+
+/// What the store holds while the last of `files` is the live log: its
+/// session row waits until it is finished (review finding 6).
+fn live_reference_counts(files: &[&str]) -> Counts {
+    let texts: Vec<String> = files
+        .iter()
+        .map(|n| fs::read_to_string(fixture(n)).unwrap())
+        .collect();
+    live_reference_counts_of(&texts)
+}
+
+fn live_reference_counts_of(texts: &[String]) -> Counts {
+    reference_store(texts, true).counts().unwrap()
+}
+
+/// A fresh store after ingesting `texts`, one log file each, in order (UTC).
+/// With `last_live`, the last file's session row is not written yet.
+fn reference_store(texts: &[String], last_live: bool) -> Store {
     let mut store = Store::open_in_memory().unwrap();
     for (i, text) in texts.iter().enumerate() {
         let lines: Vec<ParsedLine> = text.lines().filter_map(gc_parse::parse_line).collect();
@@ -118,12 +138,12 @@ fn reference_counts_of(texts: &[String]) -> Counts {
                 cursor: &c,
                 from_offset: 0,
                 lines: &lines,
-                at_eof: true,
+                at_eof: !(last_live && i + 1 == texts.len()),
                 utc_offset_minutes: 0,
             })
             .unwrap();
     }
-    store.counts().unwrap()
+    store
 }
 
 fn drain(rx: &Receiver<BusMessage>) -> Vec<BusMessage> {
@@ -143,7 +163,7 @@ fn live_append_reaches_subscribers_monitor_and_store() {
         let m = monitor(&api);
         m["status"] == "STARTED" && !m["recent"].as_array().unwrap().is_empty()
     });
-    let seeded = reference_counts(&["sample-missions"]);
+    let seeded = live_reference_counts(&["sample-missions"]);
     wait_for("store catch-up", || counts(&api) == seeded);
     let before = monitor(&api)["recent"].as_array().unwrap().len();
     drain(&rx);
@@ -179,8 +199,9 @@ fn live_append_reaches_subscribers_monitor_and_store() {
     assert!(m["recent"].as_array().unwrap().len() > before);
     assert!(m["counts"]["session"]["kills"].as_u64().unwrap() > 0);
     // One file now holds both fixtures.
-    let both =
-        reference_counts_of(&[fs::read_to_string(fixture("sample-missions")).unwrap() + &extra]);
+    let both = live_reference_counts_of(&[
+        fs::read_to_string(fixture("sample-missions")).unwrap() + &extra
+    ]);
     wait_for("appended lines stored", || counts(&api) == both);
 
     // Session collections and the feed see the appended lines too.
@@ -214,7 +235,7 @@ fn early_ended_live_catch_up_is_retried() {
 
     // The first three catch-ups fail; nothing is appended, yet the store
     // catches up through the retries.
-    let seeded = reference_counts(&["sample-missions"]);
+    let seeded = live_reference_counts(&["sample-missions"]);
     wait_for("store catch-up by retry", || counts(&api) == seeded);
     assert_eq!(probe.fail_next.load(SeqCst), 0);
     assert!(probe.runs.load(SeqCst) >= 4, "three failures and a success");
@@ -268,7 +289,7 @@ fn early_ended_live_catch_up_is_retried() {
         .unwrap()
         .write_all(more.as_bytes())
         .unwrap();
-    let all = reference_counts_of(&[fs::read_to_string(fixture("sample-missions")).unwrap()
+    let all = live_reference_counts_of(&[fs::read_to_string(fixture("sample-missions")).unwrap()
         + &extra
         + &more]);
     wait_for("catch-up after new lines", || counts(&api) == all);
@@ -348,13 +369,13 @@ fn rotated_live_log_is_not_counted_twice() {
     let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
     let api = core.api();
     wait_for("first log", || {
-        sync_done(&api) && counts(&api) == reference_counts(&["sample-audit"])
+        sync_done(&api) && counts(&api) == live_reference_counts(&["sample-audit"])
     });
 
     // Rotate while running: the game moves Game.log aside and starts anew.
     fs::rename(&l.live, l.backups.join("Game Build(1) 01.log")).unwrap();
     fs::copy(fixture("sample-missions"), &l.live).unwrap();
-    let two = reference_counts(&["sample-audit", "sample-missions"]);
+    let two = live_reference_counts(&["sample-audit", "sample-missions"]);
     wait_for("rotation while running", || counts(&api) == two);
     core.shutdown();
 
@@ -363,7 +384,7 @@ fn rotated_live_log_is_not_counted_twice() {
     fs::copy(fixture("sample-quantum-crime"), &l.live).unwrap();
     let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
     let api = core.api();
-    let three = reference_counts(&["sample-audit", "sample-missions", "sample-quantum-crime"]);
+    let three = live_reference_counts(&["sample-audit", "sample-missions", "sample-quantum-crime"]);
     wait_for("rotation between runs", || {
         sync_done(&api) && counts(&api) == three
     });
@@ -626,9 +647,13 @@ fn shutdown_is_clean_and_quick() {
     // The database is consistent and the next run finishes the job.
     let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
     let api = core.api();
-    let want = reference_counts(&["death-fatal-collision-pilot"]);
+    // The first run may have stored the live session on its way out
+    // (review finding 6), if it had read the login by then.
+    let want = live_reference_counts(&["death-fatal-collision-pilot"]);
+    let caught_up =
+        |c: Counts| c == want || c == reference_counts(&["death-fatal-collision-pilot"]);
     let start = Instant::now();
-    while counts(&api) != want {
+    while !caught_up(counts(&api)) {
         if start.elapsed() >= WAIT {
             // DECISIONS.md open item 13: this timed out once on macOS CI
             // and has not been reproduced. Say which part fell behind.
@@ -637,6 +662,12 @@ fn shutdown_is_clean_and_quick() {
         std::thread::sleep(Duration::from_millis(20));
     }
     core.shutdown();
+    // Closing stored the live session, once.
+    let stored = Store::open(l.data.join(gc_core::DB_FILE))
+        .unwrap()
+        .counts()
+        .unwrap();
+    assert_eq!(stored, reference_counts(&["death-fatal-collision-pilot"]));
 }
 
 /// Why the restarted engine has not reached `want`: the published counts,
@@ -665,4 +696,409 @@ fn restart_report(api: &Arc<dyn LocalApi>, l: &Layout, want: &Counts) -> String 
         counts(api),
         Value::Array(files)
     )
+}
+
+// ---------------------------------------------------------------------------
+// Review 2026-12-03: rotated-log settling, bookkeeping and live sessions.
+
+/// One log line at second `i` of 2026-06-18 (UTC) that every parser pass
+/// counts as a line and a heat cell, and that adds no record.
+fn filler_line(i: u64) -> String {
+    let (h, m, s) = ((i / 3600) % 24, (i / 60) % 60, i % 60);
+    format!("<2026-06-18T{h:02}:{m:02}:{s:02}.000Z> [Notice] <SomeUnrecognizedThing> filler {i} [Team_X][Y]\n")
+}
+
+fn fillers(from: u64, n: u64) -> String {
+    (from..from + n).map(filler_line).collect()
+}
+
+/// The login line of the placeholder pilot, at second `i` of 2026-06-18.
+fn login_line(i: u64, handle: &str) -> String {
+    let (h, m, s) = ((i / 3600) % 24, (i / 60) % 60, i % 60);
+    format!("<2026-06-18T{h:02}:{m:02}:{s:02}.000Z> [Notice] <Legacy login response> [CIG-net] User Login Success - Handle[{handle}] - Time[182954069] [Team_GameServices][Login]\n")
+}
+
+fn append(p: &Path, text: &str) {
+    OpenOptions::new()
+        .append(true)
+        .open(p)
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+}
+
+fn lines_stored(api: &Arc<dyn LocalApi>) -> u64 {
+    api.corpus().unwrap()["historyCounts"]["lines"]
+        .as_u64()
+        .unwrap_or(0)
+}
+
+/// Heat total and session rows straight from the database (core stopped).
+fn stored_heat_and_sessions(l: &Layout) -> (u64, Vec<(String, Option<String>)>) {
+    let h = Store::open(l.data.join(gc_core::DB_FILE))
+        .unwrap()
+        .export_history()
+        .unwrap();
+    (
+        h.heat.values().sum(),
+        h.sessions.into_iter().map(|s| (s.player, s.ts)).collect(),
+    )
+}
+
+/// The review's scenario for finding 1: a 2-line log is stored, 2,350
+/// lines are written while the app is closed, then the game starts and
+/// moves the log into logbackups. Returns the total line count.
+fn rotated_while_closed(l: &Layout) -> u64 {
+    fs::write(&l.live, login_line(0, "TestPilot") + &filler_line(1)).unwrap();
+    let core = Core::start_with(config(l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("first two lines", || {
+        sync_done(&api) && lines_stored(&api) == 2
+    });
+    core.shutdown();
+    append(&l.live, &fillers(2, 2350));
+    fs::rename(&l.live, l.backups.join("Game Build(1) 01.log")).unwrap();
+    // The new log starts with a different first (header) line.
+    fs::write(&l.live, fillers(40_000, 2)).unwrap();
+    2 + 2350 + 2
+}
+
+/// Review finding 1: the app is closed while it settles a log the game
+/// just moved into logbackups. The next start must finish that log; before
+/// the fix it was marked fully read and the rest was never stored.
+#[test]
+fn closing_while_settling_a_rotated_log_loses_nothing() {
+    let l = layout();
+    let total = rotated_while_closed(&l);
+
+    // Close the app after 5 batches of 50 lines of the moved log.
+    let probe = Arc::new(LiveProbe::default());
+    probe.stop_after_batches.store(5, SeqCst);
+    let t = Tuning {
+        live_probe: Some(Arc::clone(&probe)),
+        ..tuning(50)
+    };
+    let core = Core::start_with(config(&l, true), t).unwrap();
+    wait_for("the app to close mid-settle", || probe.halted.load(SeqCst));
+    core.shutdown();
+
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    assert_eq!(lines_stored(&api), total, "every line stored once");
+    core.shutdown();
+    let (heat, _) = stored_heat_and_sessions(&l);
+    assert_eq!(heat, total, "heat counts every line once");
+}
+
+/// Review finding 1 and DECISIONS.md open item 13: a database write fails
+/// while the moved log is settled. The live catch-up retry finishes it
+/// without a restart or new lines.
+#[test]
+fn failed_write_while_settling_a_rotated_log_is_retried() {
+    let l = layout();
+    let total = rotated_while_closed(&l);
+
+    let probe = Arc::new(LiveProbe::default());
+    probe.fail_settle_batch.store(3, SeqCst);
+    let t = Tuning {
+        live_retry_first: Duration::from_millis(20),
+        live_retry_cap: Duration::from_millis(80),
+        live_probe: Some(Arc::clone(&probe)),
+        ..tuning(50)
+    };
+    let core = Core::start_with(config(&l, true), t).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    let start = Instant::now();
+    while lines_stored(&api) != total && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(probe.fail_settle_batch.load(SeqCst), 0, "failure injected");
+    assert_eq!(lines_stored(&api), total, "every line stored once");
+    core.shutdown();
+    let (heat, _) = stored_heat_and_sessions(&l);
+    assert_eq!(heat, total, "heat counts every line once");
+}
+
+/// Found with review finding 1: a stop between two batches of an archive
+/// file resumes at the last stored line. The reader splits 64 KiB at a
+/// time, and the stored cursor used to include lines it still held.
+#[test]
+fn closing_mid_archive_file_loses_nothing() {
+    let l = layout();
+    File::create(&l.live).unwrap();
+    fs::write(l.backups.join("Game Build(0) 00.log"), fillers(0, 2350)).unwrap();
+    let probe = Arc::new(LiveProbe::default());
+    probe.stop_after_batches.store(5, SeqCst);
+    let t = Tuning {
+        live_probe: Some(Arc::clone(&probe)),
+        ..tuning(50)
+    };
+    let core = Core::start_with(config(&l, true), t).unwrap();
+    wait_for("the app to close mid-file", || probe.halted.load(SeqCst));
+    core.shutdown();
+
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    assert_eq!(lines_stored(&api), 2350, "every line stored once");
+    core.shutdown();
+}
+
+/// Lines and heat total a fresh store holds after ingesting `texts`, one log
+/// file each (UTC).
+fn reference_lines_and_heat(texts: &[String]) -> (u64, u64) {
+    let mut store = Store::open_in_memory().unwrap();
+    for (i, text) in texts.iter().enumerate() {
+        let lines: Vec<ParsedLine> = text.lines().filter_map(gc_parse::parse_line).collect();
+        let c = FileCursor {
+            path: format!("/placeholder/{i}.log"),
+            offset: text.len() as u64,
+            size: text.len() as u64,
+            mtime_ms: 1.0,
+        };
+        store
+            .ingest(&IngestBatch {
+                cursor: &c,
+                from_offset: 0,
+                lines: &lines,
+                at_eof: true,
+                utc_offset_minutes: 0,
+            })
+            .unwrap();
+    }
+    let heat = store.export_history().unwrap().heat.values().sum();
+    (store.meta().unwrap().lines, heat)
+}
+
+/// Replace the live log the way the game does: move it into logbackups,
+/// then put the new file in place in one step.
+fn rotate(l: &Layout, backup_name: &str, new_text: &str) {
+    fs::rename(&l.live, l.backups.join(backup_name)).unwrap();
+    let tmp = l.live.with_extension("new");
+    fs::write(&tmp, new_text).unwrap();
+    fs::rename(&tmp, &l.live).unwrap();
+}
+
+fn text(name: &str) -> String {
+    fs::read_to_string(fixture(name)).unwrap()
+}
+
+/// Review finding 5 (i): the list of moved logs already read lived in
+/// `live-log.json`; losing that file re-read them and counted heat, lines
+/// and sessions twice. It is now kept in the database.
+#[test]
+fn losing_the_live_log_file_does_not_double_count() {
+    let l = layout();
+    fs::write(&l.live, text("sample-audit")).unwrap();
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("first log", || sync_done(&api) && lines_stored(&api) > 0);
+    rotate(&l, "Game Build(1) 01.log", &text("sample-missions"));
+    let (lines, heat) = reference_lines_and_heat(&[text("sample-audit"), text("sample-missions")]);
+    wait_for("rotation", || lines_stored(&api) == lines);
+    core.shutdown();
+    let before = stored_heat_and_sessions(&l);
+    assert_eq!(before.0, heat);
+
+    let _ = fs::remove_file(l.data.join("live-log.json"));
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    assert_eq!(lines_stored(&api), lines, "no log read twice");
+    core.shutdown();
+    assert_eq!(stored_heat_and_sessions(&l), before, "heat and sessions");
+}
+
+/// Review finding 5 (ii): the app is killed after the new log's first
+/// batch is stored but before anything else is written. The new log's
+/// identity is saved with that batch, so the next start does not take it
+/// for another replacement and read it again.
+#[test]
+fn a_kill_after_the_new_logs_first_batch_does_not_double_count() {
+    let l = layout();
+    fs::write(&l.live, text("sample-audit")).unwrap();
+    let probe = Arc::new(LiveProbe::default());
+    let t = Tuning {
+        live_probe: Some(Arc::clone(&probe)),
+        ..tuning(4000)
+    };
+    let core = Core::start_with(config(&l, false), t).unwrap();
+    let api = core.api();
+    let (a, _) = reference_lines_and_heat(&[text("sample-audit")]);
+    wait_for("first log", || lines_stored(&api) == a);
+    // Batch 1 settles the moved log, batch 2 is the new log's first.
+    probe.kill_after_batches.store(2, SeqCst);
+    rotate(&l, "Game Build(1) 01.log", &text("sample-missions"));
+    wait_for("the kill", || probe.halted.load(SeqCst));
+    core.shutdown();
+
+    append(&l.live, &text("sample-quantum-crime"));
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    let (lines, heat) = reference_lines_and_heat(&[
+        text("sample-audit"),
+        text("sample-missions") + &text("sample-quantum-crime"),
+    ]);
+    assert_eq!(lines_stored(&api), lines, "no line read twice");
+    core.shutdown();
+    assert_eq!(stored_heat_and_sessions(&l).0, heat, "heat counted once");
+}
+
+/// Review finding 5: an install that kept its bookkeeping in
+/// `live-log.json` is moved into the database once. The file says the
+/// moved log was already read through the live cursor; the archive pass
+/// must not read it again.
+#[test]
+fn an_old_live_log_file_is_imported_once() {
+    let l = layout();
+    let (a, b) = (text("sample-audit"), text("sample-missions"));
+    let moved = l.backups.join("Game Build(1) 01.log");
+    fs::write(&moved, &a).unwrap();
+    fs::write(&l.live, &b).unwrap();
+    let live_key = gc_tail::canonical_key(&l.live);
+    let moved_key = gc_tail::canonical_key(&moved);
+    let (ms, ls) = (
+        gc_tail::stat(&moved).unwrap(),
+        gc_tail::stat(&l.live).unwrap(),
+    );
+
+    // What an earlier version left: both logs stored under the live cursor,
+    // and its bookkeeping in live-log.json.
+    fs::create_dir_all(&l.data).unwrap();
+    {
+        let mut store = Store::open(l.data.join(gc_core::DB_FILE)).unwrap();
+        for (t, st) in [(&a, ms), (&b, ls)] {
+            let lines: Vec<ParsedLine> = t.lines().filter_map(gc_parse::parse_line).collect();
+            let c = FileCursor {
+                path: live_key.clone(),
+                offset: t.len() as u64,
+                size: st.size,
+                mtime_ms: st.mtime_ms,
+            };
+            store
+                .ingest(&IngestBatch {
+                    cursor: &c,
+                    from_offset: 0,
+                    lines: &lines,
+                    at_eof: true,
+                    utc_offset_minutes: 0,
+                })
+                .unwrap();
+        }
+    }
+    let id = ls
+        .id
+        .map(|gc_tail::FileId(x, y)| serde_json::json!([x.to_string(), y.to_string()]));
+    let ledger = serde_json::json!({
+        "live": { "path": live_key, "id": id, "header": b.lines().next() },
+        "covered": { moved_key: { "size": ms.size, "mtimeMs": ms.mtime_ms } },
+    });
+    let file = l.data.join("live-log.json");
+    fs::write(&file, ledger.to_string()).unwrap();
+
+    let (lines, heat) = reference_lines_and_heat(&[a.clone(), b.clone()]);
+    for run in 0..2 {
+        let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+        let api = core.api();
+        wait_for("archive pass", || sync_done(&api));
+        assert_eq!(lines_stored(&api), lines, "run {run}: no log read twice");
+        core.shutdown();
+        assert_eq!(stored_heat_and_sessions(&l).0, heat, "run {run}: heat");
+        assert!(!file.exists(), "run {run}: the old file is retired");
+        assert!(l.data.join("live-log.json.imported").exists());
+    }
+}
+
+/// The `Log started on` header line at second `i` of 2026-06-18.
+fn log_started(i: u64) -> String {
+    let (h, m, s) = ((i / 3600) % 24, (i / 60) % 60, i % 60);
+    format!("<2026-06-18T{h:02}:{m:02}:{s:02}.000Z> Log started on Thu Jun 18 {h:02}:{m:02}:{s:02} 2026\n")
+}
+
+fn ts(i: u64) -> Option<String> {
+    let (h, m, s) = ((i / 3600) % 24, (i / 60) % 60, i % 60);
+    Some(format!("2026-06-18T{h:02}:{m:02}:{s:02}.000Z"))
+}
+
+/// Review finding 6: with the app already running when the game starts,
+/// the new log's session row was stored at the first catch-up, before the
+/// login line, under pilot "unknown". It is now stored when the log is
+/// finished (moved into logbackups and settled), under its pilot.
+#[test]
+fn a_session_started_while_running_is_stored_under_its_pilot() {
+    let l = layout();
+    fs::write(
+        &l.live,
+        log_started(0) + &login_line(1, "TestPilot") + &fillers(2, 3),
+    )
+    .unwrap();
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("first log", || sync_done(&api) && lines_stored(&api) == 5);
+
+    // The game starts: the new log holds only its first lines, and the
+    // store catches up with them before the login arrives.
+    rotate(
+        &l,
+        "Game Build(1) 01.log",
+        &(log_started(100) + &filler_line(101)),
+    );
+    wait_for("header lines stored", || lines_stored(&api) == 7);
+    append(
+        &l.live,
+        &(login_line(102, "TestPilotTwo") + &fillers(103, 3)),
+    );
+    wait_for("login stored", || lines_stored(&api) == 11);
+
+    // The game starts again: that log is moved and finished.
+    rotate(
+        &l,
+        "Game Build(2) 02.log",
+        &(log_started(200) + &filler_line(201)),
+    );
+    wait_for("second rotation", || lines_stored(&api) == 13);
+    core.shutdown();
+
+    let (_, sessions) = stored_heat_and_sessions(&l);
+    assert_eq!(
+        sessions,
+        [
+            ("TestPilot".to_string(), ts(0)),
+            ("TestPilotTwo".to_string(), ts(100)),
+        ],
+        "no session under \"unknown\"; the live log without a login has none yet"
+    );
+}
+
+/// Review finding 6: closing the app stores the live log's session row
+/// when its pilot is known, so it does not wait for the next game start,
+/// and the restarted app does not store it again.
+#[test]
+fn closing_the_app_stores_the_live_session_once_its_pilot_is_known() {
+    let l = layout();
+    fs::write(&l.live, log_started(0) + &filler_line(1)).unwrap();
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("header lines", || {
+        sync_done(&api) && lines_stored(&api) == 2
+    });
+    append(&l.live, &(login_line(2, "Outlaw-Joe") + &fillers(3, 2)));
+    wait_for("login stored", || lines_stored(&api) == 5);
+    core.shutdown();
+    let (_, sessions) = stored_heat_and_sessions(&l);
+    assert_eq!(sessions, [("Outlaw-Joe".to_string(), ts(0))]);
+
+    // The game keeps writing; the next run and a later move change nothing.
+    append(&l.live, &fillers(5, 2));
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("more lines", || sync_done(&api) && lines_stored(&api) == 7);
+    rotate(&l, "Game Build(1) 01.log", &log_started(100));
+    wait_for("rotation", || lines_stored(&api) == 8);
+    core.shutdown();
+    let (_, sessions) = stored_heat_and_sessions(&l);
+    assert_eq!(sessions, [("Outlaw-Joe".to_string(), ts(0))]);
 }

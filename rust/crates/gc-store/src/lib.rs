@@ -10,6 +10,7 @@
 
 mod import;
 mod js;
+mod live;
 mod mission;
 mod schema;
 
@@ -23,6 +24,7 @@ use std::fmt;
 use std::path::Path;
 
 pub use import::ImportReport;
+pub use live::{CoveredLog, LiveLog, LiveNote};
 pub use schema::SCHEMA_VERSION;
 
 /// Port spec this crate implements, relative to `rust/`.
@@ -193,6 +195,16 @@ impl Store {
     /// (`functions/cumulativeHistory.js`), with `countHeat: true` and
     /// `source: 'local'`. On any error nothing is written.
     pub fn ingest(&mut self, batch: &IngestBatch<'_>) -> Result<IngestOutcome> {
+        self.ingest_with(batch, &LiveNote::default())
+    }
+
+    /// [`Store::ingest`], and write `note` (live-log bookkeeping) in the
+    /// same transaction: both are stored, or neither.
+    pub fn ingest_with(
+        &mut self,
+        batch: &IngestBatch<'_>,
+        note: &LiveNote<'_>,
+    ) -> Result<IngestOutcome> {
         let tx = self.conn.transaction()?;
         let path = batch.cursor.path.as_str();
         let mismatch = |stored| Error::CursorMismatch {
@@ -213,12 +225,15 @@ impl Store {
                     && s.size == batch.cursor.size
                     && s.mtime_ms == batch.cursor.mtime_ms
                 {
+                    live::write_note(&tx, note)?;
+                    let counts = read_counts(&tx)?;
+                    tx.commit()?;
                     return Ok(IngestOutcome {
                         changed: false,
                         inserted: 0,
                         heat_changed: false,
                         skipped: true,
-                        counts: read_counts(&tx)?,
+                        counts,
                     });
                 }
                 // A new pass over a truncated or rotated file.
@@ -262,32 +277,7 @@ impl Store {
 
         let mut files_delta = 0u64;
         if batch.at_eof {
-            if state.from_zero
-                && !state.session_done
-                && (state.session_ts.is_some() || state.handle.is_some() || state.lines > 0)
-            {
-                let player = state.handle.as_deref().unwrap_or("unknown");
-                let id = id_for(&[
-                    Some("session"),
-                    Some(path),
-                    Some(state.session_ts.as_deref().unwrap_or("")),
-                    Some(player),
-                ]);
-                if w.insert(
-                    "INSERT OR IGNORE INTO sessions(id, player, ts, source)
-                     VALUES (?1, ?2, ?3, 'local')",
-                    &[&id, &player, &state.session_ts],
-                )? {
-                    w.delta.sessions += 1;
-                }
-                if let Some(h) = state.handle.as_deref() {
-                    w.ensure_player(h, state.session_ts.as_deref())?;
-                }
-                state.session_done = true;
-                if state.count_file {
-                    files_delta = 1;
-                }
-            }
+            files_delta = write_session(&mut w, path, &mut state)?;
             state.count_file = false;
         }
 
@@ -319,6 +309,7 @@ impl Store {
                 [&now],
             )?;
         }
+        live::write_note(&tx, note)?;
         let counts = read_counts(&tx)?;
         tx.commit()?;
         Ok(IngestOutcome {
@@ -328,6 +319,77 @@ impl Store {
             skipped: false,
             counts,
         })
+    }
+
+    /// Write the session row of `path`'s current pass now, if the pass
+    /// started at byte 0, has none yet and its pilot is known. For the live
+    /// log, whose row waits for the end of the file (review finding 6), at
+    /// shutdown. Returns the counters when a row was written.
+    pub fn finish_session(&mut self, path: &str) -> Result<Option<Counts>> {
+        let tx = self.conn.transaction()?;
+        let Some(mut state) = load_state(&tx, path)? else {
+            return Ok(None);
+        };
+        if state.handle.is_none() || state.session_done || !state.from_zero {
+            return Ok(None);
+        }
+        let mut w = Writer {
+            conn: &tx,
+            delta: Counts::default(),
+            inserted: 0,
+            heat: HashMap::new(),
+        };
+        let files_delta = write_session(&mut w, path, &mut state)?;
+        add_counters(&tx, &w.delta)?;
+        let inserted = w.inserted;
+        state.count_file = false;
+        save_state(&tx, path, &state)?;
+        add_meta_int(&tx, "files", files_delta)?;
+        if inserted > 0 {
+            set_meta(&tx, "lastFlushAt", &js::iso_now())?;
+        }
+        let counts = read_counts(&tx)?;
+        tx.commit()?;
+        Ok(Some(counts))
+    }
+
+    /// The live log's identity, as last stored with its cursor.
+    pub fn live_log(&self) -> Result<Option<LiveLog>> {
+        live::live(&self.conn)
+    }
+
+    /// Store the live log's identity on its own (no batch to go with it).
+    pub fn set_live_log(&mut self, l: &LiveLog) -> Result<()> {
+        live::set_live(&self.conn, l)
+    }
+
+    /// Moved live logs already read through the live cursor:
+    /// path key -> (size, mtime ms).
+    pub fn covered(&self) -> Result<HashMap<String, (u64, f64)>> {
+        live::covered(&self.conn)
+    }
+
+    /// One-time import of the bookkeeping gc-core used to keep in
+    /// `live-log.json`, in one transaction. Does nothing and returns false
+    /// when the database already holds bookkeeping, so a file left behind
+    /// cannot overwrite newer state.
+    pub fn import_live_bookkeeping(
+        &mut self,
+        live: Option<&LiveLog>,
+        covered: &[CoveredLog],
+    ) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        if !live::is_empty(&tx)? {
+            return Ok(false);
+        }
+        if let Some(l) = live {
+            live::set_live(&tx, l)?;
+        }
+        for c in covered {
+            live::add_covered(&tx, c)?;
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     /// The stored cursor of a file, if any.
@@ -435,6 +497,36 @@ impl Store {
         }
         Ok(report)
     }
+}
+
+/// The session row of a pass, once (JS: on stream close). Returns the
+/// `meta.files` increment.
+fn write_session(w: &mut Writer<'_>, path: &str, state: &mut FileState) -> Result<u64> {
+    if !state.from_zero
+        || state.session_done
+        || (state.session_ts.is_none() && state.handle.is_none() && state.lines == 0)
+    {
+        return Ok(0);
+    }
+    let player = state.handle.as_deref().unwrap_or("unknown");
+    let id = id_for(&[
+        Some("session"),
+        Some(path),
+        Some(state.session_ts.as_deref().unwrap_or("")),
+        Some(player),
+    ]);
+    if w.insert(
+        "INSERT OR IGNORE INTO sessions(id, player, ts, source)
+         VALUES (?1, ?2, ?3, 'local')",
+        &[&id, &player, &state.session_ts],
+    )? {
+        w.delta.sessions += 1;
+    }
+    if let Some(h) = state.handle.as_deref() {
+        w.ensure_player(h, state.session_ts.as_deref())?;
+    }
+    state.session_done = true;
+    Ok(u64::from(state.count_file))
 }
 
 /// Per-file ingest state persisted next to the cursor (the JS kept it in

@@ -467,3 +467,63 @@ Newest first. "Open" items wait for Neo.
   different path.
 - In the packaged app the Fabric sign-in gate on tabs is skipped; it applies
   only in the browser build.
+
+## Review fix round (2026-12-03)
+
+- Finding 1
+  - 2026-12-03, gc-core `worker.rs`: a log the game moved into `logbackups`
+    is marked covered only after it was read to its end with no failure.
+    If the app closes or a read or database write fails first, the live
+    identity and the cursor inside the moved log are kept, the new
+    `Game.log` is not started, and the next try resumes the moved log: the
+    live catch-up retry timer (open item 13 now covers this step) or the
+    next start. Meanwhile the archive pass skips that file. Verified by
+    `gc-core` tests `closing_while_settling_a_rotated_log_loses_nothing`
+    and `failed_write_while_settling_a_rotated_log_is_retried` (2,354 of
+    2,354 lines and heat stored once; before the fix 254 and 104).
+  - Found while fixing it (verified): the stored cursor after a batch could
+    be past lines the reader still held from its 64 KiB read, so any stop
+    between batches (archive or live) skipped those lines. The cursor is
+    now the end of the last line in the batch. Verified by
+    `closing_mid_archive_file_loses_nothing` (before: 1,760 of 2,350).
+  - Inferred, not tested: a moved log that stays unreadable (not just
+    busy) now holds the live log's history back until it can be read; the
+    retry gives up after its attempts and reports it in `historySync.error`.
+- Finding 5
+  - 2026-12-03, gc-store schema version 2 and gc-core `worker.rs`: the live
+    log's identity and the list of moved logs already read (were
+    `live-log.json`) are now two tables, `live_log` and `covered`, written
+    in the same transaction as the batch they belong to
+    (`Store::ingest_with`): the new log's identity with its first stored
+    batch, the covered mark with the batch that finishes the moved log.
+    Version 1 databases gain the two tables on open (same migration path as
+    before, `PRAGMA user_version`). An existing `live-log.json` is imported
+    once, only into empty tables, then renamed `live-log.json.imported`.
+    Verified by `gc-core` tests
+    `losing_the_live_log_file_does_not_double_count` (before: lines 26 for
+    20), `a_kill_after_the_new_logs_first_batch_does_not_double_count`
+    (before: 45 for 31; the kill is simulated by a test hook that stops the
+    store thread writing, not a real process kill) and
+    `an_old_live_log_file_is_imported_once`, and `gc-store` tests in
+    `tests/live_bookkeeping.rs` (refused batch writes no bookkeeping,
+    version 1 upgrade keeps rows, import only into empty tables).
+  - Not changed: an older app opening a version 2 database refuses it
+    ("schema version 2 is newer than supported 1"), as for any bump.
+- Finding 6
+  - 2026-12-03, gc-core `worker.rs` and gc-store `Store::finish_session`:
+    the followed live log's session row is no longer written when a
+    catch-up reaches the end of the file (usually before the login line,
+    so it was stored under "unknown"). It is written when the file is
+    finished, that is when the game moved it into `logbackups` and it was
+    settled, or when the app closes and the pilot is already known.
+    Archive files, other channels' logs and the golden outputs are
+    unchanged (they still write at end of file). While the game runs, the
+    current session is not in the counts yet; the Electron app counted it
+    only at its next start (inferred from the review's reading of the JS).
+    Verified by `gc-core` tests
+    `a_session_started_while_running_is_stored_under_its_pilot` (before:
+    two sessions under "unknown"),
+    `closing_the_app_stores_the_live_session_once_its_pilot_is_known`, and
+    `gc-store` test `finish_session_waits_for_the_pilot_and_writes_once`.
+    Four existing gc-core tests now expect the live log's session only
+    once it is finished (`live_reference_counts`).
