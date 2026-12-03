@@ -236,8 +236,9 @@ What the last runs found (2026-12-02):
   one (verified by a shell test).
 - Fixed 2026-12-02: the bundle step removes the Android-only
   `@choreruiz/capacitor-node-js` after `npm ci`, as the Electron build does
-  (about 100 MB of the MSI, inferred size; the CI MSI job checks install
-  and self-check still work).
+  The CI download of the MSI went from 212 MiB (mebibytes) on `0921935` to
+  135 MiB on `4187552`, and the MSI install, upgrade, self-check and
+  uninstall test passed (verified, CI run 46996328563).
 - WiX (Windows Installer XML) 5 is out of support; move to WiX 6.
 - Uninstall has no "also delete my data" option; data is kept (verified).
 - 9 JS relay tests fail outside sidecar mode; they failed on the upstream
