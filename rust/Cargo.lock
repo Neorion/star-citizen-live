@@ -2356,6 +2356,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gc-stability"
+version = "0.1.0"
+dependencies = [
+ "gc-core",
+ "gc-model",
+ "gc-parse",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "gc-store"
 version = "0.1.0"
 dependencies = [

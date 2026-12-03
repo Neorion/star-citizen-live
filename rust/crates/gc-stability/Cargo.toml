@@ -1,0 +1,20 @@
+[package]
+name = "gc-stability"
+description = "Stability and crash tracking per game build, and ship usage, from Game.log (ports the fork's feature/stability-session-health and feat/stability-ship-usage)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gc-model.workspace = true
+gc-core = { path = "../gc-core" }
+gc-parse = { path = "../gc-parse" }
+serde.workspace = true
+serde_json.workspace = true
+# Same version and features as gc-store (bundled SQLite, nothing to install).
+rusqlite = { version = "0.37.0", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"
