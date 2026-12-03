@@ -2,8 +2,9 @@
 //!
 //! The JavaScript relay never looked at `Host` or `Origin`, so a web page on
 //! any site could drive it (CSRF) and DNS rebinding worked. Here every
-//! request must carry a loopback `Host` with the bound port, and state
-//! changing requests must come from no browser origin or an allowed one.
+//! request must carry a loopback `Host` with the bound port, and every
+//! request (reads too, review finding 13) must come from no browser origin
+//! or an allowed one, except a top-level load of a dashboard page.
 
 use axum::http::{header, HeaderMap, Method};
 use std::net::{IpAddr, SocketAddr};
@@ -78,29 +79,65 @@ impl Guard {
                     .is_ok())
     }
 
-    fn origin_allowed(&self, origin: &str) -> bool {
+    /// An origin is allowed when it is one of the server's own, a
+    /// configured one, or the origin the request's own `Host` names (the
+    /// dashboard opened at the computer's LAN address; `host_ok` has already
+    /// limited `Host` to loopback names and, with the opt-in bind, IP
+    /// literals).
+    fn origin_allowed(&self, origin: &str, host: Option<&str>) -> bool {
         let o = origin.trim_end_matches('/').to_ascii_lowercase();
-        self.own_origins.contains(&o) || self.allowed.contains(&o)
-    }
-
-    /// CSRF check for methods that change state.
-    pub fn origin_ok(&self, method: &Method, headers: &HeaderMap) -> bool {
-        if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        if self.own_origins.contains(&o) || self.allowed.contains(&o) {
             return true;
         }
-        let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-        if let Some(o) = origin {
-            if !self.origin_allowed(o) {
-                return false;
-            }
-        }
-        if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
-            if site.eq_ignore_ascii_case("cross-site") && origin.is_none() {
-                return false;
-            }
-        }
-        true
+        host.is_some_and(|h| o == format!("http://{}", h.trim().to_ascii_lowercase()))
     }
+
+    /// Cross-site check for every method (review finding 13). A request is
+    /// refused when the browser says it comes from another site
+    /// (`Sec-Fetch-Site: cross-site` or `same-site`), when it carries a
+    /// foreign `Origin`, or, from an older browser that sends no
+    /// `Sec-Fetch-Site`, a foreign `Referer`. The one exception is a
+    /// top-level page load (`GET`/`HEAD` of a dashboard page, `page`), so a
+    /// link from elsewhere still opens the dashboard. A configured origin
+    /// (Capacitor) is allowed; native clients send none of these headers.
+    pub fn origin_ok(&self, method: &Method, headers: &HeaderMap, page: bool) -> bool {
+        let get = |n: &str| headers.get(n).and_then(|v| v.to_str().ok());
+        let host = get(header::HOST.as_str());
+        let read = matches!(*method, Method::GET | Method::HEAD);
+        if let Some(o) = get(header::ORIGIN.as_str()) {
+            return self.origin_allowed(o, host);
+        }
+        match get("sec-fetch-site")
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("same-origin") | Some("none") => true,
+            Some(_) => {
+                let mode = get("sec-fetch-mode").unwrap_or("");
+                let dest = get("sec-fetch-dest").unwrap_or("document");
+                read && page
+                    && mode.eq_ignore_ascii_case("navigate")
+                    && dest.eq_ignore_ascii_case("document")
+            }
+            None => match get(header::REFERER.as_str()) {
+                Some(r) => {
+                    (read && page)
+                        || referer_origin(r).is_some_and(|o| self.origin_allowed(o, host))
+                }
+                None => true,
+            },
+        }
+    }
+}
+
+/// `scheme://authority` of a `Referer` URL; `None` when it has no scheme.
+fn referer_origin(referer: &str) -> Option<&str> {
+    let (scheme, rest) = referer.trim().split_once("://")?;
+    if scheme.is_empty() {
+        return None;
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    Some(&referer.trim()[..scheme.len() + 3 + end])
 }
 
 /// `Content-Type: application/json` (parameters allowed).

@@ -20,8 +20,10 @@
 //!   degradation contract of server.md section 1 applies, else `503
 //!   {"error":"fabric sidecar unavailable","code":"FABRIC_DOWN"}`.
 //! - Security: every request needs a loopback `Host` with the bound port
-//!   (DNS rebinding); state-changing requests must have no `Origin` or an
-//!   allowed one, and a request body must be `application/json`.
+//!   (DNS rebinding); every request must come from no other site (no
+//!   foreign `Origin`, `Sec-Fetch-Site` or `Referer`) except a top-level
+//!   load of a dashboard page, and a request body must be
+//!   `application/json`.
 //!
 //! The server runs on its own thread with its own tokio runtime, so a host
 //! without async (the egui app) can embed it.
@@ -332,7 +334,8 @@ async fn handle(State(st): State<Arc<AppState>>, req: Request) -> Response<Body>
     if !st.guard.host_ok(&parts.headers) {
         return routes::error(StatusCode::FORBIDDEN, "Forbidden host");
     }
-    if !st.guard.origin_ok(&parts.method, &parts.headers) {
+    let page = statics::is_page(parts.uri.path(), &parts.headers);
+    if !st.guard.origin_ok(&parts.method, &parts.headers, page) {
         return routes::error(StatusCode::FORBIDDEN, "Forbidden origin");
     }
     let path = parts.uri.path();

@@ -1063,3 +1063,20 @@ Newest first. "Open" items wait for Neo.
     `the_stored_bind_is_the_push_to_talk_crates_bind` (did not compile
     before) and the existing gc-voice settings and gc-ptt bind tests.
 - Windows test crash (2026-12-03): CI run 47088325711's Windows `voice_shell` test binary died with an access violation after two tests opened Settings > Voice, each listing the real audio devices through cpal on a runner with no sound hardware. Fix: the device listing is injectable (`VoiceUi::with_device_lister`; tests pass a fixed list and never touch the audio driver) and real listings are serialized by one lock. That real concurrent listing caused the crash is inferred from where it stopped (the only native audio code those tests reached); the next Windows CI run checks the tests.
+
+## Round 5 (2026-12-03): low findings and stability tracking
+
+- Security lows and Passport leftovers (branch `round5/sec`):
+  - 2026-12-03, review finding 13: gc-server now checks every method for
+    cross-site use, not only writes. Refused: `Sec-Fetch-Site` of
+    `cross-site` or `same-site`, a foreign `Origin`, or (older browsers
+    with no `Sec-Fetch-Site`) a foreign `Referer`. Kept: a top-level page
+    load (`navigate` + `document`) of a dashboard page only, so a link
+    still opens the dashboard but a navigation to an API path is refused;
+    same-origin, typed URLs, native clients (no such headers) and
+    configured origins such as `capacitor://localhost`. An origin equal to
+    `http://<Host>` now counts as same-origin, so the opt-in LAN bind works
+    for a browser on another device (writes from it were refused before).
+    Verified by gc-server tests
+    `cross_site_requests_are_refused_except_top_level_page_loads` and
+    `lan_dashboard_is_same_origin_by_its_host` (both failed before).
