@@ -489,3 +489,23 @@ Newest first. "Open" items wait for Neo.
   - Inferred, not tested: a moved log that stays unreadable (not just
     busy) now holds the live log's history back until it can be read; the
     retry gives up after its attempts and reports it in `historySync.error`.
+- Finding 5
+  - 2026-12-03, gc-store schema version 2 and gc-core `worker.rs`: the live
+    log's identity and the list of moved logs already read (were
+    `live-log.json`) are now two tables, `live_log` and `covered`, written
+    in the same transaction as the batch they belong to
+    (`Store::ingest_with`): the new log's identity with its first stored
+    batch, the covered mark with the batch that finishes the moved log.
+    Version 1 databases gain the two tables on open (same migration path as
+    before, `PRAGMA user_version`). An existing `live-log.json` is imported
+    once, only into empty tables, then renamed `live-log.json.imported`.
+    Verified by `gc-core` tests
+    `losing_the_live_log_file_does_not_double_count` (before: lines 26 for
+    20), `a_kill_after_the_new_logs_first_batch_does_not_double_count`
+    (before: 45 for 31; the kill is simulated by a test hook that stops the
+    store thread writing, not a real process kill) and
+    `an_old_live_log_file_is_imported_once`, and `gc-store` tests in
+    `tests/live_bookkeeping.rs` (refused batch writes no bookkeeping,
+    version 1 upgrade keeps rows, import only into empty tables).
+  - Not changed: an older app opening a version 2 database refuses it
+    ("schema version 2 is newer than supported 1"), as for any bump.

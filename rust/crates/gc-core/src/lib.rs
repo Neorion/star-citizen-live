@@ -121,7 +121,10 @@ pub struct LiveProbe {
     /// When non-zero: after this many more stored batches the store thread
     /// acts as if the app were closed (it sets the stop flag).
     pub stop_after_batches: std::sync::atomic::AtomicU32,
-    /// Set once `stop_after_batches` fired.
+    /// Like `stop_after_batches`, but as if the process were killed: the
+    /// store thread writes nothing more after that batch.
+    pub kill_after_batches: std::sync::atomic::AtomicU32,
+    /// Set once `stop_after_batches` or `kill_after_batches` fired.
     pub halted: std::sync::atomic::AtomicBool,
 }
 
@@ -335,7 +338,8 @@ impl Core {
         let (worker_tx, worker_rx) = mpsc::channel();
         let lists =
             corpus::CorpusLists::load(&config.data_dir, &config.corpus_dirs, &config.corpus_files);
-        let ledger = worker::Ledger::load(&config.data_dir);
+        worker::import_ledger_file_once(&mut store, &config.data_dir);
+        let ledger = worker::Ledger::load(&store);
         let shared = Arc::new(Shared {
             tuning,
             started_at: time::iso_now(),

@@ -28,7 +28,7 @@ use crate::corpus::CorpusEntry;
 use crate::time::iso_now;
 use crate::Shared;
 use gc_model::{BusMessage, FileCursor, LogRole, ParsedLine};
-use gc_store::{IngestBatch, Store};
+use gc_store::{CoveredLog, IngestBatch, LiveLog, LiveNote, Store};
 use gc_tail::{canonical_key, ArchiveReader, FileId};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -57,11 +57,11 @@ pub enum WorkerMsg {
     Shutdown,
 }
 
-/// What the worker remembers about the live log between runs
-/// (`<data_dir>/live-log.json`).
+/// What the worker remembers about the live log between runs. Kept in the
+/// database (gc-store `live_log` and `covered`) and written with the batch
+/// it belongs to (review finding 5); this is the in-memory copy.
 #[derive(Debug, Clone, Default)]
 pub struct Ledger {
-    file: PathBuf,
     live: Option<LiveIdent>,
     covered: HashMap<String, (u64, f64)>,
 }
@@ -73,75 +73,96 @@ struct LiveIdent {
     header: Option<String>,
 }
 
+impl LiveIdent {
+    fn to_store(&self) -> LiveLog {
+        LiveLog {
+            path: self.key.clone(),
+            file_id: self.id.map(|FileId(a, b)| (a, b)),
+            header: self.header.clone(),
+        }
+    }
+
+    fn from_store(l: LiveLog) -> Self {
+        LiveIdent {
+            key: l.path,
+            id: l.file_id.map(|(a, b)| FileId(a, b)),
+            header: l.header,
+        }
+    }
+}
+
 impl Ledger {
-    pub fn load(data_dir: &Path) -> Ledger {
-        let file = data_dir.join(LEDGER_FILE);
-        let mut l = Ledger {
-            file,
-            ..Default::default()
-        };
-        let Some(v) = std::fs::read_to_string(&l.file)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        else {
-            return l;
-        };
-        if let Some(live) = v.get("live").filter(|x| x.is_object()) {
-            let id = live.get("id").and_then(Value::as_array).and_then(|a| {
-                Some(FileId(
-                    a.first()?.as_str()?.parse().ok()?,
-                    a.get(1)?.as_str()?.parse().ok()?,
-                ))
-            });
-            if let Some(key) = live.get("path").and_then(Value::as_str) {
-                l.live = Some(LiveIdent {
-                    key: key.to_string(),
-                    id,
-                    header: live
-                        .get("header")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                });
-            }
+    /// Read the bookkeeping from the database. Unreadable means empty, as
+    /// a missing file did before.
+    pub fn load(store: &Store) -> Ledger {
+        Ledger {
+            live: store.live_log().ok().flatten().map(LiveIdent::from_store),
+            covered: store.covered().unwrap_or_default(),
         }
-        if let Some(c) = v.get("covered").and_then(Value::as_object) {
-            for (k, e) in c {
-                let size = e.get("size").and_then(Value::as_u64).unwrap_or(0);
-                let mtime = e.get("mtimeMs").and_then(Value::as_f64).unwrap_or(0.0);
-                l.covered.insert(k.clone(), (size, mtime));
-            }
-        }
-        l
     }
 
     pub fn covered_map(&self) -> HashMap<String, (u64, f64)> {
         self.covered.clone()
     }
+}
 
-    fn save(&self) {
-        let live = self.live.as_ref().map(|l| {
-            json!({
-                "path": l.key,
-                // Strings: a u64 does not fit a JS number.
-                "id": l.id.map(|FileId(a, b)| vec![a.to_string(), b.to_string()]),
-                "header": l.header,
-            })
-        });
-        let covered: serde_json::Map<String, Value> = self
-            .covered
-            .iter()
-            .map(|(k, (s, m))| (k.clone(), json!({ "size": s, "mtimeMs": m })))
-            .collect();
-        let body = json!({ "live": live, "covered": covered });
-        let tmp = self.file.with_extension("json.tmp");
-        let ok = serde_json::to_string_pretty(&body)
-            .ok()
-            .and_then(|s| std::fs::write(&tmp, s).ok())
-            .and_then(|()| std::fs::rename(&tmp, &self.file).ok());
-        if ok.is_none() {
-            eprintln!("gc-core: could not save {}", self.file.display());
+/// One-time import of `<data_dir>/live-log.json` (the bookkeeping file of
+/// earlier versions) into the database, then rename it to
+/// `live-log.json.imported`. The database wins when it already holds
+/// bookkeeping. A read or import failure leaves the file for the next start.
+pub fn import_ledger_file_once(store: &mut Store, data_dir: &Path) {
+    let file = data_dir.join(LEDGER_FILE);
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return;
+    };
+    // An unparsable file held nothing usable before either.
+    let v = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+    let (live, covered) = parse_ledger_file(&v);
+    match store.import_live_bookkeeping(live.as_ref(), &covered) {
+        Ok(_) => {
+            let mut name = file.as_os_str().to_owned();
+            name.push(".imported");
+            if let Err(e) = std::fs::rename(&file, name) {
+                eprintln!("gc-core: could not rename {}: {e}", file.display());
+            }
         }
+        Err(e) => eprintln!("gc-core: could not import {}: {e}", file.display()),
     }
+}
+
+/// The `live-log.json` shape: `{"live": {"path", "id": ["a", "b"],
+/// "header"}, "covered": {path: {"size", "mtimeMs"}}}`.
+fn parse_ledger_file(v: &Value) -> (Option<LiveLog>, Vec<CoveredLog>) {
+    let live = v.get("live").filter(|x| x.is_object()).and_then(|live| {
+        let file_id = live.get("id").and_then(Value::as_array).and_then(|a| {
+            Some((
+                a.first()?.as_str()?.parse().ok()?,
+                a.get(1)?.as_str()?.parse().ok()?,
+            ))
+        });
+        Some(LiveLog {
+            path: live.get("path").and_then(Value::as_str)?.to_string(),
+            file_id,
+            header: live
+                .get("header")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        })
+    });
+    let covered = v
+        .get("covered")
+        .and_then(Value::as_object)
+        .map(|c| {
+            c.iter()
+                .map(|(k, e)| CoveredLog {
+                    path: k.clone(),
+                    size: e.get("size").and_then(Value::as_u64).unwrap_or(0),
+                    mtime_ms: e.get("mtimeMs").and_then(Value::as_f64).unwrap_or(0.0),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (live, covered)
 }
 
 /// The first line of a file (the `Log started on` header), if any.
@@ -175,6 +196,10 @@ struct Reading {
     from: u64,
     /// A read or ingest failed: the file ended early.
     failed: bool,
+    /// Store this live identity with the next stored batch.
+    note_live: Option<LiveIdent>,
+    /// Record this moved log as covered with the batch that finishes it.
+    cover: Option<CoveredLog>,
 }
 
 struct Backfill {
@@ -216,6 +241,9 @@ pub struct Worker {
     /// A moved live log whose settling ended early: the archive pass skips
     /// it until [`Worker::finish_rotated`] has finished it.
     settling: Option<String>,
+    /// Test hook ([`crate::LiveProbe::kill_after_batches`]): write nothing
+    /// more, as if the process had been killed.
+    killed: bool,
 }
 
 enum Flow {
@@ -238,6 +266,7 @@ impl Worker {
             rerun: false,
             retry: None,
             settling: None,
+            killed: false,
         }
     }
 
@@ -405,9 +434,18 @@ impl Worker {
             at_eof: eof && !failed,
             utc_offset_minutes: self.sh.utc_offset(),
         };
-        match self.store.ingest(&batch) {
+        let finishing = eof && !failed;
+        let note_live = r.note_live.as_ref().map(LiveIdent::to_store);
+        let note = LiveNote {
+            live: note_live.as_ref(),
+            covered: r.cover.as_ref().filter(|_| finishing),
+        };
+        match self.store.ingest_with(&batch, &note) {
             Ok(out) => {
                 r.from = cursor.offset;
+                if let Some(l) = r.note_live.take() {
+                    self.ledger.live = Some(l);
+                }
                 self.probe_after_batch();
                 let live = self.live.as_ref().is_some_and(|(_, k)| *k == r.key);
                 self.sh.cfg.observers.feed(&crate::observe::ObservedBatch {
@@ -436,18 +474,24 @@ impl Worker {
 
     /// Test hook ([`crate::LiveProbe::stop_after_batches`]): after a stored
     /// batch, count down and act as if the app were closed at zero.
-    fn probe_after_batch(&self) {
-        let Some(p) = &self.sh.tuning.live_probe else {
+    fn probe_after_batch(&mut self) {
+        let Some(p) = self.sh.tuning.live_probe.clone() else {
             return;
         };
-        let n = p.stop_after_batches.load(Ordering::SeqCst);
-        if n == 0 {
-            return;
-        }
-        p.stop_after_batches.store(n - 1, Ordering::SeqCst);
-        if n == 1 {
-            self.sh.stop.store(true, Ordering::Release);
-            p.halted.store(true, Ordering::SeqCst);
+        for (counter, kill) in [
+            (&p.stop_after_batches, false),
+            (&p.kill_after_batches, true),
+        ] {
+            let n = counter.load(Ordering::SeqCst);
+            if n == 0 {
+                continue;
+            }
+            counter.store(n - 1, Ordering::SeqCst);
+            if n == 1 {
+                self.killed |= kill;
+                self.sh.stop.store(true, Ordering::Release);
+                p.halted.store(true, Ordering::SeqCst);
+            }
         }
     }
 
@@ -526,6 +570,14 @@ impl Worker {
                 Some(c) => Some(c.offset),
             }
         };
+        let now = LiveIdent {
+            key: key.clone(),
+            id: st.id,
+            header,
+        };
+        // The new identity is stored with the first batch read under it
+        // (review finding 5), so rows and identity cannot disagree.
+        let note_live = (self.ledger.live.as_ref() != Some(&now)).then(|| now.clone());
         let mut ok = true;
         if let Some(start) = start {
             match ArchiveReader::open(&path, LogRole::Live, start) {
@@ -537,6 +589,8 @@ impl Worker {
                         key: key.clone(),
                         from: start,
                         failed: false,
+                        note_live,
+                        cover: None,
                     };
                     loop {
                         let (done, _) = self.ingest_batch(&mut r);
@@ -552,17 +606,18 @@ impl Worker {
                 }
             }
         }
-        let now = LiveIdent {
-            key,
-            id: st.id,
-            header,
-        };
-        // A failed first pass over a new file keeps the old identity, so the
-        // next try sees the replacement again instead of resuming the new
-        // file at the old file's offset.
-        if ok && self.ledger.live.as_ref() != Some(&now) {
-            self.ledger.live = Some(now);
-            self.ledger.save();
+        // Nothing was read (or no batch was stored): store a changed identity
+        // on its own. A failed first pass over a new file keeps the old
+        // identity, so the next try sees the replacement again instead of
+        // resuming the new file at the old file's offset.
+        if ok && !self.killed && self.ledger.live.as_ref() != Some(&now) {
+            match self.store.set_live_log(&now.to_store()) {
+                Ok(()) => self.ledger.live = Some(now),
+                Err(e) => {
+                    self.note_error(format!("{}: {e}", now.key));
+                    ok = false;
+                }
+            }
         }
         ok
     }
@@ -605,6 +660,12 @@ impl Worker {
                     key: prev.key.clone(),
                     from: cur.offset,
                     failed: false,
+                    note_live: None,
+                    cover: Some(CoveredLog {
+                        path: bkey.clone(),
+                        size: st.size,
+                        mtime_ms: st.mtime_ms,
+                    }),
                 };
                 let mut n = 0u32;
                 let mut done = false;
@@ -627,14 +688,14 @@ impl Worker {
                 false
             }
         };
-        if !finished {
+        if !finished || self.killed {
             return false;
         }
+        // The batch that finished it also stored it as covered.
         self.settling = None;
         self.ledger
             .covered
             .insert(bkey.clone(), (st.size, st.mtime_ms));
-        self.ledger.save();
         self.sh.lock_covered().insert(bkey, (st.size, st.mtime_ms));
         self.sh.invalidate_history_caches();
         true
@@ -730,6 +791,8 @@ impl Worker {
                         key,
                         from,
                         failed: false,
+                        note_live: None,
+                        cover: None,
                     });
                 }
                 Ok(None) | Err(_) => {

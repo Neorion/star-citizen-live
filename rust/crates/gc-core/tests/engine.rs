@@ -814,3 +814,169 @@ fn closing_mid_archive_file_loses_nothing() {
     assert_eq!(lines_stored(&api), 2350, "every line stored once");
     core.shutdown();
 }
+
+/// Lines and heat total a fresh store holds after ingesting `texts`, one log
+/// file each (UTC).
+fn reference_lines_and_heat(texts: &[String]) -> (u64, u64) {
+    let mut store = Store::open_in_memory().unwrap();
+    for (i, text) in texts.iter().enumerate() {
+        let lines: Vec<ParsedLine> = text.lines().filter_map(gc_parse::parse_line).collect();
+        let c = FileCursor {
+            path: format!("/placeholder/{i}.log"),
+            offset: text.len() as u64,
+            size: text.len() as u64,
+            mtime_ms: 1.0,
+        };
+        store
+            .ingest(&IngestBatch {
+                cursor: &c,
+                from_offset: 0,
+                lines: &lines,
+                at_eof: true,
+                utc_offset_minutes: 0,
+            })
+            .unwrap();
+    }
+    let heat = store.export_history().unwrap().heat.values().sum();
+    (store.meta().unwrap().lines, heat)
+}
+
+/// Replace the live log the way the game does: move it into logbackups,
+/// then put the new file in place in one step.
+fn rotate(l: &Layout, backup_name: &str, new_text: &str) {
+    fs::rename(&l.live, l.backups.join(backup_name)).unwrap();
+    let tmp = l.live.with_extension("new");
+    fs::write(&tmp, new_text).unwrap();
+    fs::rename(&tmp, &l.live).unwrap();
+}
+
+fn text(name: &str) -> String {
+    fs::read_to_string(fixture(name)).unwrap()
+}
+
+/// Review finding 5 (i): the list of moved logs already read lived in
+/// `live-log.json`; losing that file re-read them and counted heat, lines
+/// and sessions twice. It is now kept in the database.
+#[test]
+fn losing_the_live_log_file_does_not_double_count() {
+    let l = layout();
+    fs::write(&l.live, text("sample-audit")).unwrap();
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("first log", || sync_done(&api) && lines_stored(&api) > 0);
+    rotate(&l, "Game Build(1) 01.log", &text("sample-missions"));
+    let (lines, heat) = reference_lines_and_heat(&[text("sample-audit"), text("sample-missions")]);
+    wait_for("rotation", || lines_stored(&api) == lines);
+    core.shutdown();
+    let before = stored_heat_and_sessions(&l);
+    assert_eq!(before.0, heat);
+
+    let _ = fs::remove_file(l.data.join("live-log.json"));
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    assert_eq!(lines_stored(&api), lines, "no log read twice");
+    core.shutdown();
+    assert_eq!(stored_heat_and_sessions(&l), before, "heat and sessions");
+}
+
+/// Review finding 5 (ii): the app is killed after the new log's first
+/// batch is stored but before anything else is written. The new log's
+/// identity is saved with that batch, so the next start does not take it
+/// for another replacement and read it again.
+#[test]
+fn a_kill_after_the_new_logs_first_batch_does_not_double_count() {
+    let l = layout();
+    fs::write(&l.live, text("sample-audit")).unwrap();
+    let probe = Arc::new(LiveProbe::default());
+    let t = Tuning {
+        live_probe: Some(Arc::clone(&probe)),
+        ..tuning(4000)
+    };
+    let core = Core::start_with(config(&l, false), t).unwrap();
+    let api = core.api();
+    let (a, _) = reference_lines_and_heat(&[text("sample-audit")]);
+    wait_for("first log", || lines_stored(&api) == a);
+    // Batch 1 settles the moved log, batch 2 is the new log's first.
+    probe.kill_after_batches.store(2, SeqCst);
+    rotate(&l, "Game Build(1) 01.log", &text("sample-missions"));
+    wait_for("the kill", || probe.halted.load(SeqCst));
+    core.shutdown();
+
+    append(&l.live, &text("sample-quantum-crime"));
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("archive pass", || sync_done(&api));
+    let (lines, heat) = reference_lines_and_heat(&[
+        text("sample-audit"),
+        text("sample-missions") + &text("sample-quantum-crime"),
+    ]);
+    assert_eq!(lines_stored(&api), lines, "no line read twice");
+    core.shutdown();
+    assert_eq!(stored_heat_and_sessions(&l).0, heat, "heat counted once");
+}
+
+/// Review finding 5: an install that kept its bookkeeping in
+/// `live-log.json` is moved into the database once. The file says the
+/// moved log was already read through the live cursor; the archive pass
+/// must not read it again.
+#[test]
+fn an_old_live_log_file_is_imported_once() {
+    let l = layout();
+    let (a, b) = (text("sample-audit"), text("sample-missions"));
+    let moved = l.backups.join("Game Build(1) 01.log");
+    fs::write(&moved, &a).unwrap();
+    fs::write(&l.live, &b).unwrap();
+    let live_key = gc_tail::canonical_key(&l.live);
+    let moved_key = gc_tail::canonical_key(&moved);
+    let (ms, ls) = (
+        gc_tail::stat(&moved).unwrap(),
+        gc_tail::stat(&l.live).unwrap(),
+    );
+
+    // What an earlier version left: both logs stored under the live cursor,
+    // and its bookkeeping in live-log.json.
+    fs::create_dir_all(&l.data).unwrap();
+    {
+        let mut store = Store::open(l.data.join(gc_core::DB_FILE)).unwrap();
+        for (t, st) in [(&a, ms), (&b, ls)] {
+            let lines: Vec<ParsedLine> = t.lines().filter_map(gc_parse::parse_line).collect();
+            let c = FileCursor {
+                path: live_key.clone(),
+                offset: t.len() as u64,
+                size: st.size,
+                mtime_ms: st.mtime_ms,
+            };
+            store
+                .ingest(&IngestBatch {
+                    cursor: &c,
+                    from_offset: 0,
+                    lines: &lines,
+                    at_eof: true,
+                    utc_offset_minutes: 0,
+                })
+                .unwrap();
+        }
+    }
+    let id = ls
+        .id
+        .map(|gc_tail::FileId(x, y)| serde_json::json!([x.to_string(), y.to_string()]));
+    let ledger = serde_json::json!({
+        "live": { "path": live_key, "id": id, "header": b.lines().next() },
+        "covered": { moved_key: { "size": ms.size, "mtimeMs": ms.mtime_ms } },
+    });
+    let file = l.data.join("live-log.json");
+    fs::write(&file, ledger.to_string()).unwrap();
+
+    let (lines, heat) = reference_lines_and_heat(&[a.clone(), b.clone()]);
+    for run in 0..2 {
+        let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+        let api = core.api();
+        wait_for("archive pass", || sync_done(&api));
+        assert_eq!(lines_stored(&api), lines, "run {run}: no log read twice");
+        core.shutdown();
+        assert_eq!(stored_heat_and_sessions(&l).0, heat, "run {run}: heat");
+        assert!(!file.exists(), "run {run}: the old file is retired");
+        assert!(l.data.join("live-log.json.imported").exists());
+    }
+}

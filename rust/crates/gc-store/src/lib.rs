@@ -10,6 +10,7 @@
 
 mod import;
 mod js;
+mod live;
 mod mission;
 mod schema;
 
@@ -23,6 +24,7 @@ use std::fmt;
 use std::path::Path;
 
 pub use import::ImportReport;
+pub use live::{CoveredLog, LiveLog, LiveNote};
 pub use schema::SCHEMA_VERSION;
 
 /// Port spec this crate implements, relative to `rust/`.
@@ -193,6 +195,16 @@ impl Store {
     /// (`functions/cumulativeHistory.js`), with `countHeat: true` and
     /// `source: 'local'`. On any error nothing is written.
     pub fn ingest(&mut self, batch: &IngestBatch<'_>) -> Result<IngestOutcome> {
+        self.ingest_with(batch, &LiveNote::default())
+    }
+
+    /// [`Store::ingest`], and write `note` (live-log bookkeeping) in the
+    /// same transaction: both are stored, or neither.
+    pub fn ingest_with(
+        &mut self,
+        batch: &IngestBatch<'_>,
+        note: &LiveNote<'_>,
+    ) -> Result<IngestOutcome> {
         let tx = self.conn.transaction()?;
         let path = batch.cursor.path.as_str();
         let mismatch = |stored| Error::CursorMismatch {
@@ -213,12 +225,15 @@ impl Store {
                     && s.size == batch.cursor.size
                     && s.mtime_ms == batch.cursor.mtime_ms
                 {
+                    live::write_note(&tx, note)?;
+                    let counts = read_counts(&tx)?;
+                    tx.commit()?;
                     return Ok(IngestOutcome {
                         changed: false,
                         inserted: 0,
                         heat_changed: false,
                         skipped: true,
-                        counts: read_counts(&tx)?,
+                        counts,
                     });
                 }
                 // A new pass over a truncated or rotated file.
@@ -319,6 +334,7 @@ impl Store {
                 [&now],
             )?;
         }
+        live::write_note(&tx, note)?;
         let counts = read_counts(&tx)?;
         tx.commit()?;
         Ok(IngestOutcome {
@@ -328,6 +344,45 @@ impl Store {
             skipped: false,
             counts,
         })
+    }
+
+    /// The live log's identity, as last stored with its cursor.
+    pub fn live_log(&self) -> Result<Option<LiveLog>> {
+        live::live(&self.conn)
+    }
+
+    /// Store the live log's identity on its own (no batch to go with it).
+    pub fn set_live_log(&mut self, l: &LiveLog) -> Result<()> {
+        live::set_live(&self.conn, l)
+    }
+
+    /// Moved live logs already read through the live cursor:
+    /// path key -> (size, mtime ms).
+    pub fn covered(&self) -> Result<HashMap<String, (u64, f64)>> {
+        live::covered(&self.conn)
+    }
+
+    /// One-time import of the bookkeeping gc-core used to keep in
+    /// `live-log.json`, in one transaction. Does nothing and returns false
+    /// when the database already holds bookkeeping, so a file left behind
+    /// cannot overwrite newer state.
+    pub fn import_live_bookkeeping(
+        &mut self,
+        live: Option<&LiveLog>,
+        covered: &[CoveredLog],
+    ) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        if !live::is_empty(&tx)? {
+            return Ok(false);
+        }
+        if let Some(l) = live {
+            live::set_live(&tx, l)?;
+        }
+        for c in covered {
+            live::add_covered(&tx, c)?;
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     /// The stored cursor of a file, if any.

@@ -3,7 +3,7 @@
 use rusqlite::Connection;
 
 /// Current schema version. Bump it together with a migration in [`migrate`].
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// The 13 `cumulativeCounts` fields, in `Counts` field order.
 pub(crate) const COUNTER_NAMES: [&str; 13] = [
@@ -113,6 +113,28 @@ CREATE TABLE meta (
 ) WITHOUT ROWID;
 "#;
 
+/// Version 2 (review finding 5): the live-log bookkeeping gc-core kept in
+/// `live-log.json`, now written in the same transaction as the rows.
+const V2: &str = r#"
+-- The live log's identity as last stored with its cursor: one row.
+CREATE TABLE live_log (
+    slot    INTEGER PRIMARY KEY CHECK (slot = 1),
+    path    TEXT NOT NULL,
+    -- File identity (volume, index) as decimal text: a u64 can exceed an
+    -- SQLite integer. Both NULL when unknown.
+    id_hi   TEXT,
+    id_lo   TEXT,
+    header  TEXT
+);
+-- Moved live logs already read through the live cursor, so the archive
+-- pass skips them.
+CREATE TABLE covered (
+    path     TEXT PRIMARY KEY,
+    size     INTEGER NOT NULL,
+    mtime_ms REAL NOT NULL
+) WITHOUT ROWID;
+"#;
+
 /// Errors from [`migrate`].
 pub(crate) enum MigrateError {
     Sqlite(rusqlite::Error),
@@ -143,6 +165,9 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<(), MigrateError> {
                 [name],
             )?;
         }
+    }
+    if version < 2 {
+        tx.execute_batch(V2)?;
     }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
