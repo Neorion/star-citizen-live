@@ -1111,3 +1111,14 @@ Newest first. "Open" items wait for Neo.
     `unlock_carries_the_files_account_and_network` (did not compile
     before) and gc-app `fake_sidecar_gates_unlock_ingest_proxy_and_stop`,
     whose fake sidecar now records the unlock body's account and network.
+  - 2026-12-03, Passport leftover: Electron's `Wallet.js` on
+    `feature/passport` draws `GroupBitcoinPanel` inside each group row, so
+    the Rust Wallet tab now does the same with
+    `gc_screens_social::group_wallet::GroupWallet` (one per group, its
+    withdrawal list polled every 15 s like the group page, the vault
+    re-read after a request or a signature) rather than linking to the
+    group page. gc-screens-identity now depends on gc-screens-social for
+    it (no cycle). The row keeps name, k-of-n, mode and, with bitcoin on,
+    the balance. Verified by gc-screens-identity
+    `wallet_group_rows_use_the_group_withdrawal_panel` (no withdrawal list
+    was requested before).

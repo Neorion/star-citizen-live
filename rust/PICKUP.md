@@ -407,8 +407,9 @@ taken on 2026-12-03: yes.)
   - Upstream Electron's new `FabricAccountVault` identity files cannot be
     imported; the import says to restore from the seed phrase. Reading
     them needs a sidecar route, since Rust must not reimplement Fabric.
-  - The Wallet tab's group rows still use the old group panel; the group
-    page has the new withdrawal panel (`gc_screens_social::group_wallet`).
+  - Done 2026-12-03 (round 5): the Wallet tab's group rows hold the group
+    withdrawal panel (`gc_screens_social::group_wallet`), as Electron's
+    `Wallet.js` does.
   - Settings still writes `fabricShareEncoding`, which upstream removed.
   - Invitation QR code and per-app account-sync rows are not ported.
   - Group withdrawal signing (`POST …/withdrawals/:id/signatures`) is no

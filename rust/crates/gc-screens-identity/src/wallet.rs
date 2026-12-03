@@ -1,6 +1,9 @@
 //! Wallet tab (port of `Wallet.js` and `BitcoinWalletPanel.js`): the
 //! Hub-backed personal Bitcoin wallet (balance, receive, send, history),
-//! this node's mission escrows and the group (alliance) wallets.
+//! this node's mission escrows and the group (alliance) wallets. Each group
+//! row holds the group's withdrawal panel
+//! ([`gc_screens_social::group_wallet`], `GroupBitcoinPanel.js`), as
+//! Electron's `Wallet.js` on `feature/passport` does.
 //!
 //! Passport v2: while unlocked the sidecar watches the account's own wallet
 //! (`m/84'` SegWit and `m/44'` standard), so no xpub is sent. While locked,
@@ -17,6 +20,8 @@ use crate::keyfile::WalletXpubs;
 use crate::keys::Keys;
 use egui::{RichText, Ui};
 use gc_screen::{Cx, Gates, Pending, Poller, Screen, ScreenClass};
+use gc_screens_social::group_detail::GROUP_EVERY;
+use gc_screens_social::group_wallet::GroupWallet;
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{panel, pill};
 use serde_json::{json, Value};
@@ -53,6 +58,9 @@ pub struct WalletTab {
     groups: Poller,
     group_wallets: BTreeMap<String, Result<Value, String>>,
     group_reqs: Vec<(String, Pending)>,
+    /// One group withdrawal panel per group row (Electron `Wallet.js` draws
+    /// `GroupBitcoinPanel` there, the same panel as the group page).
+    group_panels: BTreeMap<String, GroupWallet>,
     receive_index: u32,
     pub send: SendStep,
     to: String,
@@ -159,6 +167,7 @@ impl WalletTab {
             groups: Poller::new(p("/groups"), EVERY),
             group_wallets: BTreeMap::new(),
             group_reqs: Vec::new(),
+            group_panels: BTreeMap::new(),
             receive_index: 0,
             send: SendStep::Closed,
             to: String::new(),
@@ -457,7 +466,16 @@ impl WalletTab {
         });
     }
 
-    fn show_groups(&mut self, ui: &mut Ui) {
+    /// Ask for one group's vault (`GET …/groups/:id/wallet`).
+    fn request_group_wallet(&mut self, cx: &mut Cx<'_>, id: &str) {
+        if self.group_reqs.iter().any(|(g, _)| g == id) {
+            return;
+        }
+        let pd = cx.remote.get(&p(&format!("/groups/{}/wallet", enc(id))));
+        self.group_reqs.push((id.to_string(), pd));
+    }
+
+    fn show_groups(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, bitcoin_on: bool) {
         let groups: Vec<Value> = self
             .groups
             .value()
@@ -469,7 +487,12 @@ impl WalletTab {
                     .collect()
             })
             .unwrap_or_default();
+        let mut reread = Vec::new();
         panel(ui, "Group wallets", |ui| {
+            muted(
+                ui,
+                "Each group's k-of-n federation vault; the Hub does not hold these coins.",
+            );
             if groups.is_empty() {
                 muted(ui, "No groups yet — create or join a group. Its federation vault is the group treasury, not a Hub wallet.");
             }
@@ -480,30 +503,47 @@ impl WalletTab {
                     .or(g["members"].as_array())
                     .map(Vec::len)
                     .unwrap_or(0);
+                let gw = self.group_wallets.get(id);
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(s(g, "name")).strong());
                     muted(
                         ui,
                         &format!("{}-of-{signers}", g["threshold"].as_u64().unwrap_or(1)),
                     );
-                    match self.group_wallets.get(id) {
-                        Some(Ok(gw)) => {
-                            if !s(gw, "mode").is_empty() {
-                                pill(ui, s(gw, "mode"), theme::SUCCESS);
-                            }
+                    if let Some(Ok(gw)) = gw {
+                        if !s(gw, "mode").is_empty() {
+                            pill(ui, s(gw, "mode"), theme::SUCCESS);
+                        }
+                        if bitcoin_on {
                             if let Some(b) = gw["balanceSats"].as_i64() {
                                 ui.label(sats(b));
                             }
-                            if !s(gw, "address").is_empty() {
-                                common::mono(ui, s(gw, "address"));
-                            }
                         }
-                        Some(Err(e)) => common::error(ui, e),
-                        None => muted(ui, "deriving…"),
                     }
                 });
+                match gw {
+                    Some(Ok(w)) => {
+                        let mut refresh = false;
+                        self.group_panels.entry(id.to_string()).or_default().show(
+                            ui,
+                            cx,
+                            w,
+                            id,
+                            &mut refresh,
+                        );
+                        if refresh {
+                            reread.push(id.to_string());
+                        }
+                    }
+                    Some(Err(e)) => common::error(ui, e),
+                    None => muted(ui, "deriving…"),
+                }
             }
         });
+        for id in reread {
+            self.request_group_wallet(cx, &id);
+        }
     }
 }
 
@@ -566,13 +606,15 @@ impl Screen for WalletTab {
         self.escrow.tick(ui.ctx(), cx.remote, cx.now);
         if self.groups.tick(ui.ctx(), cx.remote, cx.now) {
             if let Some(v) = self.groups.value() {
-                for g in arr(gc_screen::data(v))
+                let ids: Vec<String> = arr(gc_screen::data(v))
                     .iter()
                     .filter(|g| g["members"].is_array())
-                {
-                    let id = s(g, "id").to_string();
-                    let pd = cx.remote.get(&p(&format!("/groups/{}/wallet", enc(&id))));
-                    self.group_reqs.push((id, pd));
+                    .map(|g| s(g, "id").to_string())
+                    .collect();
+                self.group_panels.retain(|id, _| ids.contains(id));
+                self.group_wallets.retain(|id, _| ids.contains(id));
+                for id in ids {
+                    self.request_group_wallet(cx, &id);
                 }
             }
         }
@@ -591,6 +633,19 @@ impl Screen for WalletTab {
             }
         }
         self.group_reqs = keep;
+        // Each group panel polls its withdrawals and re-reads its vault
+        // after a request or a signature (JS `onRefresh`).
+        let mut reread = Vec::new();
+        for (id, w) in &self.group_wallets {
+            let Ok(w) = w else { continue };
+            let panel = self.group_panels.entry(id.clone()).or_default();
+            if panel.tick(ui.ctx(), cx, id, Some(w), GROUP_EVERY) {
+                reread.push(id.clone());
+            }
+        }
+        for id in reread {
+            self.request_group_wallet(cx, &id);
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
             let bitcoin_off = self
                 .escrow
@@ -603,7 +658,7 @@ impl Screen for WalletTab {
             }
             self.show_escrow(ui);
             ui.add_space(8.0);
-            self.show_groups(ui);
+            self.show_groups(ui, cx, !bitcoin_off);
             if let Some(e) = &self.error {
                 common::error(ui, e);
             }

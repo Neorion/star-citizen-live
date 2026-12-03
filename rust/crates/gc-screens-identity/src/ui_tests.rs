@@ -366,6 +366,67 @@ fn wallet_send_confirms_before_posting() {
 }
 
 #[test]
+fn wallet_group_rows_use_the_group_withdrawal_panel() {
+    // Electron `Wallet.js` (feature/passport) draws `GroupBitcoinPanel` in
+    // each group row: the vault, its withdrawals, and Sign for a signer.
+    let fake = FakeTransport::new();
+    let key = "a".repeat(64);
+    let fed = format!("fed{}", "0".repeat(61));
+    let wd = format!("ab{}", "0".repeat(62));
+    fake.on(
+        &format!("GET {P}/groups"),
+        200,
+        json!({ "type": "Collection", "data": [{
+            "id": "grp00001", "name": "Ops Wing", "members": ["m1", "m2", "m3"],
+            "threshold": 2 }] }),
+    );
+    fake.on(
+        &format!("GET {P}/groups/grp00001/wallet"),
+        200,
+        json!({ "type": "GroupWallet", "data": {
+            "groupId": "grp00001", "mode": "federation", "federationId": fed,
+            "address": "tb1qtestvault", "threshold": 2,
+            "keys": [key, "b".repeat(64), "c".repeat(64)],
+            "viewerIsSigner": true, "viewerKey": key, "previous": [],
+            "bitcoinEnable": false } }),
+    );
+    fake.on(
+        &format!("GET {P}/groups/grp00001/withdrawals"),
+        200,
+        json!({ "type": "GroupWithdrawalList", "data": [{
+            "id": wd, "requestId": wd, "groupId": "grp00001", "federationId": fed,
+            "destinationAddress": "tb1qtestpayee", "amountSats": 12000, "feeSats": 1000,
+            "status": "pending", "signers": ["b".repeat(64)], "threshold": 2,
+            "createdAt": "2026-11-20T10:00:00.000Z" }] }),
+    );
+    fake.on(
+        &format!("POST {P}/groups/grp00001/withdrawals/{wd}/signatures"),
+        200,
+        json!({ "type": "GroupWithdrawal", "data": { "status": "pending" } }),
+    );
+    let d = tempfile::tempdir().unwrap();
+    let mut g = signed_in();
+    g.features.insert("wallet".into(), true);
+    let mut h = harness(WalletTab::new(keys_in(d.path())), &fake, g);
+    settle(&mut h, "withdrawal list", |_| {
+        has_request(&fake, "GET", &format!("{P}/groups/grp00001/withdrawals")).is_some()
+    });
+    for _ in 0..20 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.get_by_label("Ops Wing");
+    h.get_by_label("waiting for signatures");
+    h.get_by_label("Withdraw…");
+    click(&mut h, "Sign");
+    let path = format!("{P}/groups/grp00001/withdrawals/{wd}/signatures");
+    settle(&mut h, "signature post", |_| {
+        has_request(&fake, "POST", &path).is_some()
+    });
+    assert_eq!(has_request(&fake, "POST", &path), Some(Some(json!({}))));
+}
+
+#[test]
 fn wallet_explains_an_unreachable_hub_and_retries() {
     let d = dir_with_identity();
     let fake = FakeTransport::new();
