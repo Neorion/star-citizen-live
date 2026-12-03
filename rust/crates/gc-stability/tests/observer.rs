@@ -52,7 +52,7 @@ fn silent_session(day: &str, build: &str) -> Vec<String> {
 }
 
 fn open(dir: &Path) -> StabilityHandle {
-    StabilityHandle::open(dir)
+    StabilityHandle::open(dir, dir)
 }
 
 fn row<'a>(s: &'a Snapshot, build: &str) -> &'a gc_stability::BuildRow {

@@ -91,12 +91,13 @@ pub struct StabilityHandle {
 }
 
 impl StabilityHandle {
-    /// Opens (or creates) `data_dir/stability/stability.db`. When it is new
-    /// and the core already has a history (`data_dir/history.db`), one
-    /// replay is owed so older logs are covered ([`Self::needs_replay`]);
-    /// on a first run the core's own backfill feeds this module instead.
-    pub fn open(data_dir: &Path) -> StabilityHandle {
-        let core_known = data_dir.join(gc_core::DB_FILE).exists();
+    /// Opens (or creates) `data_dir/stability/stability.db`. `core_dir` is
+    /// gc-core's data folder (the app's `engine` folder). When the store is
+    /// new and the core already has a history there, one replay is owed so
+    /// older logs are covered ([`Self::needs_replay`]); on a first run the
+    /// core's own backfill feeds this module instead.
+    pub fn open(data_dir: &Path, core_dir: &Path) -> StabilityHandle {
+        let core_known = core_dir.join(gc_core::DB_FILE).exists();
         let db = db::Db::open(&data_dir.join(FOLDER).join(DB_FILE), core_known);
         StabilityHandle {
             inner: Arc::new(Mutex::new(State {
@@ -164,10 +165,11 @@ impl std::fmt::Debug for StabilityHandle {
     }
 }
 
-/// Opens the store under `data_dir` and adds the `stability` observer.
-/// The app registers the screen (gc-screens-local) with the handle.
-pub fn install(data_dir: &Path, observers: &mut Observers) -> StabilityHandle {
-    let h = StabilityHandle::open(data_dir);
+/// Opens the store under `data_dir` and adds the `stability` observer
+/// (`core_dir`: see [`StabilityHandle::open`]). The app registers the
+/// screen (gc-screens-local) with the handle.
+pub fn install(data_dir: &Path, core_dir: &Path, observers: &mut Observers) -> StabilityHandle {
+    let h = StabilityHandle::open(data_dir, core_dir);
     observers.add(h.observer());
     h
 }

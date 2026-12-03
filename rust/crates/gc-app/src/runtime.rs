@@ -85,11 +85,14 @@ pub struct RuntimeConfig {
     pub settings: AppSettings,
 }
 
+/// gc-core's data folder inside the app's data folder.
+pub const ENGINE_DIR: &str = "engine";
+
 impl RuntimeConfig {
     /// The app's configuration for `data_dir` and the saved settings.
     pub fn for_app(data_dir: &Path, settings: &AppSettings) -> RuntimeConfig {
         let core = CoreConfig {
-            data_dir: data_dir.join("engine"),
+            data_dir: data_dir.join(ENGINE_DIR),
             log_path: settings.log_path.as_ref().map(PathBuf::from),
             corpus_dirs: settings.corpus_dirs.iter().map(PathBuf::from).collect(),
             corpus_files: settings.corpus_files.iter().map(PathBuf::from).collect(),

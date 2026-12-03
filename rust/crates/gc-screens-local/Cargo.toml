@@ -12,6 +12,8 @@ gc-model.workspace = true
 gc-screen = { path = "../gc-screen" }
 gc-ui-kit = { path = "../gc-ui-kit" }
 gc-capture = { path = "../gc-capture" }
+# The Stability tab reads the stability observer's store.
+gc-stability = { path = "../gc-stability" }
 egui = "0.36"
 serde.workspace = true
 serde_json.workspace = true
@@ -24,5 +26,6 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 [dev-dependencies]
 gc-screen = { path = "../gc-screen", features = ["testing"] }
 gc-core = { path = "../gc-core" }
+gc-parse = { path = "../gc-parse" }
 egui_kittest = "0.36"
 tempfile = "3.20.0"

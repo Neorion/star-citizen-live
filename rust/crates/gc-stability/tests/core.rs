@@ -36,7 +36,7 @@ fn silent(day: &str) -> String {
 
 fn start(data: &Path, live: &Path) -> (Core, StabilityHandle) {
     let mut observers = Observers::default();
-    let h = gc_stability::install(data, &mut observers);
+    let h = gc_stability::install(data, data, &mut observers);
     let cfg = CoreConfig {
         data_dir: data.to_path_buf(),
         log_path: Some(live.to_path_buf()),
