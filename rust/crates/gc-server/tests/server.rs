@@ -145,7 +145,7 @@ fn start_sidecar() -> SocketAddr {
                     "origin": h("origin"),
                     "host": h("host"),
                 });
-                let status = if parts.uri.path() == "/teapot" {
+                let status = if parts.uri.query() == Some("teapot") {
                     StatusCode::IM_A_TEAPOT
                 } else {
                     StatusCode::OK
@@ -274,6 +274,7 @@ fn with_sidecar(addr: SocketAddr) -> ServerConfig {
         sidecar: Some(SidecarConfig {
             base_url: format!("http://{addr}"),
             token: Some("launch-token".into()),
+            live_port: None,
         }),
         ..Default::default()
     }
@@ -411,7 +412,7 @@ fn proxy_round_trips_method_body_status_and_token() {
     assert_eq!(j["token"], "launch-token");
     assert_eq!(j["auth"], "Bearer abc");
     assert_eq!(j["host"], sc.to_string());
-    let r = request(a, "GET", "/teapot", &[], "");
+    let r = request(a, "GET", "/ships?teapot", &[], "");
     assert_eq!(r.status, 418);
     let r = request(a, "DELETE", &format!("{P}/fleets/abc"), &[], "");
     assert_eq!(r.json()["method"], "DELETE");
@@ -760,14 +761,15 @@ fn snapshots_list_delete_image() {
 fn sidecar_can_be_set_after_start() {
     let (h, _) = start(ServerConfig::default());
     let a = h.addr();
-    assert_eq!(request(a, "GET", "/teapot", &[], "").status, 503);
+    assert_eq!(request(a, "GET", "/ships?teapot", &[], "").status, 503);
     let sc = start_sidecar();
     h.set_sidecar(Some(SidecarConfig {
         base_url: format!("http://{sc}"),
         token: Some("late-token".into()),
+        live_port: None,
     }))
     .unwrap();
-    let r = request(a, "GET", "/teapot", &[], "");
+    let r = request(a, "GET", "/ships?teapot", &[], "");
     assert_eq!(r.status, 418);
     let r = request(a, "GET", "/peers", &[], "");
     assert_eq!(r.json()["token"], "late-token");
@@ -775,10 +777,50 @@ fn sidecar_can_be_set_after_start() {
         .set_sidecar(Some(SidecarConfig {
             base_url: "https://nope".into(),
             token: None,
+            live_port: None,
         }))
         .is_err());
     h.set_sidecar(None).unwrap();
-    assert_eq!(request(a, "GET", "/teapot", &[], "").status, 503);
+    assert_eq!(request(a, "GET", "/ships?teapot", &[], "").status, 503);
+    h.shutdown();
+}
+
+#[test]
+fn the_proxy_follows_the_sidecars_live_port_and_never_a_stale_one() {
+    // Review finding 3: after a restart the sidecar is on a new port, and
+    // another program may hold the old one. The proxy must send the token
+    // only to the port the bridge says is live, and to none while there is
+    // none, whatever the configured base_url says.
+    use std::sync::atomic::{AtomicU16, Ordering};
+    let (h, _) = start(ServerConfig::default());
+    let a = h.addr();
+    let stale = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    stale.set_nonblocking(true).unwrap();
+    let live = Arc::new(AtomicU16::new(0));
+    let cell = live.clone();
+    h.set_sidecar(Some(SidecarConfig {
+        base_url: format!("http://{}", stale.local_addr().unwrap()),
+        token: Some("live-token".into()),
+        live_port: Some(gc_server::LivePort::new(move || {
+            match cell.load(Ordering::SeqCst) {
+                0 => None,
+                p => Some(p),
+            }
+        })),
+    }))
+    .unwrap();
+    // No live port: refused or degraded, and nothing reaches the stale port.
+    let r = request(a, "GET", &format!("{P}/peers"), &[], "");
+    assert_ne!(r.status, 200);
+    assert!(stale.accept().is_err(), "the stale port was contacted");
+    // A live port: forwarded there, with the token.
+    let sc = start_sidecar();
+    live.store(sc.port(), Ordering::SeqCst);
+    let r = request(a, "GET", &format!("{P}/peers"), &[], "");
+    assert_eq!(r.status, 200);
+    assert_eq!(r.json()["token"], "live-token");
+    assert_eq!(r.json()["host"], format!("127.0.0.1:{}", sc.port()));
+    assert!(stale.accept().is_err(), "the stale port was contacted");
     h.shutdown();
 }
 
@@ -946,6 +988,101 @@ fn map_assets_are_allow_listed() {
 }
 
 #[test]
+fn only_routes_the_dashboard_uses_are_forwarded() {
+    // Review finding 4, step 2: an allowlist. A route the web dashboard does
+    // not use (a new upstream route included) is not forwarded until it is
+    // added to gc-server's list.
+    let sc = start_sidecar();
+    let (h, _) = start(with_sidecar(sc));
+    let a = h.addr();
+    for (m, p) in [
+        ("GET", format!("{P}/groups")),
+        ("POST", format!("{P}/missions")),
+        ("POST", format!("{P}/missions/m1/apply")),
+        ("DELETE", format!("{P}/fleets/f1/ships/s1")),
+        ("GET", format!("{P}/bitcoin/status")),
+        ("GET", format!("{P}/delegation")),
+        ("POST", format!("{P}/inbox/i1/dismiss")),
+        ("GET", "/peers".to_string()),
+        ("GET", "/peers/02ab".to_string()),
+        ("PUT", "/settings/nickname".to_string()),
+        ("GET", "/sessions/current".to_string()),
+    ] {
+        let r = request(a, m, &p, &[JSON_CT], "{}");
+        assert!(r.has_header("x-sidecar: yes"), "{m} {p} was not forwarded");
+    }
+    for (m, p) in [
+        ("GET", "/teapot".to_string()),
+        ("GET", format!("{P}/a-route-upstream-adds-later")),
+        ("POST", format!("{P}/events")),
+        ("GET", format!("{P}/sidecar/health")),
+        ("GET", format!("{P}/audit")),
+        ("POST", format!("{P}/voice/ptt")),
+        ("POST", format!("{P}/inbox/i1/delete")),
+        ("GET", format!("{P}/groups/g1/extra/deep")),
+        ("POST", "/sessions".to_string()),
+        ("POST", "/sessions/challenges".to_string()),
+        ("GET", "/world-view".to_string()),
+        ("GET", format!("{P}/delegation/x")),
+    ] {
+        let r = request(a, m, &p, &[JSON_CT], "{}");
+        assert_eq!(r.status, 404, "{m} {p}");
+        assert!(
+            !r.has_header("x-sidecar: yes"),
+            "{m} {p} reached the sidecar"
+        );
+    }
+    h.shutdown();
+}
+
+#[test]
+fn identity_acting_routes_are_not_forwarded() {
+    // Review finding 4: routes that sign, link signers, move money or act
+    // on the identity's keys in Passport v2 stay off the web port, so other
+    // programs on this computer cannot use the token the proxy adds.
+    let sc = start_sidecar();
+    let (h, _) = start(with_sidecar(sc));
+    let a = h.addr();
+    let hash = "ab".repeat(32);
+    for (m, p) in [
+        (
+            "POST",
+            format!("{P}/groups/g1/withdrawals/{hash}/signatures"),
+        ),
+        ("POST", format!("/groups/g1/withdrawals/{hash}/signatures")),
+        ("POST", format!("{P}/bitcoin/send")),
+        ("GET", format!("{P}/identity/cluster")),
+        ("POST", format!("{P}/identity/cluster/sync")),
+        ("POST", "/identity/cluster/sync".to_string()),
+        ("GET", "/identity/cluster".to_string()),
+        ("POST", "/services/delegation/link".to_string()),
+        ("GET", "/services/delegation".to_string()),
+        ("POST", "/delegations".to_string()),
+        ("POST", "/delegations/mailbox/02ab".to_string()),
+        ("POST", "/sessions/peer".to_string()),
+    ] {
+        let r = request(a, m, &p, &[JSON_CT], "{}");
+        assert_eq!(r.status, 404, "{m} {p}");
+        assert!(
+            !r.has_header("x-sidecar: yes"),
+            "{m} {p} reached the sidecar"
+        );
+    }
+    // A withdrawal request signs nothing and still passes, as does the list.
+    let r = request(
+        a,
+        "POST",
+        &format!("{P}/groups/g1/withdrawals"),
+        &[JSON_CT],
+        "{}",
+    );
+    assert!(r.has_header("x-sidecar: yes"));
+    let r = request(a, "GET", &format!("{P}/groups/g1/withdrawals"), &[], "");
+    assert!(r.has_header("x-sidecar: yes"));
+    h.shutdown();
+}
+
+#[test]
 fn sidecar_only_routes_are_not_forwarded() {
     let sc = start_sidecar();
     let (h, _) = start(with_sidecar(sc));
@@ -982,10 +1119,11 @@ fn sidecar_only_routes_are_not_forwarded() {
         assert_eq!(r.status, 400, "{p}");
         assert!(!r.has_header("x-sidecar: yes"), "{p} reached the sidecar");
     }
-    // Health (read-only) and ordinary routes still pass through, as does
-    // the read-only linked-signers list.
+    // Health is not on the web allowlist (finding 4); ordinary routes still
+    // pass through, as does the read-only linked-signers list.
     let r = request(a, "GET", "/services/star-citizen/sidecar/health", &[], "");
-    assert!(r.has_header("x-sidecar: yes"));
+    assert_eq!(r.status, 404);
+    assert!(!r.has_header("x-sidecar: yes"));
     let r = request(a, "GET", "/services/star-citizen/delegation", &[], "");
     assert!(r.has_header("x-sidecar: yes"));
     let r = request(

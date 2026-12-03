@@ -643,8 +643,9 @@ fn mining_reference_and_unwired_fallthrough() {
     }
     assert_eq!(post(&e, "/mining/reference", "{}").status, 404);
 
-    // A server without features leaves these paths to the old fallthrough
-    // (no sidecar here, so the "fabric down" answer).
+    // A server without features leaves these paths to the fallthrough; the
+    // sidecar serves no such route, so the web-port allowlist answers 404
+    // (review finding 4) instead of trying the sidecar.
     let dir = e.dir.clone();
     let h = Server::start(
         ServerConfig {
@@ -658,6 +659,5 @@ fn mining_reference_and_unwired_fallthrough() {
     )
     .unwrap();
     let r = req(h.addr(), "GET", "/ledger", &[], "");
-    assert_eq!(r.status, 503);
-    assert_eq!(r.json()["code"], "FABRIC_DOWN");
+    assert_eq!(r.status, 404);
 }

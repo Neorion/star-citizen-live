@@ -552,3 +552,59 @@ Newest first. "Open" items wait for Neo.
   fields that also submit on Enter are forms, not chat, and are unchanged.
   Verified by `chat_box_keeps_focus_after_enter` (also sends a second
   message with no click) and `dock_box_keeps_focus_after_enter`.
+- Finding 3 (2026-12-03, gc-bridge, gc-server, gc-app): the bridge now
+  starts Node with `PORT=0` and sends nothing, health checks included, until
+  the child prints its own `listening on http://127.0.0.1:<port>/` line on
+  stdout; the port is cleared when that process ends, so each restart gets a
+  new port and no request ever goes to a port the child did not report.
+  gc-server asks `Sidecar::live_port` per request (`SidecarConfig::live_port`)
+  and forwards nothing while there is none. Verified by
+  `a_squatter_on_the_requested_port_never_gets_the_token`,
+  `a_squatter_on_the_old_port_after_a_crash_gets_nothing` (both failed
+  before: the squatter got the token and the xprv) and
+  `the_proxy_follows_the_sidecars_live_port_and_never_a_stale_one`. Inferred:
+  the real relay prints that line with `PORT=0` (read from
+  `LiveRelay._listenHttp`; the JS sidecar test already relies on it). A
+  window of up to 100 ms remains between a crash and the bridge noticing it
+  when stdout stays open (option b of the review, a challenge proof, would
+  close it).
+- Finding 4 (2026-12-03, gc-server): step 1, block. The web port no longer
+  forwards routes that act with the identity's keys in Passport v2: all of
+  `identity/` (with and without the prefix; the cluster sync ingests
+  account data as the identity), the loopback delegate and mailbox
+  (`/services/delegation…`, `/delegations…`: they link a signer to this
+  identity), `/sessions/peer`, `bitcoin/send` (pays with the Hub admin
+  token) and group withdrawal signatures (`GroupWallets.approve` signs the
+  PSBT with the cosigner key; verified by reading). The withdrawal request
+  and list still pass: they sign nothing. The web dashboard therefore can no
+  longer sign withdrawals, send from the Hub wallet or show data-sync
+  status; the Rust screens keep all of it over their own `Remote`.
+  Verified by `identity_acting_routes_are_not_forwarded` (failed before:
+  forwarded with the token).
+- Finding 4 (2026-12-03, gc-server): step 2, allowlist. The web port now
+  forwards only `WEB_ALLOWED` in `crates/gc-server/src/proxy.rs` (114 route
+  patterns, each with and without the `/services/star-citizen` prefix, plus
+  `/services/peering` and `/sessions/current` as written; 116 in all);
+  everything else answers `404`, so a route upstream adds stays closed until
+  someone lists it here. Why these: they are the sidecar routes the web
+  dashboard (`components/*.js`, built into `assets/index.html`) and
+  `overlay.html` call, found by matching the sidecar's route inventory
+  (sync.py's extractor plus the relay's `${base}` patterns) against those
+  files and reading each family by hand. Groups: settings, peers, presence,
+  profiles, search, ships; groups, local groups, missions, applications,
+  claims, broadcasts, inbox; fleets; chat, Fabric messages, Discord, group
+  voice; locations, collection records, files, Document Exchange (list,
+  read, publish, chunks, wants; not purchase or claim), notes; wallet and
+  Bitcoin reads plus the regtest faucet; RSI lookups; the read-only
+  linked-signers list. Left out because the dashboard does not call them
+  (inferred from the source, not a browser run): sidecar health,
+  `events` ingest, audit, group audit, validations, world view, Discord
+  coordination and links, Fabric message pause and resume, push-to-talk,
+  group RSI, Passport sign-in (`/sessions`, challenges; loopback callers act
+  as the identity without it), and the routes refused in step 1. The Rust
+  screens are not affected: they reach the sidecar over their own `Remote`
+  (verified in `gc-app/src/runtime.rs`, `BridgeTransport`), so their calls
+  were not added. Verified by `only_routes_the_dashboard_uses_are_forwarded`
+  (failed before: an unknown route was forwarded) and the proxy unit tests;
+  gc-server's other tests now use allowed paths (the `/ledger` fallthrough
+  without features answers 404 instead of 503).

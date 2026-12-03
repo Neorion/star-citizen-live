@@ -23,7 +23,9 @@ pub struct SidecarConfig {
     /// Data directory passed as `SC_SETTINGS_DIR` (the sidecar nests
     /// `gooncitizen/` under it). Keep it apart from the Electron app's.
     pub data_dir: PathBuf,
-    /// Loopback HTTP port. `None`: a free port picked at start.
+    /// Loopback HTTP port. `None` (the default): `PORT=0`, so the sidecar
+    /// binds an ephemeral port, a new one at each restart. Either way the
+    /// bridge talks only to the port the sidecar reports on its stdout.
     pub port: Option<u16>,
     /// Fabric peer TCP port (`FABRIC_PORT`). `None`: the sidecar default (7777).
     pub fabric_port: Option<u16>,
