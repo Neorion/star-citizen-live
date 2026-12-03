@@ -12,5 +12,11 @@ description = "Group voice: the shared contract (signals, peers, audio packets) 
 testing = []
 
 [dependencies]
+gc-model.workspace = true
+gc-screen = { path = "../gc-screen" }
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+gc-screen = { path = "../gc-screen", features = ["testing"] }
+gc-voice = { path = ".", features = ["testing"] }

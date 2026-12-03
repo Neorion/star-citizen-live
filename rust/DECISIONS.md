@@ -733,3 +733,15 @@ Newest first. "Open" items wait for Neo.
     with `should_offer`, remove linked peers that left. A member row
     without `webrtcPeerId` gets one from its pubkey (Electron would skip
     it). Verified by `gc-voice/tests/roster.rs`.
+  - Client (2026-12-03): `gc_voice::client` has one `VoiceRequest` per
+    `groupVoiceClient.js` call (fetch, join, leave, signal, drain
+    signals, speaking) plus `PUT /settings/voice`, with the same paths
+    (group id URL-encoded like `encodeURIComponent`) and bodies.
+    `RemoteVoiceApi` sends them over `gc_screen::Remote` and returns a
+    pollable call, so nothing blocks; `testing::FakeVoiceApi` scripts
+    answers (and can hold them). The sidecar's `POST /voice/ptt` is not
+    used by Electron's renderer, so it is left out. `VoiceError` maps 401
+    to "unlock your identity", 403 to members only, 409 "full" to room
+    full, 503 to sidecar down. gc-voice now depends on gc-screen (for
+    `Remote`) and gc-model. Verified by `gc-voice/tests/client.rs`
+    (routes and bodies, a run over `FakeTransport`, error mapping).

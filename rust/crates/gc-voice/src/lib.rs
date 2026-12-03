@@ -10,8 +10,12 @@
 //! push-to-talk (`gc-ptt`) and the screens build against.
 
 pub mod api;
+pub mod client;
 pub mod gate;
 pub mod roster;
 pub mod settings;
 
 pub use api::*;
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
