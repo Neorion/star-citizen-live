@@ -200,6 +200,10 @@ struct Reading {
     note_live: Option<LiveIdent>,
     /// Record this moved log as covered with the batch that finishes it.
     cover: Option<CoveredLog>,
+    /// The followed live log: its end is not the end of its session, so
+    /// the session row waits until the file is finished (moved and
+    /// settled) or the app closes with its pilot known (review finding 6).
+    defer_session: bool,
 }
 
 struct Backfill {
@@ -271,6 +275,31 @@ impl Worker {
     }
 
     pub fn run(mut self) {
+        self.run_loop();
+        self.finish_live_session();
+    }
+
+    /// On the way out: store the live log's session row if its pilot is
+    /// known, rather than wait for the game to move the file.
+    fn finish_live_session(&mut self) {
+        let Some((_, key)) = self.live.clone() else {
+            return;
+        };
+        if self.killed {
+            return;
+        }
+        match self.store.finish_session(&key) {
+            Ok(Some(counts)) => {
+                self.sh.set_counts(counts.clone());
+                self.sh.invalidate_history_caches();
+                self.sh.bus.publish(BusMessage::HistoryUpdated(counts));
+            }
+            Ok(None) => {}
+            Err(e) => self.note_error(format!("{key}: {e}")),
+        }
+    }
+
+    fn run_loop(&mut self) {
         // Nothing to do until the engine has opened the live tail.
         loop {
             match self.rx.recv() {
@@ -431,7 +460,7 @@ impl Worker {
             cursor: &cursor,
             from_offset: r.from,
             lines: &lines,
-            at_eof: eof && !failed,
+            at_eof: eof && !failed && !r.defer_session,
             utc_offset_minutes: self.sh.utc_offset(),
         };
         let finishing = eof && !failed;
@@ -591,6 +620,7 @@ impl Worker {
                         failed: false,
                         note_live,
                         cover: None,
+                        defer_session: true,
                     };
                     loop {
                         let (done, _) = self.ingest_batch(&mut r);
@@ -666,6 +696,7 @@ impl Worker {
                         size: st.size,
                         mtime_ms: st.mtime_ms,
                     }),
+                    defer_session: false,
                 };
                 let mut n = 0u32;
                 let mut done = false;
@@ -793,6 +824,7 @@ impl Worker {
                         failed: false,
                         note_live: None,
                         cover: None,
+                        defer_session: false,
                     });
                 }
                 Ok(None) | Err(_) => {

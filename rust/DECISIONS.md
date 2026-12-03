@@ -509,3 +509,21 @@ Newest first. "Open" items wait for Neo.
     version 1 upgrade keeps rows, import only into empty tables).
   - Not changed: an older app opening a version 2 database refuses it
     ("schema version 2 is newer than supported 1"), as for any bump.
+- Finding 6
+  - 2026-12-03, gc-core `worker.rs` and gc-store `Store::finish_session`:
+    the followed live log's session row is no longer written when a
+    catch-up reaches the end of the file (usually before the login line,
+    so it was stored under "unknown"). It is written when the file is
+    finished, that is when the game moved it into `logbackups` and it was
+    settled, or when the app closes and the pilot is already known.
+    Archive files, other channels' logs and the golden outputs are
+    unchanged (they still write at end of file). While the game runs, the
+    current session is not in the counts yet; the Electron app counted it
+    only at its next start (inferred from the review's reading of the JS).
+    Verified by `gc-core` tests
+    `a_session_started_while_running_is_stored_under_its_pilot` (before:
+    two sessions under "unknown"),
+    `closing_the_app_stores_the_live_session_once_its_pilot_is_known`, and
+    `gc-store` test `finish_session_waits_for_the_pilot_and_writes_once`.
+    Four existing gc-core tests now expect the live log's session only
+    once it is finished (`live_reference_counts`).

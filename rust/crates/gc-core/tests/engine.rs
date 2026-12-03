@@ -104,6 +104,26 @@ fn reference_counts(files: &[&str]) -> Counts {
 
 /// Same, for log files given by content.
 fn reference_counts_of(texts: &[String]) -> Counts {
+    reference_store(texts, false).counts().unwrap()
+}
+
+/// What the store holds while the last of `files` is the live log: its
+/// session row waits until it is finished (review finding 6).
+fn live_reference_counts(files: &[&str]) -> Counts {
+    let texts: Vec<String> = files
+        .iter()
+        .map(|n| fs::read_to_string(fixture(n)).unwrap())
+        .collect();
+    live_reference_counts_of(&texts)
+}
+
+fn live_reference_counts_of(texts: &[String]) -> Counts {
+    reference_store(texts, true).counts().unwrap()
+}
+
+/// A fresh store after ingesting `texts`, one log file each, in order (UTC).
+/// With `last_live`, the last file's session row is not written yet.
+fn reference_store(texts: &[String], last_live: bool) -> Store {
     let mut store = Store::open_in_memory().unwrap();
     for (i, text) in texts.iter().enumerate() {
         let lines: Vec<ParsedLine> = text.lines().filter_map(gc_parse::parse_line).collect();
@@ -118,12 +138,12 @@ fn reference_counts_of(texts: &[String]) -> Counts {
                 cursor: &c,
                 from_offset: 0,
                 lines: &lines,
-                at_eof: true,
+                at_eof: !(last_live && i + 1 == texts.len()),
                 utc_offset_minutes: 0,
             })
             .unwrap();
     }
-    store.counts().unwrap()
+    store
 }
 
 fn drain(rx: &Receiver<BusMessage>) -> Vec<BusMessage> {
@@ -143,7 +163,7 @@ fn live_append_reaches_subscribers_monitor_and_store() {
         let m = monitor(&api);
         m["status"] == "STARTED" && !m["recent"].as_array().unwrap().is_empty()
     });
-    let seeded = reference_counts(&["sample-missions"]);
+    let seeded = live_reference_counts(&["sample-missions"]);
     wait_for("store catch-up", || counts(&api) == seeded);
     let before = monitor(&api)["recent"].as_array().unwrap().len();
     drain(&rx);
@@ -179,8 +199,9 @@ fn live_append_reaches_subscribers_monitor_and_store() {
     assert!(m["recent"].as_array().unwrap().len() > before);
     assert!(m["counts"]["session"]["kills"].as_u64().unwrap() > 0);
     // One file now holds both fixtures.
-    let both =
-        reference_counts_of(&[fs::read_to_string(fixture("sample-missions")).unwrap() + &extra]);
+    let both = live_reference_counts_of(&[
+        fs::read_to_string(fixture("sample-missions")).unwrap() + &extra
+    ]);
     wait_for("appended lines stored", || counts(&api) == both);
 
     // Session collections and the feed see the appended lines too.
@@ -214,7 +235,7 @@ fn early_ended_live_catch_up_is_retried() {
 
     // The first three catch-ups fail; nothing is appended, yet the store
     // catches up through the retries.
-    let seeded = reference_counts(&["sample-missions"]);
+    let seeded = live_reference_counts(&["sample-missions"]);
     wait_for("store catch-up by retry", || counts(&api) == seeded);
     assert_eq!(probe.fail_next.load(SeqCst), 0);
     assert!(probe.runs.load(SeqCst) >= 4, "three failures and a success");
@@ -268,7 +289,7 @@ fn early_ended_live_catch_up_is_retried() {
         .unwrap()
         .write_all(more.as_bytes())
         .unwrap();
-    let all = reference_counts_of(&[fs::read_to_string(fixture("sample-missions")).unwrap()
+    let all = live_reference_counts_of(&[fs::read_to_string(fixture("sample-missions")).unwrap()
         + &extra
         + &more]);
     wait_for("catch-up after new lines", || counts(&api) == all);
@@ -348,13 +369,13 @@ fn rotated_live_log_is_not_counted_twice() {
     let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
     let api = core.api();
     wait_for("first log", || {
-        sync_done(&api) && counts(&api) == reference_counts(&["sample-audit"])
+        sync_done(&api) && counts(&api) == live_reference_counts(&["sample-audit"])
     });
 
     // Rotate while running: the game moves Game.log aside and starts anew.
     fs::rename(&l.live, l.backups.join("Game Build(1) 01.log")).unwrap();
     fs::copy(fixture("sample-missions"), &l.live).unwrap();
-    let two = reference_counts(&["sample-audit", "sample-missions"]);
+    let two = live_reference_counts(&["sample-audit", "sample-missions"]);
     wait_for("rotation while running", || counts(&api) == two);
     core.shutdown();
 
@@ -363,7 +384,7 @@ fn rotated_live_log_is_not_counted_twice() {
     fs::copy(fixture("sample-quantum-crime"), &l.live).unwrap();
     let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
     let api = core.api();
-    let three = reference_counts(&["sample-audit", "sample-missions", "sample-quantum-crime"]);
+    let three = live_reference_counts(&["sample-audit", "sample-missions", "sample-quantum-crime"]);
     wait_for("rotation between runs", || {
         sync_done(&api) && counts(&api) == three
     });
@@ -626,9 +647,13 @@ fn shutdown_is_clean_and_quick() {
     // The database is consistent and the next run finishes the job.
     let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
     let api = core.api();
-    let want = reference_counts(&["death-fatal-collision-pilot"]);
+    // The first run may have stored the live session on its way out
+    // (review finding 6), if it had read the login by then.
+    let want = live_reference_counts(&["death-fatal-collision-pilot"]);
+    let caught_up =
+        |c: Counts| c == want || c == reference_counts(&["death-fatal-collision-pilot"]);
     let start = Instant::now();
-    while counts(&api) != want {
+    while !caught_up(counts(&api)) {
         if start.elapsed() >= WAIT {
             // DECISIONS.md open item 13: this timed out once on macOS CI
             // and has not been reproduced. Say which part fell behind.
@@ -637,6 +662,12 @@ fn shutdown_is_clean_and_quick() {
         std::thread::sleep(Duration::from_millis(20));
     }
     core.shutdown();
+    // Closing stored the live session, once.
+    let stored = Store::open(l.data.join(gc_core::DB_FILE))
+        .unwrap()
+        .counts()
+        .unwrap();
+    assert_eq!(stored, reference_counts(&["death-fatal-collision-pilot"]));
 }
 
 /// Why the restarted engine has not reached `want`: the published counts,
@@ -979,4 +1010,95 @@ fn an_old_live_log_file_is_imported_once() {
         assert!(!file.exists(), "run {run}: the old file is retired");
         assert!(l.data.join("live-log.json.imported").exists());
     }
+}
+
+/// The `Log started on` header line at second `i` of 2026-06-18.
+fn log_started(i: u64) -> String {
+    let (h, m, s) = ((i / 3600) % 24, (i / 60) % 60, i % 60);
+    format!("<2026-06-18T{h:02}:{m:02}:{s:02}.000Z> Log started on Thu Jun 18 {h:02}:{m:02}:{s:02} 2026\n")
+}
+
+fn ts(i: u64) -> Option<String> {
+    let (h, m, s) = ((i / 3600) % 24, (i / 60) % 60, i % 60);
+    Some(format!("2026-06-18T{h:02}:{m:02}:{s:02}.000Z"))
+}
+
+/// Review finding 6: with the app already running when the game starts,
+/// the new log's session row was stored at the first catch-up, before the
+/// login line, under pilot "unknown". It is now stored when the log is
+/// finished (moved into logbackups and settled), under its pilot.
+#[test]
+fn a_session_started_while_running_is_stored_under_its_pilot() {
+    let l = layout();
+    fs::write(
+        &l.live,
+        log_started(0) + &login_line(1, "TestPilot") + &fillers(2, 3),
+    )
+    .unwrap();
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("first log", || sync_done(&api) && lines_stored(&api) == 5);
+
+    // The game starts: the new log holds only its first lines, and the
+    // store catches up with them before the login arrives.
+    rotate(
+        &l,
+        "Game Build(1) 01.log",
+        &(log_started(100) + &filler_line(101)),
+    );
+    wait_for("header lines stored", || lines_stored(&api) == 7);
+    append(
+        &l.live,
+        &(login_line(102, "TestPilotTwo") + &fillers(103, 3)),
+    );
+    wait_for("login stored", || lines_stored(&api) == 11);
+
+    // The game starts again: that log is moved and finished.
+    rotate(
+        &l,
+        "Game Build(2) 02.log",
+        &(log_started(200) + &filler_line(201)),
+    );
+    wait_for("second rotation", || lines_stored(&api) == 13);
+    core.shutdown();
+
+    let (_, sessions) = stored_heat_and_sessions(&l);
+    assert_eq!(
+        sessions,
+        [
+            ("TestPilot".to_string(), ts(0)),
+            ("TestPilotTwo".to_string(), ts(100)),
+        ],
+        "no session under \"unknown\"; the live log without a login has none yet"
+    );
+}
+
+/// Review finding 6: closing the app stores the live log's session row
+/// when its pilot is known, so it does not wait for the next game start,
+/// and the restarted app does not store it again.
+#[test]
+fn closing_the_app_stores_the_live_session_once_its_pilot_is_known() {
+    let l = layout();
+    fs::write(&l.live, log_started(0) + &filler_line(1)).unwrap();
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("header lines", || {
+        sync_done(&api) && lines_stored(&api) == 2
+    });
+    append(&l.live, &(login_line(2, "Outlaw-Joe") + &fillers(3, 2)));
+    wait_for("login stored", || lines_stored(&api) == 5);
+    core.shutdown();
+    let (_, sessions) = stored_heat_and_sessions(&l);
+    assert_eq!(sessions, [("Outlaw-Joe".to_string(), ts(0))]);
+
+    // The game keeps writing; the next run and a later move change nothing.
+    append(&l.live, &fillers(5, 2));
+    let core = Core::start_with(config(&l, true), tuning(4000)).unwrap();
+    let api = core.api();
+    wait_for("more lines", || sync_done(&api) && lines_stored(&api) == 7);
+    rotate(&l, "Game Build(1) 01.log", &log_started(100));
+    wait_for("rotation", || lines_stored(&api) == 8);
+    core.shutdown();
+    let (_, sessions) = stored_heat_and_sessions(&l);
+    assert_eq!(sessions, [("Outlaw-Joe".to_string(), ts(0))]);
 }

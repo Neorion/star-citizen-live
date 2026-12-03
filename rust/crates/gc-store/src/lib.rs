@@ -277,32 +277,7 @@ impl Store {
 
         let mut files_delta = 0u64;
         if batch.at_eof {
-            if state.from_zero
-                && !state.session_done
-                && (state.session_ts.is_some() || state.handle.is_some() || state.lines > 0)
-            {
-                let player = state.handle.as_deref().unwrap_or("unknown");
-                let id = id_for(&[
-                    Some("session"),
-                    Some(path),
-                    Some(state.session_ts.as_deref().unwrap_or("")),
-                    Some(player),
-                ]);
-                if w.insert(
-                    "INSERT OR IGNORE INTO sessions(id, player, ts, source)
-                     VALUES (?1, ?2, ?3, 'local')",
-                    &[&id, &player, &state.session_ts],
-                )? {
-                    w.delta.sessions += 1;
-                }
-                if let Some(h) = state.handle.as_deref() {
-                    w.ensure_player(h, state.session_ts.as_deref())?;
-                }
-                state.session_done = true;
-                if state.count_file {
-                    files_delta = 1;
-                }
-            }
+            files_delta = write_session(&mut w, path, &mut state)?;
             state.count_file = false;
         }
 
@@ -344,6 +319,38 @@ impl Store {
             skipped: false,
             counts,
         })
+    }
+
+    /// Write the session row of `path`'s current pass now, if the pass
+    /// started at byte 0, has none yet and its pilot is known. For the live
+    /// log, whose row waits for the end of the file (review finding 6), at
+    /// shutdown. Returns the counters when a row was written.
+    pub fn finish_session(&mut self, path: &str) -> Result<Option<Counts>> {
+        let tx = self.conn.transaction()?;
+        let Some(mut state) = load_state(&tx, path)? else {
+            return Ok(None);
+        };
+        if state.handle.is_none() || state.session_done || !state.from_zero {
+            return Ok(None);
+        }
+        let mut w = Writer {
+            conn: &tx,
+            delta: Counts::default(),
+            inserted: 0,
+            heat: HashMap::new(),
+        };
+        let files_delta = write_session(&mut w, path, &mut state)?;
+        add_counters(&tx, &w.delta)?;
+        let inserted = w.inserted;
+        state.count_file = false;
+        save_state(&tx, path, &state)?;
+        add_meta_int(&tx, "files", files_delta)?;
+        if inserted > 0 {
+            set_meta(&tx, "lastFlushAt", &js::iso_now())?;
+        }
+        let counts = read_counts(&tx)?;
+        tx.commit()?;
+        Ok(Some(counts))
     }
 
     /// The live log's identity, as last stored with its cursor.
@@ -490,6 +497,36 @@ impl Store {
         }
         Ok(report)
     }
+}
+
+/// The session row of a pass, once (JS: on stream close). Returns the
+/// `meta.files` increment.
+fn write_session(w: &mut Writer<'_>, path: &str, state: &mut FileState) -> Result<u64> {
+    if !state.from_zero
+        || state.session_done
+        || (state.session_ts.is_none() && state.handle.is_none() && state.lines == 0)
+    {
+        return Ok(0);
+    }
+    let player = state.handle.as_deref().unwrap_or("unknown");
+    let id = id_for(&[
+        Some("session"),
+        Some(path),
+        Some(state.session_ts.as_deref().unwrap_or("")),
+        Some(player),
+    ]);
+    if w.insert(
+        "INSERT OR IGNORE INTO sessions(id, player, ts, source)
+         VALUES (?1, ?2, ?3, 'local')",
+        &[&id, &player, &state.session_ts],
+    )? {
+        w.delta.sessions += 1;
+    }
+    if let Some(h) = state.handle.as_deref() {
+        w.ensure_player(h, state.session_ts.as_deref())?;
+    }
+    state.session_done = true;
+    Ok(u64::from(state.count_file))
 }
 
 /// Per-file ingest state persisted next to the cursor (the JS kept it in
