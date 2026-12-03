@@ -738,6 +738,10 @@ impl Screen for ChatScreen {
                     .desired_width(ui.available_width() - 110.0);
                 let r = ui.add(edit);
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                // egui drops focus on Enter; keep the cursor for the next message.
+                if enter {
+                    r.request_focus();
+                }
                 let can = !self.draft.trim().is_empty() && !self.busy.is_busy();
                 let clicked = ui
                     .add_enabled_ui(can, |ui| primary_button(ui, "Send"))

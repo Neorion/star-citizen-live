@@ -489,3 +489,9 @@ Newest first. "Open" items wait for Neo.
   `poller_schedules_its_next_redraw` and
   `bell_and_peers_schedule_their_next_refresh`; idle CPU impact inferred
   (at most one frame per shown poller interval, the shortest being 2 s).
+- Finding 8 (2026-12-03, fix-ui): the Chat tab's message box (global and
+  group channels share it) and the global chat dock ask for keyboard focus
+  again after Enter, since egui drops it on Enter. The onboarding and ledger
+  fields that also submit on Enter are forms, not chat, and are unchanged.
+  Verified by `chat_box_keeps_focus_after_enter` (also sends a second
+  message with no click) and `dock_box_keeps_focus_after_enter`.
