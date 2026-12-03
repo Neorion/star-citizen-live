@@ -65,6 +65,7 @@ fn observer_cost_on_a_synthetic_archive() {
                     live: false,
                     lines: &batch,
                     replay: false,
+                    end_of_file: false,
                 });
                 obs_t += t.elapsed();
                 batch.clear();

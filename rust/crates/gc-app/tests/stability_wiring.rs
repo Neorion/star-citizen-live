@@ -5,7 +5,7 @@ fn assemble_adds_the_stability_observer_and_tab() {
     let d = tempfile::tempdir().unwrap();
     let (r, obs, _feeds) = gc_app::assemble(d.path());
     let names: Vec<String> = obs
-        .0
+        .shared()
         .iter()
         .map(|o| o.lock().unwrap().name().to_string())
         .collect();

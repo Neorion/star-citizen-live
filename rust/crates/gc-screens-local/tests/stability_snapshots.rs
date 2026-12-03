@@ -50,6 +50,7 @@ fn feed(h: &StabilityHandle, source: &str, lines: &[String]) {
         live: false,
         lines: &parsed,
         replay: false,
+        end_of_file: false,
     });
 }
 

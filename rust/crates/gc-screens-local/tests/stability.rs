@@ -35,6 +35,7 @@ fn feed(h: &StabilityHandle, source: &str, live: bool, lines: &[String]) {
         live,
         lines: &parsed,
         replay: false,
+        end_of_file: false,
     });
 }
 
