@@ -699,3 +699,75 @@ Newest first. "Open" items wait for Neo.
     gc-bridge keeps one zeroizing copy to re-unlock after a sidecar
     restart, and `Sidecar::lock` drops it before its HTTP call (read in
     code, inferred).
+
+## Voice round (2026-12-03): group voice and push-to-talk
+
+- Voice core (gc-voice settings, gate, roster, client, session):
+  - Settings (2026-12-03): `gc_voice::settings` ports
+    `functions/groupVoiceSettings.js` (defaults push-to-talk, Shift+Tab,
+    VAD (voice activity detection) sensitivity 0.12 clamped 0.02..1;
+    string and object binds; labels; key matching and release). JSON keys
+    are the sidecar's. Persistence: Electron saves the whole object as
+    the sidecar settings key `voice` with `PUT /settings/voice {value}`
+    (Settings.js `putVoice`); the sidecar sanitizes it, stores it in the
+    Fabric Store and applies it live, and returns it as `settings` in
+    `GET /services/star-citizen/voice` and as `settings.voice` in
+    `GET /settings`. The Rust side uses the same route
+    (`VoiceSettings::persist_request`), so no local storage is needed.
+    Not ported: `electronAccelerator` (Electron globalShortcut only).
+    Verified by `gc-voice/tests/settings.rs` (the four Electron cases plus
+    normalize, sanitize and JSON round trip).
+  - Talk gate (2026-12-03): `gc_voice::gate::TalkGate` ports the
+    renderer's send rule and `_vadTick` (50 ms samples, 220 ms hangover,
+    threshold = sensitivity, inclusive, clamped 0.02..1). Deafen also
+    releases the push-to-talk key (Electron `toggleDeafen`). Speaking is
+    reported on edges of "transmitting"; difference from Electron, which
+    in VAD mode publishes speaking even while muted: the Rust side never
+    shows a muted operator as speaking. Verified by
+    `gc-voice/tests/gate.rs`.
+  - Roster (2026-12-03): `gc_voice::roster` reads the `GroupVoice`
+    snapshot (`groupVoice.js` `snapshot` + `settings`), leniently (bad
+    member rows dropped, missing fields defaulted), and the drained
+    signals (rows with no sender or an unknown signal type skipped).
+    `diff_roster` is Electron `syncMembers`: add unlinked remote members
+    with `should_offer`, remove linked peers that left. A member row
+    without `webrtcPeerId` gets one from its pubkey (Electron would skip
+    it). Verified by `gc-voice/tests/roster.rs`.
+  - Client (2026-12-03): `gc_voice::client` has one `VoiceRequest` per
+    `groupVoiceClient.js` call (fetch, join, leave, signal, drain
+    signals, speaking) plus `PUT /settings/voice`, with the same paths
+    (group id URL-encoded like `encodeURIComponent`) and bodies.
+    `RemoteVoiceApi` sends them over `gc_screen::Remote` and returns a
+    pollable call, so nothing blocks; `testing::FakeVoiceApi` scripts
+    answers (and can hold them). The sidecar's `POST /voice/ptt` is not
+    used by Electron's renderer, so it is left out. `VoiceError` maps 401
+    to "unlock your identity", 403 to members only, 409 "full" to room
+    full, 503 to sidecar down. gc-voice now depends on gc-screen (for
+    `Remote`) and gc-model. Verified by `gc-voice/tests/client.rs`
+    (routes and bodies, a run over `FakeTransport`, error mapping).
+  - Session (2026-12-03): `gc_voice::session::VoiceSession` ports the
+    `ActiveVoicePanel` loop. Commands (join, leave, push-to-talk, mute,
+    deafen, peer volume, save settings, refresh) and `tick(now_ms)`; while
+    joined only: roster poll 1000 ms, signal drain 300 ms, mesh links from
+    the roster diff, drained signals into the mesh (own echoes skipped),
+    the mesh's signals out, microphone frames to the mesh only while the
+    gate transmits (else dropped), received frames to audio unless
+    deafened. Mesh and audio come from a factory on join and are closed
+    and dropped on leave; out of voice `tick` does nothing and
+    `next_tick_ms()` is `None` (20 ms while joined, since audio moves on
+    ticks: run it on its own thread or a timer, not the UI frame rate).
+    Decisions (inferred, not in Electron): speaking is re-published every
+    600 ms while transmitting because the sidecar forgets a publish after
+    800 ms (Electron publishes once per press, so a held key shows as
+    speaking for under a second); a peer whose signal arrives before the
+    roster lists it is kept 5 s (Electron drops it on the next roster
+    sync); if the media cannot start the session leaves the room with the
+    error (Electron stays joined without audio); `Refresh` resumes a room
+    the sidecar is still in, as the Electron panel does on its first
+    poll; settings read back from a poll do not undo a newer save. Errors:
+    401 identity locked, 403 members only, 409 room full, 503 sidecar
+    down (kept in the call; cleared when a poll succeeds), and the
+    sidecar no longer listing us ends the call. `quit()` stops media and
+    sends the leave for app exit. Verified by `gc-voice/tests/session.rs`
+    (25 flows with a fake sidecar, mesh and audio); not run against the
+    real sidecar, mesh or audio (inferred).

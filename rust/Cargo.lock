@@ -1862,6 +1862,9 @@ dependencies = [
 name = "gc-voice"
 version = "0.1.0"
 dependencies = [
+ "gc-model",
+ "gc-screen",
+ "gc-voice",
  "serde",
  "serde_json",
 ]
