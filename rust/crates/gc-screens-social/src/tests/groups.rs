@@ -113,6 +113,29 @@ fn group_page_opens_from_route_and_vote_posts() {
     settle(&mut h, "notice", |h| has_label(h, "Proposal adopted."));
 }
 
+/// A page opened by its slug knows the group's id once it has loaded, so
+/// the shell can compare it with the voice room (which is by id).
+#[test]
+fn a_group_page_opened_by_slug_reports_the_group_id() {
+    let fake = group_fake("member", pk('b'));
+    fake.on(
+        &format!("GET {P}/groups/ops-wing"),
+        200,
+        json!({"type": "Group", "data": {
+            "id": "grp00001", "slug": "ops-wing", "name": "Ops Wing", "role": "member",
+            "visibility": "private", "members": [me(), pk('b')], "threshold": 2,
+            "creator": pk('b')
+        }}),
+    );
+    let page = GroupPageFactory
+        .open("/groups/ops-wing")
+        .expect("route opens");
+    assert_eq!(page.record_id(), None, "not known before it loads");
+    let mut h = harness(Boxed(page), &fake);
+    settle(&mut h, "group", |h| has_label(h, "Ops Wing"));
+    assert_eq!(h.state().screen.record_id().as_deref(), Some("grp00001"));
+}
+
 #[test]
 fn group_wallet_shows_vault_balance_and_history() {
     let fake = group_fake("member", pk('b'));

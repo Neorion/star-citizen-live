@@ -1002,3 +1002,14 @@ Newest first. "Open" items wait for Neo.
     (voice_shell), `peer_volumes_round_trip_and_old_files_load`,
     `volume_keys_are_the_x_only_pubkey`, and gc-voice
     `a_peer_volume_holds_when_the_peer_leaves_and_comes_back_and_across_calls`.
+  - A group page opened by its slug now shows Leave voice for the room
+    we are in (it showed Join when the room was joined from the id's page
+    or resumed). New `gc_screen::Screen::record_id` (default `None`; a
+    defaulted trait method, nothing else changes): the group page returns
+    the loaded group's id, and the shell gives that id to the join button
+    (`VoiceUi::button_group_for(key, page_id)`), so the button compares by
+    id and Join joins by id; before the page loads it falls back to the
+    old key match. Verified by gc-screens-social
+    `a_group_page_opened_by_slug_reports_the_group_id` and voice_shell
+    `a_group_page_opened_by_slug_shows_leave_for_the_room_we_are_in`,
+    `joining_from_a_slug_page_uses_the_group_id`.

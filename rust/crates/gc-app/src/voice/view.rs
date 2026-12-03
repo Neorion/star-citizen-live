@@ -298,9 +298,15 @@ impl VoiceUi {
     }
 
     /// The group id to give the join button on the page of `key` (an id
-    /// or a slug): the room's id when we joined through this key, so the
-    /// button shows Leave there.
-    pub fn button_group_for(&self, key: &str) -> String {
+    /// or a slug). `page_id` is the group's id as the page knows it once
+    /// loaded ([`gc_screen::Screen::record_id`]); the button then compares
+    /// by id however the page was opened, and Join joins by id. Before the
+    /// page loads: the room's id when we joined through this key, else the
+    /// key.
+    pub fn button_group_for(&self, key: &str, page_id: Option<&str>) -> String {
+        if let Some(id) = page_id.filter(|id| !id.is_empty()) {
+            return id.to_string();
+        }
         let s = &self.state.session;
         match (&s.group_id, &self.join_key) {
             (Some(id), Some(k)) if (s.joined || s.phase != Phase::Idle) && k == key => id.clone(),

@@ -266,6 +266,13 @@ pub trait Screen {
     fn draws_back(&self) -> bool {
         false
     }
+    /// Detail pages only: the id of the record shown, once known. A page
+    /// opened by another key (a group by its slug) returns the record's own
+    /// id, so the shell can match it with state kept by id (the voice
+    /// room). `None` until loaded, and for every other screen.
+    fn record_id(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Where a header widget goes.

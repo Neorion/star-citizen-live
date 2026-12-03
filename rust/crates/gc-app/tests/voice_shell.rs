@@ -26,6 +26,7 @@ const PUBKEY: &str = "02bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 /// A tab that opens the group page once.
 struct Groups {
     opened: bool,
+    route: &'static str,
 }
 impl Screen for Groups {
     fn id(&self) -> &str {
@@ -38,12 +39,16 @@ impl Screen for Groups {
         ui.label("screen:groups");
         if !self.opened {
             self.opened = true;
-            cx.actions.push(Action::Navigate("/groups/g-wing".into()));
+            cx.actions.push(Action::Navigate(self.route.into()));
         }
     }
 }
 
-struct GroupPage;
+/// The group page; opened by the slug `voice-wing`, it knows (as the real
+/// page does once loaded) that the group's id is `g-wing`.
+struct GroupPage {
+    id: Option<String>,
+}
 impl Screen for GroupPage {
     fn id(&self) -> &str {
         "/groups"
@@ -54,14 +59,18 @@ impl Screen for GroupPage {
     fn show(&mut self, ui: &mut egui::Ui, _cx: &mut Cx<'_>) {
         ui.label("page:group");
     }
+    fn record_id(&self) -> Option<String> {
+        self.id.clone()
+    }
 }
 struct GroupPages;
 impl PageFactory for GroupPages {
     fn prefix(&self) -> &str {
         "/groups/"
     }
-    fn open(&self, _route: &str) -> Option<Box<dyn Screen>> {
-        Some(Box::new(GroupPage))
+    fn open(&self, route: &str) -> Option<Box<dyn Screen>> {
+        let id = (route == "/groups/voice-wing").then(|| "g-wing".to_string());
+        Some(Box::new(GroupPage { id }))
     }
 }
 
@@ -104,8 +113,18 @@ impl Env {
     }
 
     fn with(settings: AppSettings) -> Env {
+        Env::build(settings, "/groups/g-wing", FakeVoiceApi::new())
+    }
+
+    fn build(settings: AppSettings, route: &'static str, api: FakeVoiceApi) -> Env {
         let mut r = Registry::default();
-        r.tab(0, Groups { opened: false });
+        r.tab(
+            0,
+            Groups {
+                opened: false,
+                route,
+            },
+        );
         r.page(GroupPages);
         let (ev_tx, ev_rx) = mpsc::channel();
         let (host_tx, host_rx) = mpsc::channel();
@@ -121,7 +140,6 @@ impl Env {
             sidecar: SidecarPhase::Running,
             overlay: None,
         });
-        let api = FakeVoiceApi::new();
         let audios: Arc<Mutex<Vec<(AudioUse, FakeAudio)>>> = Arc::default();
         let mesh = FakeMesh::new();
         let (m, a, au) = (mesh.clone(), FakeAudio::new(), Arc::clone(&audios));
@@ -343,4 +361,41 @@ fn per_peer_volume_is_saved_by_pubkey_and_comes_back_next_session() {
     assert!(v > 0.5 && v <= 2.0, "{v}");
     assert_eq!(saved.len(), 1);
     assert_eq!(e.api.count(RequestKind::SaveSettings), 0);
+}
+
+/// In a room the app resumed (or joined from the id's page), the group's
+/// page opened by its slug shows Leave, not Join: the button compares by
+/// the group's id however the page was opened.
+#[test]
+fn a_group_page_opened_by_slug_shows_leave_for_the_room_we_are_in() {
+    // The sidecar still has us in g-wing: the app resumes the room.
+    let api = FakeVoiceApi::new();
+    api.set_default(RequestKind::Fetch, Ok(room()));
+    let mut e = Env::build(AppSettings::default(), "/groups/voice-wing", api);
+    assert!(e.step_until(|e| e.joined()));
+    assert!(e.step_until(|e| e.h.query_by_label("page:group").is_some()));
+    e.h.run_steps(3);
+    // The page's button and the panel's both say Leave.
+    assert!(e.h.query_by_label("Join voice").is_none());
+    assert_eq!(e.h.query_all_by_label("Leave voice").count(), 2);
+}
+
+/// Joining from the slug's page joins the group by its id.
+#[test]
+fn joining_from_a_slug_page_uses_the_group_id() {
+    let mut e = Env::build(
+        AppSettings::default(),
+        "/groups/voice-wing",
+        FakeVoiceApi::new(),
+    );
+    e.join();
+    assert_eq!(
+        e.api.of(RequestKind::Join),
+        vec![VoiceRequest::Join {
+            group_id: "g-wing".into(),
+            pubkey: Some(PUBKEY.into()),
+            handle: Some("TestPilot".into()),
+        }]
+    );
+    assert!(e.h.query_by_label("Join voice").is_none());
 }

@@ -1328,10 +1328,11 @@ impl Shell {
                     if let (Some(view), Some(v), Some(key)) =
                         (&voice_view, voice, group_from_route(route))
                     {
+                        // By the group's id, even on a page opened by slug.
+                        let group = v.button_group_for(&key, page.record_id().as_deref());
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Group voice").color(theme::DIM));
-                            voice_action =
-                                gc_screens_voice::join_button(ui, view, &v.button_group_for(&key));
+                            voice_action = gc_screens_voice::join_button(ui, view, &group);
                         });
                         ui.add_space(4.0);
                     }
