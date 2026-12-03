@@ -27,6 +27,13 @@ pub struct ObservedBatch<'a> {
     pub lines: &'a [ParsedLine],
     /// True during [`crate::Core::replay`].
     pub replay: bool,
+    /// This batch reached the end of a closed file (an archive file, a
+    /// moved log, also the followed log's moved copy): nothing more comes
+    /// from it, so a module can finish and save what it holds for it
+    /// (review finding 11). Never set for a `Game.log`, which its game may
+    /// still be writing. Such a batch may hold no lines. Replays set it on
+    /// a file's last non-empty batch.
+    pub end_of_file: bool,
 }
 
 pub trait LineObserver: Send {
@@ -190,7 +197,7 @@ impl Observers {
     /// Feed every module that is on. Returns the faults this batch caused.
     pub(crate) fn feed(&self, b: &ObservedBatch<'_>) -> Vec<ObserverFault> {
         let mut out = Vec::new();
-        if b.lines.is_empty() {
+        if b.lines.is_empty() && !b.end_of_file {
             return out;
         }
         for e in &self.list {

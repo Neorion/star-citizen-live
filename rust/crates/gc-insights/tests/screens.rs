@@ -58,6 +58,7 @@ fn feed(obs: &mut dyn LineObserver, lines: &[ParsedLine]) {
         live: true,
         lines,
         replay: false,
+        end_of_file: false,
     });
 }
 

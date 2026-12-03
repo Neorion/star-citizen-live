@@ -536,6 +536,7 @@ impl Worker {
                     live,
                     lines: &lines,
                     replay: false,
+                    end_of_file: finishing && r.role != LogRole::Live,
                 });
                 for f in faults {
                     self.sh.lock_sync().error = Some(module_off_text(&f));
@@ -1207,6 +1208,7 @@ pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::Found) {
                         live: role == LogRole::Live,
                         lines: &lines,
                         replay: true,
+                        end_of_file: end && role != LogRole::Live,
                     });
                 });
                 if off(o) {

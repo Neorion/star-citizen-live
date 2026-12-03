@@ -57,6 +57,7 @@ pub fn batch(o: &mut LedgerObserver, source: &str, live: bool, replay: bool, lin
         live,
         lines: &lines,
         replay,
+        end_of_file: false,
     });
 }
 

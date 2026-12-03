@@ -1098,3 +1098,20 @@ Newest first. "Open" items wait for Neo.
     Schema version 3 means an older build refuses the database. Verified
     by `another_channels_rotated_log_is_not_counted_twice` (280 lines
     stored for 180 before).
+  - Finding 11, deaths (2026-12-03): gc-core's `ObservedBatch` has a new
+    `end_of_file` flag, set on the batch that finishes a closed file
+    (archive file, moved log, including the followed log's moved copy;
+    never a `Game.log`; on a replayed file's last non-empty batch). Such a
+    batch reaches observers even with no lines. The deaths observer then
+    flushes that file's detector and saves what it held; before, an
+    archive file's open death waited for the next archive file to start,
+    which never happens for the last file of a pass, so it was never
+    saved (lost on a crash or a normal close alike). Verified by gc-insights
+    `a_death_open_at_the_end_of_the_last_archive_file_is_saved_there`
+    (0 reports saved before, 1 after).
+  - Finding 11, journals (2026-12-03): `Journal::append` checks once per
+    journal (first append) whether the file ends with a newline and starts
+    a new line if a crash left half a line, so the next entry is not glued
+    to the broken one (deaths and shards journals). Verified by
+    `an_append_after_a_crash_mid_line_starts_on_a_new_line` (entry 3 lost
+    before).
