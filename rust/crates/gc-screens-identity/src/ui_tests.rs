@@ -672,10 +672,11 @@ fn settings_fake() -> Arc<FakeTransport> {
     fake.on(
         "GET /settings",
         200,
-        json!({ "settings": { "fabricShareEncoding": "base64" }, "editable": true, "runtime": {} }),
+        // An older settings file may still hold the removed key.
+        json!({ "settings": { "fabricShareEncoding": "hex" }, "editable": true, "runtime": {} }),
     );
     fake.on(
-        "PUT /settings/fabricShareEncoding",
+        "PUT /settings/groupChatSeal",
         200,
         json!({ "success": true }),
     );
@@ -701,14 +702,11 @@ fn wait_label<S>(h: &mut Harness<'static, St<S>>, label: &str) {
 #[test]
 fn settings_put_then_settings_changed() {
     let fake = settings_fake();
-    let mut h = harness(
-        SettingsSection::new(Kind::ShareEncoding),
-        &fake,
-        signed_in(),
-    );
-    wait_label(&mut h, "hex body");
+    let mut h = harness(SettingsSection::new(Kind::Privacy), &fake, signed_in());
+    let label = "Seal outbound group chat (recommended)";
+    wait_label(&mut h, label);
     settle(&mut h, "editable", |st| st.screen.is_editable());
-    click(&mut h, "hex body");
+    click(&mut h, label);
     settle(&mut h, "SettingsChanged", |st| {
         st.env
             .actions
@@ -716,9 +714,33 @@ fn settings_put_then_settings_changed() {
             .any(|a| matches!(a, Action::SettingsChanged))
     });
     assert_eq!(
-        has_request(&fake, "PUT", "/settings/fabricShareEncoding"),
-        Some(Some(json!({ "value": "hex" })))
+        has_request(&fake, "PUT", "/settings/groupChatSeal"),
+        Some(Some(json!({ "value": true })))
     );
+}
+
+#[test]
+fn no_settings_section_writes_the_removed_share_encoding() {
+    // Upstream (feature/passport) removed `fabricShareEncoding`: shares are
+    // always `fabric:` links. No section offers or writes it any more; a
+    // settings file that still holds it is read without harm.
+    for kind in Kind::ALL {
+        let fake = settings_fake();
+        let mut h = harness(SettingsSection::new(kind), &fake, signed_in());
+        settle(&mut h, "settings read", |_| {
+            kind == Kind::Identity || has_request(&fake, "GET", "/settings").is_some()
+        });
+        for _ in 0..10 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_ne!(h.state().screen.title(), "Share encoding");
+        assert!(h.query_by_label("hex body").is_none(), "{kind:?}");
+        assert!(
+            has_request(&fake, "PUT", "/settings/fabricShareEncoding").is_none(),
+            "{kind:?}"
+        );
+    }
 }
 
 #[test]
@@ -762,7 +784,7 @@ fn registry_has_everything() {
         advanced: true,
         ..signed_in()
     }));
-    assert_eq!(r.settings.len(), 5);
+    assert_eq!(r.settings.len(), 4);
     assert!(r.pages.iter().any(|p| p.prefix() == "/account/"));
     assert!(r.pages.iter().any(|p| p.open("/notifications").is_some()));
     assert!(r.chrome.iter().any(|(s, _)| *s == gc_screen::Slot::Gate));

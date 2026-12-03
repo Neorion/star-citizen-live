@@ -410,7 +410,9 @@ taken on 2026-12-03: yes.)
   - Done 2026-12-03 (round 5): the Wallet tab's group rows hold the group
     withdrawal panel (`gc_screens_social::group_wallet`), as Electron's
     `Wallet.js` does.
-  - Settings still writes `fabricShareEncoding`, which upstream removed.
+  - Done 2026-12-03 (round 5): the "Share encoding" settings section,
+    whose only control wrote the removed `fabricShareEncoding`, is gone;
+    an old settings file holding the key is left alone.
   - Invitation QR code and per-app account-sync rows are not ported.
   - Group withdrawal signing (`POST …/withdrawals/:id/signatures`) is no
     longer forwarded from the web port (review finding 4, verified by test).

@@ -1122,3 +1122,12 @@ Newest first. "Open" items wait for Neo.
     the balance. Verified by gc-screens-identity
     `wallet_group_rows_use_the_group_withdrawal_panel` (no withdrawal list
     was requested before).
+  - 2026-12-03, Passport leftover: upstream removed `fabricShareEncoding`
+    (no JS reads or writes it; shares are always `fabric:` links). The
+    Rust "Share encoding" settings section did nothing but write it, so
+    the section is removed rather than kept as a dead control. Nothing in
+    Rust reads the key; an older settings file that holds it loads as
+    before (the sidecar owns the file). Verified by gc-screens-identity
+    `no_settings_section_writes_the_removed_share_encoding` (failed
+    before); `settings_put_then_settings_changed` now uses a Privacy
+    switch.
