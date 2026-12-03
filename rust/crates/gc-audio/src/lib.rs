@@ -6,3 +6,4 @@
 //! handles, no timers. Device listing is on demand.
 
 pub mod level;
+pub mod resample;
