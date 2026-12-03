@@ -26,6 +26,13 @@ Data: a synthetic log archive from `gc-perf gen` (placeholder pilots `TestPilot`
 | 14b-overlay-group.png | The overlay's "Primary group" view (300x420): group name, online count, voice line, members online first with ship and location; a long handle cut with an ellipsis. Rendered headless on 2026-12-03 (branch feat/overlay) by `cargo test -p gc-overlay --features snapshots` with placeholder data, over a dark stand-in for the game; not a real window |
 | 14c-overlay-no-group.png | The same view with no primary group picked: the hint to pick one in the Groups tab (same headless render) |
 | 14d-overlay-both.png | The "Both" view: counters, then the group; the kill, death and mission lists follow below the members (same headless render) |
+| 15a-voice-panel-talking.png | Active voice panel (port of Electron `ActiveVoicePanel`) in push-to-talk: room and count, "Talking", speaking dots, a volume per member, a member still connecting, and the group, mute, hold-to-talk (held, green), deafen and leave buttons. Rendered headless on 2026-12-03 (branch voice/ptt-ui) by `cargo test -p gc-screens-voice --features snapshots` with placeholder data; widget only, not a real window |
+| 15b-voice-panel-vad-muted.png | The same panel in voice-activity mode, muted and deafened (accent buttons), an error above it and a member with no link (same headless render) |
+| 15c-voice-settings-ptt.png | Voice settings (port of `VoiceSettingsPanel`, plus device pickers and a level meter): push-to-talk on, bind Shift+Tab with Rebind and Reset, input level, microphone and speaker pickers (same headless render) |
+| 15d-voice-settings-capture.png | Settings while capturing a new bind: "Press a key…" with the accent ring, Cancel, Reset disabled; Escape cancels (same headless render) |
+| 15e-voice-settings-vad.png | Settings in voice-activity mode: sensitivity slider (0.04 to 0.4, step 0.02, as Electron) and the live meter with the threshold mark; green while above it (same headless render) |
+| 15f-voice-settings-not-joined.png | Settings before joining: a Ctrl+V bind, the note shown when global push-to-talk cannot start, and the meter idle until a call starts (same headless render) |
+| 15g-voice-join-button.png | The group's Join or Leave voice button: not in voice, in this group's room (green), joining (disabled), and a join error beside it (same headless render) |
 | 15-identity-menu.png | Header identity menu before setup |
 | 16-map.png | Map tab, universe view (needs the sidecar) |
 | 17-fleets.png | Fleets tab with a custom fleet (no identity) |

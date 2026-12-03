@@ -71,14 +71,22 @@ pub fn settings_panel(ui: &mut Ui, view: &VoiceView) -> Option<VoiceAction> {
             ui.label(egui::RichText::new(note).small().color(theme::WARNING));
         }
     } else {
+        ui.label(muted("Sensitivity (lower opens the microphone sooner)"));
         let mut v = me.vad_sensitivity;
-        ui.spacing_mut().slider_width = 220.0;
-        let resp = ui.add(
-            egui::Slider::new(&mut v, VAD_MIN..=VAD_MAX)
-                .step_by(VAD_STEP as f64)
-                .fixed_decimals(2)
-                .text("Voice-activity sensitivity"),
-        );
+        let resp = ui
+            .scope(|ui| {
+                compact_slider_style(ui);
+                ui.spacing_mut().slider_width = 236.0;
+                ui.add(
+                    egui::Slider::new(&mut v, VAD_MIN..=VAD_MAX)
+                        .step_by(VAD_STEP as f64)
+                        .fixed_decimals(2)
+                        .trailing_fill(true),
+                )
+            })
+            .inner;
+        let value = v as f64;
+        resp.widget_info(|| egui::WidgetInfo::slider(true, value, "Voice-activity sensitivity"));
         if resp.changed() {
             action = Some(VoiceAction::SetVadSensitivity(snap_vad(v)));
         }
@@ -98,6 +106,15 @@ pub fn settings_panel(ui: &mut Ui, view: &VoiceView) -> Option<VoiceAction> {
         ui.ctx().request_repaint_after(d);
     }
     action
+}
+
+/// A visible rail on the controls surface and a small handle.
+pub(crate) fn compact_slider_style(ui: &mut Ui) {
+    ui.spacing_mut().interact_size.y = 18.0;
+    let w = &mut ui.visuals_mut().widgets;
+    w.inactive.bg_fill = theme::SUNKEN;
+    w.inactive.fg_stroke = Stroke::new(1.0, theme::INK);
+    ui.visuals_mut().selection.bg_fill = theme::ACCENT;
 }
 
 /// The read-only bind field: the bind's label, or "Press a key…" with an

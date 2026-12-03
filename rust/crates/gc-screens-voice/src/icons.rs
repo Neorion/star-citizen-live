@@ -98,8 +98,8 @@ pub fn headphones(p: &Painter, r: Rect, c: Color32, slash: bool) {
         .collect();
     p.add(Shape::line(pts, stroke(c)));
     for x in [cx - rad, cx + rad] {
-        let cup = Rect::from_center_size(pos2(x, cy + s * 0.1), vec2(s * 0.12, s * 0.24));
-        p.rect_filled(cup, s * 0.04, c);
+        let cup = Rect::from_center_size(pos2(x, cy + s * 0.14), vec2(s * 0.22, s * 0.36));
+        p.rect_filled(cup, s * 0.06, c);
     }
     if slash {
         p.line_segment(

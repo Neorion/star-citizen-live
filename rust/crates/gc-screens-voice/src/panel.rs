@@ -165,6 +165,8 @@ pub fn active_panel(ui: &mut Ui, view: &VoiceView) -> Option<VoiceAction> {
         .show(ui, |ui| {
             ui.set_width(198.0);
             ui.spacing_mut().item_spacing = vec2(2.0, 3.0);
+            // Compact rows and a small volume handle.
+            ui.spacing_mut().interact_size.y = 16.0;
             // Room and what my microphone does.
             ui.horizontal(|ui| {
                 ui.add_space(4.0);
@@ -310,9 +312,13 @@ fn member_row(ui: &mut Ui, m: &crate::model::VoiceMember, me_talking: bool) -> O
         if m.is_me {
             text = text.color(theme::MUTED);
         }
-        ui.add_sized(
+        ui.allocate_ui_with_layout(
             vec2(name_w, 20.0),
-            egui::Label::new(text).truncate().halign(egui::Align::LEFT),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_width(name_w);
+                ui.add(egui::Label::new(text).truncate());
+            },
         );
         if m.is_me {
             return;
@@ -322,12 +328,14 @@ fn member_row(ui: &mut Ui, m: &crate::model::VoiceMember, me_talking: bool) -> O
                 ui.label(egui::RichText::new(note).small().color(theme::WARNING));
                 return;
             }
+            crate::settings::compact_slider_style(ui);
             ui.spacing_mut().slider_width = 64.0;
             let mut v = m.volume;
             let resp = ui.add(
                 egui::Slider::new(&mut v, 0.0..=VOLUME_MAX)
                     .show_value(false)
-                    .step_by(0.05),
+                    .step_by(0.05)
+                    .trailing_fill(true),
             );
             let name = format!("Volume {}", m.label);
             let pct = (m.volume * 100.0).round();

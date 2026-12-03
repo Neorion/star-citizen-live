@@ -699,3 +699,50 @@ Newest first. "Open" items wait for Neo.
     gc-bridge keeps one zeroizing copy to re-unlock after a sidecar
     restart, and `Sidecar::lock` drops it before its HTTP call (read in
     code, inferred).
+
+## Voice round (2026-12-03): group voice and push-to-talk
+
+- Push-to-talk and voice widgets (2026-12-03, gc-ptt, gc-screens-voice):
+  - Global push-to-talk (gc-ptt): Electron spawned PowerShell or Python to
+    poll the key state (slow to start); `PttWatcher` polls in-process on
+    one thread every 20 ms, only between `start` and `stop`/drop (stop
+    wakes the thread at once and joins it). Reading key state never hooks
+    or swallows input, so the game still gets the key. Windows:
+    `GetAsyncKeyState`; macOS: `CGEventSourceKeyState` (HID state, as
+    Electron); Linux: `XQueryKeymap` with libX11 loaded at run time
+    (`x11-dl`, already in the lock file) when `DISPLAY` is set, otherwise
+    `PttError::Unsupported` and the app keeps in-window keys
+    (`egui_keys::InWindowPtt`). Held = main key plus at least one key of
+    each required modifier group; other modifiers do not matter (Electron's
+    pollers); in-window keydown needs the exact modifiers and any required
+    key's release stops it (`matchesPttKey`, `pttComboReleased`).
+    Verified: fake-source thread tests, code tables, and the real X11 path
+    under Xvfb with xdotool (`x11_real_keys_follow_xdotool`, ignored by
+    default because it needs an X server). Inferred: the real Windows and
+    macOS sources (cross-linted only; the Windows not-held smoke test runs
+    on the Windows CI runner).
+  - Key tables: Windows and macOS as Electron `voicePttOsKeys.js`; macOS
+    adds F1 to F12 (Electron fell back to a tap shortcut there). X11 uses
+    fixed evdev keycodes + 8 (physical positions like `KeyboardEvent.code`;
+    inferred to hold for every Xorg or XWayland server with the evdev or
+    libinput driver). No mouse buttons: Electron's bind format and pollers
+    support none, so none are added.
+  - macOS permission (inferred, not run on a Mac): reading keys while
+    another app has focus may need Input Monitoring on macOS 10.15 and
+    later; `start` calls `CGRequestListenEventAccess` once when
+    `CGPreflightListenEventAccess` says no, which shows the system prompt
+    the first time; until granted the watcher reports not held.
+    `gc_ptt::input_monitoring_allowed()` lets the app show a note
+    (`MeView::ptt_note`).
+  - Voice widgets (gc-screens-voice): a self-contained view model
+    (`VoiceView`, `VoiceAction`) so the crate does not depend on the
+    session; the app maps the session state in and the actions out. Added
+    beyond the brief: `HoldToTalk(bool)` (Electron's hold button) and
+    `OpenGroup` (its group button). Per-peer volume range 0 to 2 (1 = as
+    received), an assumption until the audio crate says otherwise. Repaint:
+    only while someone speaks (every 100 ms) or while the settings show
+    the live meter during a call (every 50 ms); otherwise none, so the app
+    must request a repaint when the session changes (verified by
+    `idle_panel_does_not_ask_for_frames` and
+    `live_panel_asks_for_frames_at_a_slow_pace`). Screenshots 15a to 15g
+    are headless renders of the widgets alone.
