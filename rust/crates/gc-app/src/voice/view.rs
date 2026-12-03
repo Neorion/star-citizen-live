@@ -215,6 +215,9 @@ pub struct VoiceUi {
     hold_button: bool,
     sent_ui_ptt: bool,
     devices_loading: Option<Arc<Mutex<Option<DeviceList>>>>,
+    /// Lists the audio devices (the system's by default; tests pass a
+    /// fixed list so no real audio driver is touched).
+    list_devices: DeviceLister,
     meter: bool,
     /// The group key (id or slug) the last join was asked with.
     join_key: Option<String>,
@@ -226,8 +229,26 @@ pub struct VoiceUi {
     saved_volumes_changed: bool,
 }
 
+/// How the Voice settings section lists audio devices.
+pub type DeviceLister = Arc<dyn Fn() -> DeviceList + Send + Sync>;
+
+/// The system's devices. Listings are serialized: two at once in one
+/// process is not something every audio driver copes with.
+pub fn system_devices() -> DeviceLister {
+    static LISTING: Mutex<()> = Mutex::new(());
+    Arc::new(|| {
+        let _one_at_a_time = LISTING.lock().unwrap_or_else(|e| e.into_inner());
+        gc_audio::list_devices().unwrap_or_default()
+    })
+}
+
 impl VoiceUi {
     pub fn new(runtime: VoiceRuntime) -> Self {
+        Self::with_device_lister(runtime, system_devices())
+    }
+
+    /// As [`VoiceUi::new`], listing devices with `list_devices`.
+    pub fn with_device_lister(runtime: VoiceRuntime, list_devices: DeviceLister) -> Self {
         let state = runtime.state();
         VoiceUi {
             runtime,
@@ -238,6 +259,7 @@ impl VoiceUi {
             hold_button: false,
             sent_ui_ptt: false,
             devices_loading: None,
+            list_devices,
             meter: false,
             join_key: None,
             mic_test_asked: false,
@@ -391,11 +413,12 @@ impl VoiceUi {
         let slot: Arc<Mutex<Option<DeviceList>>> = Arc::new(Mutex::new(None));
         self.devices_loading = Some(Arc::clone(&slot));
         let ctx = ctx.clone();
+        let list_devices = Arc::clone(&self.list_devices);
         // Listing can take a moment on some hosts; never on the UI thread.
         let _ = std::thread::Builder::new()
             .name("gc-voice-devices".into())
             .spawn(move || {
-                let list = gc_audio::list_devices().unwrap_or_default();
+                let list = list_devices();
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(list);
                 ctx.request_repaint();
             });

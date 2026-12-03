@@ -1062,3 +1062,4 @@ Newest first. "Open" items wait for Neo.
     `from_value` are the same function. Verified by gc-voice
     `the_stored_bind_is_the_push_to_talk_crates_bind` (did not compile
     before) and the existing gc-voice settings and gc-ptt bind tests.
+- Windows test crash (2026-12-03): CI run 47088325711's Windows `voice_shell` test binary died with an access violation after two tests opened Settings > Voice, each listing the real audio devices through cpal on a runner with no sound hardware. Fix: the device listing is injectable (`VoiceUi::with_device_lister`; tests pass a fixed list and never touch the audio driver) and real listings are serialized by one lock. That real concurrent listing caused the crash is inferred from where it stopped (the only native audio code those tests reached); the next Windows CI run checks the tests.

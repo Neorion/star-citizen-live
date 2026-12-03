@@ -163,7 +163,13 @@ impl Env {
             starter,
             Arc::new(|| {}),
         );
-        shell.attach_voice(VoiceUi::new(rt));
+        // A fixed device list: tests never touch the real audio driver.
+        let devices: gc_app::voice::view::DeviceLister = Arc::new(|| gc_audio::DeviceList {
+            inputs: vec!["Test Mic".into()],
+            outputs: vec!["Test Speakers".into()],
+            ..Default::default()
+        });
+        shell.attach_voice(VoiceUi::with_device_lister(rt, devices));
         let (tray_tx, tray_rx) = mpsc::channel();
         shell.attach_tray(tray_rx);
         ev_tx.send(AppEvent::Health(true)).unwrap();
