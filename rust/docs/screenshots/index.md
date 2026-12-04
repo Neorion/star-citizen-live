@@ -2,6 +2,7 @@
 
 Taken 2026-12-02 on branch wave3/screens (commit 4b675fd), release build, 1280x820 window under a virtual X display (Xvfb).
 Retaken the same day on branch wave3/ui-polish (commit 3267b5f) after the UI fixes: 02, 02b, 06, 09, 10, 10b, 14, 17b, 20, 25, and the new 26. The rest are still from 4b675fd.
+Retaken headless on 2026-12-04 (branch opt1/ui) after the egui 0.38 update: 15c, 15d, 15e and 15f (device box text about one pixel to the left). The rest still match.
 Data: a synthetic log archive from `gc-perf gen` (placeholder pilots `TestPilot`, `TestPilotTwo`, `Outlaw-Joe`; random ids; documentation-range IP), plus ~30 event lines appended to Game.log during the run to show live updates. The identity is a throwaway demo key made for these shots. Fabric sidecar ran locally with its peer network switched off (`SC_FABRIC=0`), so no peers connected.
 
 | File | What it shows |
