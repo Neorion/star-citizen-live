@@ -542,7 +542,7 @@ taken on 2026-12-03: yes.)
 
 Suggested order: Neo's slow-PC measurement
 (decision 2); then the decisions Neo takes (the review's lows are done,
-except 14). WiX 6 can go any time; it needs only the CI runner.
+except 14). WiX 6 waits for the release decision (Neo, 2026-12-04).
 
 ## Where the history is
 
