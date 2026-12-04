@@ -427,7 +427,46 @@ hand) is not yet decided; ask Neo before building.
 | 2026-12-03 | Ruin door timer | Neo's words: "ruin door timer" (Ruin Station is in the location catalog). Not started |
 | 2026-12-03 | Pop-out tabs | Open any tab (for example Ledger) in its own native window with egui's multi-viewport, as the overlay does, so it can be dragged to a second screen. Works on Windows, macOS and Linux; on Wayland the window position can't be restored. Not started |
 | 2026-12-03 | Docking layout | Drag, dock and rearrange panels inside the main window, with the layout saved. Needs a docking crate such as `egui_dock` or `egui_tiles`. Not started |
-| 2026-12-04 | Last ship location on the map | Neo's words: "add last ship location option to the map with a dropdown. Ships can disappear right now as the server does not keep their location. Add a function where the user can select their ships and see any server information available, the region and other info you can glean. Consider that 5.0 may bring new telemetry to the game." Log lines the parser already reads that could feed it (verified by reading `gc-parse`): `vehicle:control` (ship name and id when the pilot leaves the seat), `vehicle:stow` (stowed at a landing area), `vehicle:destroy` (destroyed, with zone and position), `quantum:select`, `quantum:route` and `quantum:arrive` (destination and start point per ship), `vehicle:list` (hangar or location inventory queries), and shard capture in `gc-insights` (region, shard index and build; off by default, holds server addresses, so show region and shard index only). A last location is inferred from these, never reported by the game; label it so. Keep the rules table-driven so new 5.0 lines can be added without a rework. Local only, like the Stability tab. Not started; ask Neo before building |
+| 2026-12-04 | Last ship location on the map | Neo's words: "add last ship location option to the map with a dropdown. Ships can disappear right now as the server does not keep their location. Add a function where the user can select their ships and see any server information available, the region and other info you can glean. Consider that 5.0 may bring new telemetry to the game." Log lines the parser already reads that could feed it (verified by reading `gc-parse`): `vehicle:control` (ship name and id when the pilot leaves the seat), `vehicle:stow` (stowed at a landing area), `vehicle:destroy` (destroyed, with zone and position), `quantum:select`, `quantum:route` and `quantum:arrive` (destination and start point per ship), `vehicle:list` (hangar or location inventory queries), and shard capture in `gc-insights` (region, shard index and build; off by default, holds server addresses, so show region and shard index only). A last location is inferred from these, never reported by the game; label it so. Keep the rules table-driven so new 5.0 lines can be added without a rework. Neo chose 2026-12-04: his PC only, never shared with the group. Not started; ask Neo before building |
+
+## Optimization plan (2026-12-04, planned, not started)
+
+Neo asked for a backlog review and an optimization pass: "Just add the
+work to the plan dont execute it yet." Nothing below is done. Found by a
+scan on `086d742`: `cargo clippy` with the pedantic and nursery groups
+(2,262 notes, about 1,500 of them style only), `cargo tree --duplicates`,
+crates.io for the newest versions, and the RustSec (Rust security
+advisory) database checked by hand against `Cargo.lock` (cargo-audit
+could not be installed in that session). No `#[deprecated]` code, no
+deprecated API warnings and one TODO (the release key) were found.
+
+Order to run it in:
+
+| # | Work | Why | Size |
+|---|---|---|---|
+| O1 | Update `rusqlite` 0.37 to 0.41 or newer (bundles SQLite 3.54) | RUSTSEC-2026-0459: bundled SQLite before 3.54 can return stale memory when it opens a database with a mismatched `-wal` file. Local only and our own files, so low risk (inferred), but it is a known vulnerability in what ships | Small; rerun the store and golden tests |
+| O2 | Update egui, eframe and egui_kittest 0.36 to 0.38 | Two releases behind. On Linux the accessibility stack pulls `zvariant`, `zvariant_derive` and `zbus_names`, now marked unmaintained (RUSTSEC-2026-0370 to 0372); check whether 0.38 moves to zbus 6. Do this before docking, since `egui_dock` and `egui_tiles` follow egui versions | Medium; every screen test and screenshot to recheck |
+| O3 | Run `cargo test --workspace` on the MacBook | macOS never ran in CI for the voice round or round 5 (no free GitHub machine) | Small |
+| O4 | Move the Windows installer from WiX 5 to WiX 6 | WiX 5 is out of support | Small to medium; CI installer test proves it |
+| O5 | Drop duplicate libraries (67 crates built twice) | Two crypto stacks (`ring` for updates, `aws-lc-rs` for voice), two `curve25519-dalek` (4.1.3 via `ed25519-dalek` 2 in gc-update; RUSTSEC-2026-0620 affects 4.1.3 only on nightly builds with AVX-512, so not this app, inferred), two `aes-gcm`, two `rand`, two `smithay-client-toolkit`. Fewer copies mean faster builds and a smaller exe | Medium; one library family at a time |
+| O6 | Audit number conversions that can cut values (about 120 places) | Money, sizes and times converted to smaller types could wrap or truncate. Look first at the ledger, server features, store import, files sizes and time helpers; use checked or saturating conversions | Medium |
+| O7 | Stop holding locks while slow work runs | Shutdown in `gc-app/src/runtime.rs` (lines 477 to 489, 651) and `gc-core/src/lib.rs` (468) keep a lock while a server, sidecar or thread stops; a hang there could freeze quit | Small |
+| O8 | Use saturating time math in six redraw and save timers | `delay - waited` style subtractions (bg.rs, ship_picker.rs, map_page.rs, picker.rs, ledger store.rs, voice view.rs) are guarded today but panic if the guard ever changes | Small |
+| O9 | Replace `.unwrap()` and `.expect()` in non-test code where input or files are involved | Most are safe (locks, constants), but each in a reading or network path is a possible crash; most in gc-screens-identity (62) and gc-update (42) | Medium |
+| O10 | Split the largest files | `gc-app/src/shell.rs` (2,292 lines), `gc-screens-local/src/home.rs` (1,548), `gc-screens-fleets/src/fleet.rs` (1,350), `gc-core/src/worker.rs` (1,250); 76 functions are over clippy's length limit | Medium; no behaviour change |
+| O11 | Small cleanups clippy found | 42 `&mut` parameters that need only `&`, 5 needless clones, 48 values built eagerly where lazily would do, 42 string pushes via `format!` | Small |
+| O12 | Voice: publish "speaking" once per press, as Electron does | Today it re-sends every 600 ms while talking | Small |
+| O13 | Plan the removal of one-time migration code | `live-log.json` import, the Electron history import, reading `fabricShareEncoding`, schema 1 to 3 upgrades. Keep until Neo decides on the release (decision 5) and how long Electron users need to move | Later |
+
+Suggested run: O1 to O4 as one round (updates and checks), O5 to O9 as a
+second (correctness), O10 to O12 as a third. Each round keeps the speed
+test targets and the full test set green.
+
+Backlog order after that (features, from "Feature backlog"): last ship
+location (Neo's PC only), then pop-out tabs, then docking layout (after
+O2). The CZ card timer and ruin door timer wait for Neo to say what they
+track. Account-sync rows and the `FabricAccountVault` import stay in
+"Known gaps".
 
 ## Open decisions (need Neo)
 
