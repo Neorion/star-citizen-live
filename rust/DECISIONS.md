@@ -1339,3 +1339,10 @@ Newest first. "Open" items wait for Neo.
   - Labels: sessions, verified crashes (cause 30013), disconnects and categories are verified (counted from explicit lines); inferred crashes (a finished session with no disconnect line before its log ended), average session length (first to last line) and ship hours are inferred. The live log's current session is not judged until the game starts a new log.
   - Screen: a Stability tab in gc-screens-local at order 18 (after Ledger), with Session health and Ship usage views; no gc-server routes were added (not asked).
   - Cost: on a 256 MiB synthetic archive (gc-perf) the observer took 17 % of parse time at first, mostly one write per batch for repeated ship releases; after writing ship hours only when new, about 2 % (ignored test `gc-stability/tests/cost.rs`, release build, measured on a shared machine).
+
+## Cleanup round 1 (2026-12-04): library updates and WiX 6
+
+- O1, rusqlite update (2026-12-04):
+  - `rusqlite` 0.37 to 0.43 (newest on crates.io; needs Rust 1.89, builds on the pinned 1.100.1) in gc-store and gc-stability, `bundled` kept. `libsqlite3-sys` 0.35 to 0.40, bundled SQLite 3.50.2 to 3.54.1, which fixes RUSTSEC-2026-0459 (stale memory with a mismatched `-wal` file). Verified by `gc-store/tests/sqlite_version.rs` (failed with 3.50.2 before the update).
+  - No code or schema changes were needed; all store, golden, idempotency, import, crash and stability tests pass unchanged (verified). The lock change was limited to `cargo update -p rusqlite -p libsqlite3-sys`: it also moved `hashlink` 0.10 to 0.12, dropped `hashbrown` 0.15 and `foldhash` 0.1 (one fewer duplicate), and added `sqlite-wasm-rs` and `rsqlite-vfs`, which rusqlite pulls only for wasm targets, so they are not built here (verified in rusqlite 0.43's manifest).
+  - Speed: the stability observer still costs 2.3 % of parse time on the 256 MiB synthetic archive (`gc-stability/tests/cost.rs`, release, shared machine), about the 2 % recorded in round 5 (verified).
