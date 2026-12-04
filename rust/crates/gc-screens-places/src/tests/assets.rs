@@ -44,7 +44,11 @@ fn repo_manifest_and_tiles_load_from_the_app_folder() {
         "tiles/bodies/hurston.png"
     ));
     let img = decode_png(&dir.join("tiles/bodies/hurston.png"), 1024).unwrap();
-    assert_eq!(img.size[0], img.size[1] * 2, "equirectangular");
+    assert_eq!(
+        img.resolution()[0],
+        img.resolution()[1] * 2,
+        "equirectangular"
+    );
 }
 
 #[test]

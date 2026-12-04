@@ -197,7 +197,7 @@ pub fn row(ui: &mut Ui, name: &str, meta: &str) -> egui::Response {
         .min_size(Vec2::new(ui.available_width(), theme::ROW_H));
     let resp = ui.add(b);
     let label = name.to_string();
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     resp
 }
 

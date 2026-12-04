@@ -12,8 +12,8 @@ publish.workspace = true
 snapshots = ["egui_kittest/wgpu", "egui_kittest/snapshot"]
 
 [dependencies]
-egui = "0.36"
+egui = { version = "0.38", features = ["default_fonts", "experimental", "monochrome_emoji_fonts"] }
 
 [dev-dependencies]
-egui_kittest = "0.36"
-eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "accesskit", "wayland", "x11"] }
+egui_kittest = "0.38"
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "accesskit", "wayland", "x11"] }

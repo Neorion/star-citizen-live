@@ -526,3 +526,20 @@ fn the_electron_history_is_found_under_its_stores_folder() {
     fs::write(stores.join("history.json"), "{}").unwrap();
     assert_eq!(gc_app::settings::electron_history_in(&dirs), Some(stores));
 }
+
+/// eframe 0.37 made copy and paste an opt-in `clipboard` feature. We build eframe without its
+/// default features, so the app would silently lose copy and paste (copy invitation, copy
+/// address, pasting a log path) unless the manifest asks for it.
+#[test]
+fn eframe_is_built_with_the_clipboard() {
+    let manifest =
+        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    let eframe = manifest
+        .lines()
+        .find(|l| l.trim_start().starts_with("eframe ="))
+        .expect("gc-app depends on eframe");
+    assert!(
+        eframe.contains("\"clipboard\""),
+        "eframe needs the clipboard feature: {eframe}"
+    );
+}

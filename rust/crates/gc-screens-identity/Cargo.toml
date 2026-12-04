@@ -14,7 +14,7 @@ gc-screen = { path = "../gc-screen" }
 # group page, for the Wallet tab's group rows.
 gc-screens-social = { path = "../gc-screens-social" }
 gc-ui-kit = { path = "../gc-ui-kit" }
-egui = "0.36"
+egui = "0.38"
 serde.workspace = true
 serde_json.workspace = true
 hex.workspace = true
@@ -32,5 +32,5 @@ qrcode = { version = "0.15", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 gc-screen = { path = "../gc-screen", features = ["testing"] }
-egui_kittest = "0.36"
+egui_kittest = "0.38"
 tempfile = "3"

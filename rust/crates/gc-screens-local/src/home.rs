@@ -570,7 +570,7 @@ impl HomeScreen {
             if !af.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     for (key, text) in &af {
-                        if chip(ui, &format!("{text} \u{2715}"), true).clicked() {
+                        if chip(ui, &format!("{text} \u{d7}"), true).clicked() {
                             match key {
                                 FilterKey::Scope => self.set_scope(cx, false),
                                 FilterKey::Players => self.filters.players = None,

@@ -194,7 +194,7 @@ pub struct ShipPicker {
 impl ShipPicker {
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
         ShipPicker {
-            id: Id::new(("gc-ship-picker", id_salt)),
+            id: Id::unique(("gc-ship-picker", id_salt)),
             open: false,
             search: ShipSearch::new(PICKER_LIMIT, PICKER_DELAY),
         }
@@ -391,6 +391,6 @@ pub(crate) fn hit_row(ui: &mut Ui, h: &CatalogShip, on: bool) -> egui::Response 
         .min_size(Vec2::new(ui.available_width(), theme::ROW_H));
     let r = ui.add(b);
     let name = h.name.clone();
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
     r
 }

@@ -69,7 +69,7 @@ fn text_button(ui: &mut Ui, text: &str, on: bool) -> Response {
         StrokeKind::Inside,
     );
     p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, dim(ink));
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -130,7 +130,7 @@ fn icon_button(
     );
     let ink = if enabled { ink } else { theme::fade(ink, 0.55) };
     paint(p, rect.shrink(8.0), ink);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tip));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
     resp.on_hover_text(tip)
 }
 

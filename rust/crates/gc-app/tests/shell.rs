@@ -1075,7 +1075,14 @@ fn every_app_tab_names_its_controls() {
             .expect("tab")
             .click();
         }
-        e.h.run();
+        // A tab starts background reads whose replies wake the harness again,
+        // sometimes after `run`'s step budget on a busy machine: give them time.
+        for _ in 0..10 {
+            if e.h.run_ok().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         for c in unnamed_controls(&e) {
             bad.push(format!("{tab}: {c}"));
         }

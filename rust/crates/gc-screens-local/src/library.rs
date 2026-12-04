@@ -247,8 +247,8 @@ impl LibraryScreen {
             });
             match tex {
                 Some(t) => {
-                    let w = ui.available_width().min(t.size_vec2().x);
-                    let h = w * t.size_vec2().y / t.size_vec2().x.max(1.0);
+                    let w = ui.available_width().min(t.resolution_vec2().x);
+                    let h = w * t.resolution_vec2().y / t.resolution_vec2().x.max(1.0);
                     ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(w, h)));
                 }
                 None => {
@@ -450,7 +450,7 @@ impl Screen for LibraryScreen {
                             let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
                             let label = format!("Snapshot {}", e.ts);
                             resp.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label)
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, &label)
                             });
                             if !ui.is_rect_visible(rect) {
                                 continue;
@@ -469,7 +469,7 @@ impl Screen for LibraryScreen {
                             p.rect_filled(rect, theme::RADIUS, theme::SUNKEN);
                             match tex {
                                 Some(t) => {
-                                    let ts = t.size_vec2();
+                                    let ts = t.resolution_vec2();
                                     let scale = (img_rect.width() / ts.x)
                                         .min(img_rect.height() / ts.y.max(1.0));
                                     let r =
@@ -552,7 +552,7 @@ mod tests {
         let f = d.path().join("a.jpg");
         std::fs::write(&f, jpeg).unwrap();
         let img = decode(&f, THUMB_W).unwrap();
-        assert_eq!(img.size[0], THUMB_W as usize);
+        assert_eq!(img.resolution()[0], THUMB_W as usize);
         assert!(decode(&d.path().join("missing.jpg"), THUMB_W).is_none());
     }
 }

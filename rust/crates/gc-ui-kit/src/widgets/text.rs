@@ -40,7 +40,7 @@ pub fn hud(ui: &mut Ui, text: &str, color: Color32) -> Response {
     );
     let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::hover());
     ui.painter().galley(rect.min, galley, color);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     resp
 }
 
@@ -61,6 +61,6 @@ pub fn section_label(ui: &mut Ui, text: &str) -> Response {
         galley,
         color,
     );
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     resp
 }

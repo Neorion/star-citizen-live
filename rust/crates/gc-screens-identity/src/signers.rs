@@ -206,7 +206,7 @@ impl LinkedSigners {
         if let Some((_, tex)) = &self.qr {
             ui.add(egui::Image::new(tex).fit_to_exact_size(egui::vec2(QR_SIDE, QR_SIDE)))
                 .widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "Invitation QR code")
+                    egui::WidgetInfo::labeled(egui::Role::Image, true, "Invitation QR code")
                 });
         }
     }

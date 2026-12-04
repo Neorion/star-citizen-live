@@ -4,8 +4,8 @@ use crate::model::{pal, Speck};
 use crate::util::with_alpha;
 use egui::epaint::{Mesh, Vertex};
 use egui::{
-    Align2, Color32, FontId, Id, Painter, Pos2, Rect, Response, Sense, Shape, TextureId, Ui, Vec2,
-    WidgetInfo, WidgetType,
+    Align2, Color32, FontId, Id, Painter, Pos2, Rect, Response, Role, Sense, Shape, TextureId, Ui,
+    Vec2, WidgetInfo,
 };
 
 /// The square a `viewBox="0 0 100 100"` SVG with `xMidYMid meet` draws in.
@@ -115,7 +115,7 @@ pub fn hit(ui: &mut Ui, id: Id, c: Pos2, r: f32, label: &str) -> Response {
     let rect = Rect::from_center_size(c, Vec2::splat(r * 2.0));
     let resp = ui.interact(rect, id, Sense::click());
     let text = label.to_string();
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &text));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &text));
     resp
 }
 

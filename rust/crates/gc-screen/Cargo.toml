@@ -15,5 +15,5 @@ testing = []
 gc-model.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-egui = "0.36"
+egui = "0.38"
 zeroize = "1.8"

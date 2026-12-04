@@ -38,7 +38,7 @@ pub fn stat_tile(ui: &mut Ui, value: &str, label: &str, accent: Option<Color32>)
     p.galley(rect.min + vec2(14.0, 10.0), v.clone(), value_color);
     p.galley(rect.min + vec2(14.0, 14.0 + v.size().y), l, theme::MUTED);
     resp.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{label}: {value}"))
+        egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{label}: {value}"))
     });
     resp
 }

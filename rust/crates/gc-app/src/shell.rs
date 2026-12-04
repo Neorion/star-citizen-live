@@ -1704,7 +1704,7 @@ impl Shell {
         }
         let mut close = false;
         let size = ctx.content_rect().size();
-        let resp = egui::Modal::new(egui::Id::new("gc-settings")).show(ctx, |ui| {
+        let resp = egui::Modal::new(egui::Id::unique("gc-settings")).show(ctx, |ui| {
             ui.set_width((size.x - 80.0).clamp(320.0, 860.0));
             ui.set_max_height((size.y - 80.0).max(240.0));
             ui.horizontal(|ui| {

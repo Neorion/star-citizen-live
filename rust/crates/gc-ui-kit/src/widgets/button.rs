@@ -67,7 +67,7 @@ pub fn button(ui: &mut Ui, text: &str, kind: ButtonKind) -> Response {
     }
     let pos = Rect::from_center_size(rect.center(), galley.size()).min;
     p.galley_with_override_text_color(pos, galley, dim(ink));
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {

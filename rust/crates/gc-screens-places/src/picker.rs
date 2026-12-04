@@ -113,7 +113,7 @@ pub struct LocationPicker {
 impl LocationPicker {
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
         LocationPicker {
-            id: Id::new(("gc-location-picker", id_salt)),
+            id: Id::unique(("gc-location-picker", id_salt)),
             query: String::new(),
             open: false,
             typed_at: None,
@@ -283,7 +283,7 @@ impl LocationPicker {
                                     let r = ui.add(b);
                                     let name = h.label().to_string();
                                     r.widget_info(|| {
-                                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name)
+                                        egui::WidgetInfo::labeled(egui::Role::Button, true, &name)
                                     });
                                     if r.clicked() {
                                         event = Some(PickerEvent::Picked(h.clone()));
