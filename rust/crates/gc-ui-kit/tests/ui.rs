@@ -189,6 +189,7 @@ fn log_view_unsticks_on_scroll_up_and_jump_returns() {
         delta: vec2(0.0, 400.0),
         modifiers: Modifiers::NONE,
         phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
     });
     h.run_steps(3);
     assert!(

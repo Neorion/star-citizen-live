@@ -194,7 +194,7 @@ impl TileCache {
         if let Some(t) = self.tiles.get(rel) {
             return match t {
                 Tile::Ready(h) => {
-                    let sz = h.size_vec2();
+                    let sz = h.resolution_vec2();
                     Some(TileTex {
                         id: h.id(),
                         aspect: sz.x / sz.y.max(1.0),

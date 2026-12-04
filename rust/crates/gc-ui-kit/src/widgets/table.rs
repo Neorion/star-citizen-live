@@ -152,7 +152,7 @@ impl<'a, R> DataTable<'a, R> {
         rows: &'a [R],
     ) -> Self {
         Self {
-            id: Id::new(id_salt),
+            id: Id::unique(id_salt),
             columns,
             rows,
             row_height: theme::ROW_H,
@@ -283,7 +283,7 @@ impl<'a, R> DataTable<'a, R> {
                 );
             }
             resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, sortable, col.title.as_str())
+                egui::WidgetInfo::labeled(egui::Role::Button, sortable, col.title.as_str())
             });
             if sortable
                 && resp
@@ -364,12 +364,7 @@ impl<'a, R> DataTable<'a, R> {
                                 .filter(|t| !t.trim().is_empty())
                                 .collect::<Vec<_>>()
                                 .join(", ");
-                            egui::WidgetInfo::selected(
-                                egui::WidgetType::Button,
-                                true,
-                                selected,
-                                &name,
-                            )
+                            egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name)
                         });
                         if resp.has_focus() {
                             crate::widgets::focus_ring(ui.painter(), rect.shrink(2.0));

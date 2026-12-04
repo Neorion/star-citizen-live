@@ -64,7 +64,7 @@ impl LogView {
     /// A log view identified by `id_salt`.
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
-            id: Id::new(id_salt),
+            id: Id::unique(id_salt),
             height: None,
         }
     }
@@ -146,7 +146,7 @@ impl LogView {
             }
         });
         state.at_bottom = out.content_size.y <= out.inner_rect.height() + 1.0
-            || out.state.offset.y + out.inner_rect.height() >= out.content_size.y - 2.0;
+            || out.state.clamped_offset().y + out.inner_rect.height() >= out.content_size.y - 2.0;
         if !state.at_bottom {
             let btn = Rect::from_min_size(
                 pos2(outer.right() - 140.0, outer.bottom() - 40.0),

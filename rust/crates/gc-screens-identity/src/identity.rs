@@ -92,7 +92,7 @@ impl Screen for IdentityChip {
             self.open = !self.open;
         }
         if self.open {
-            let area = egui::Area::new(egui::Id::new("gc-identity-chip-menu"))
+            let area = egui::Area::new(egui::Id::unique("gc-identity-chip-menu"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(r.rect.left_bottom() + egui::vec2(0.0, 4.0));
             area.show(ui.ctx(), |ui| {
@@ -261,7 +261,7 @@ impl Screen for SyncPill {
             self.poll.refresh();
         }
         if self.open {
-            egui::Area::new(egui::Id::new("gc-sync-pill"))
+            egui::Area::new(egui::Id::unique("gc-sync-pill"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(r.rect.left_bottom() + egui::vec2(0.0, 4.0))
                 .show(ui.ctx(), |ui| {

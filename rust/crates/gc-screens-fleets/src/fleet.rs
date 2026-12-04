@@ -640,11 +640,7 @@ impl FleetScreen {
                             .desired_width(160.0),
                     )
                     .widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::WidgetType::TextEdit,
-                            true,
-                            "New fleet name",
-                        )
+                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, "New fleet name")
                     });
                     ui.add_enabled_ui(!busy, |ui| {
                         if primary_button(ui, "New fleet").clicked() {
@@ -758,7 +754,7 @@ impl FleetScreen {
                         );
                         let name = f.name.clone();
                         r.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name)
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, &name)
                         });
                         if r.clicked() {
                             self.select(cx, &f.id);
@@ -913,7 +909,7 @@ impl FleetScreen {
                             let fewer = format!("One fewer {}", l.label());
                             let plus = ui.small_button("+");
                             plus.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &more)
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, &more)
                             });
                             if plus.on_hover_text("One more").clicked() {
                                 self.ship_op(cx, set((l.qty() + 1).min(9999)));
@@ -922,11 +918,7 @@ impl FleetScreen {
                             let can_drop = l.qty() > 1;
                             let minus = ui.add_enabled(can_drop, egui::Button::new("−").small());
                             minus.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::WidgetType::Button,
-                                    can_drop,
-                                    &fewer,
-                                )
+                                egui::WidgetInfo::labeled(egui::Role::Button, can_drop, &fewer)
                             });
                             if minus.on_hover_text("One fewer").clicked() {
                                 self.ship_op(cx, set(l.qty() - 1));

@@ -256,7 +256,7 @@ impl MiningScreen {
                         [110.0, ui.spacing().interact_size.y],
                         egui::TextEdit::singleline(v)
                             .hint_text("0")
-                            .vertical_align(egui::Align::Center),
+                            .align(egui::Align2::LEFT_CENTER),
                     )
                     .labelled_by(l.id);
                     ui.label(RichText::new(unit).color(theme::MUTED));
@@ -426,7 +426,7 @@ impl MiningScreen {
                                 .response
                                 .widget_info(|| {
                                     egui::WidgetInfo::labeled(
-                                        egui::WidgetType::ComboBox,
+                                        egui::Role::ComboBox,
                                         true,
                                         format!("{title} module slot {}", k + 1),
                                     )

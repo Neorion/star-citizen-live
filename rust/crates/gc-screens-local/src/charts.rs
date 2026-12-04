@@ -117,7 +117,7 @@ pub fn outcomes_donut(
         );
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(
-                egui::WidgetType::Other,
+                egui::Role::Unknown,
                 true,
                 format!("Mission outcomes: {total} ended missions"),
             )
@@ -168,7 +168,7 @@ pub fn outcomes_donut(
                     if on { theme::INK_STRONG } else { theme::FAINT },
                 );
                 resp.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.clone())
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone())
                 });
                 if resp
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -277,9 +277,7 @@ pub fn outcome_bars(
             if on { theme::INK_STRONG } else { theme::FAINT },
         );
         let label = format!("{id} {k}: {tot}");
-        resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.clone())
-        });
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
         if resp
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
@@ -377,7 +375,7 @@ pub fn activity_heatmap(ui: &mut Ui, cells: &[HeatCell]) -> Response {
         "When you fly: busiest {} {}:00 ({})",
         DAYS[busiest.0], busiest.1, busiest.2
     );
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, summary.clone()));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, summary.clone()));
     if let Some((d, h)) = hovered {
         resp.clone()
             .on_hover_text(format!("{} {h}:00 \u{2014} {}", DAYS[d], g[d][h]));

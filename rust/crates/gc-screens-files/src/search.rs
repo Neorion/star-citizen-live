@@ -145,7 +145,7 @@ impl AppSearch {
         let locked = !cx.gates.signed_in();
         let q = self.query.trim().to_string();
         let mut clicked: Option<usize> = None;
-        let area = egui::Area::new(egui::Id::new("gc-app-search-drop"))
+        let area = egui::Area::new(egui::Id::unique("gc-app-search-drop"))
             .order(egui::Order::Foreground)
             .fixed_pos(egui::pos2(
                 (below.right() - 360.0).max(4.0),
@@ -230,7 +230,7 @@ impl Screen for AppSearch {
             self.open = true;
         }
         let te = TextEdit::singleline(&mut self.query)
-            .id(egui::Id::new("gc-app-search-field"))
+            .id(egui::Id::unique("gc-app-search-field"))
             .hint_text("Search local data…")
             .desired_width(220.0);
         let r = ui.add(te).on_hover_text("Search local data (Ctrl+K)");

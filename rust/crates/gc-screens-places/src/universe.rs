@@ -147,7 +147,7 @@ impl GalaxyLayer {
                 2.6 * u,
                 pal::LABEL,
             );
-            let resp = draw::hit(ui, Id::new(("gc-map-galaxy", i, &code)), c, r, &name)
+            let resp = draw::hit(ui, Id::unique(("gc-map-galaxy", i, &code)), c, r, &name)
                 .on_hover_text(&name);
             if resp.clicked() && !code.is_empty() {
                 picked = Some(code);
@@ -342,7 +342,7 @@ impl StarMap {
             painter.circle_stroke(c, r, Stroke::new((rw * u).max(1.0), ring));
             let title = b.title();
             if b.token().is_some() {
-                let resp = draw::hit(ui, Id::new(("gc-map-body", i, &title)), c, r, &title)
+                let resp = draw::hit(ui, Id::unique(("gc-map-body", i, &title)), c, r, &title)
                     .on_hover_text(&title);
                 if resp.clicked() {
                     let mut pt = b.clone();
@@ -396,7 +396,7 @@ impl StarMap {
             if pt.token().is_none() {
                 continue;
             }
-            let resp = draw::hit(ui, Id::new(("gc-map-mark", kind, i)), c, r, &pt.title())
+            let resp = draw::hit(ui, Id::unique(("gc-map-mark", kind, i)), c, r, &pt.title())
                 .on_hover_text(&title);
             if resp.clicked() {
                 let mut sel = pt.clone();
@@ -577,8 +577,14 @@ impl BodyLayer {
                     Stroke::new((0.25 * u).max(1.0), Color32::WHITE),
                 );
                 let title = s.title();
-                let r = draw::hit(ui, Id::new(("gc-map-sat", i, &title)), pc, 1.8 * u, &title)
-                    .on_hover_text(format!("{title} (moon, zoom)"));
+                let r = draw::hit(
+                    ui,
+                    Id::unique(("gc-map-sat", i, &title)),
+                    pc,
+                    1.8 * u,
+                    &title,
+                )
+                .on_hover_text(format!("{title} (moon, zoom)"));
                 if r.clicked() {
                     picked = Some(BodyPick::Satellite(s.clone()));
                 }
@@ -691,7 +697,8 @@ fn poi_mark(
     if let (Some(la), Some(lo)) = (poi.latitude, poi.longitude) {
         tip.push_str(&format!(" · {la:.2}°, {lo:.2}°"));
     }
-    let resp = draw::hit(ui, Id::new(("gc-map-poi", i, &title)), c, r, &title).on_hover_text(tip);
+    let resp =
+        draw::hit(ui, Id::unique(("gc-map-poi", i, &title)), c, r, &title).on_hover_text(tip);
     resp.clicked().then(|| BodyPick::Poi(poi.clone()))
 }
 

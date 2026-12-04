@@ -203,7 +203,7 @@ fn visuals(variant: Variant) -> Visuals {
     };
     v.text_edit_bg_color = Some(Color32::TRANSPARENT);
     v.faint_bg_color = if overlay { OVERLAY_LINE } else { CONTROLS };
-    v.code_bg_color = SUNKEN;
+    v.code.bg_color = SUNKEN;
     v.window_stroke = if overlay {
         Stroke::new(1.0, OVERLAY_LINE)
     } else {
@@ -224,7 +224,8 @@ fn visuals(variant: Variant) -> Visuals {
     v.text_cursor.stroke = Stroke::new(1.5, Color32::WHITE);
     v.warn_fg_color = WARNING;
     v.error_fg_color = HOSTILE;
-    v.striped = false;
+    v.grid.striped = false;
+    v.table.striped = false;
     let (idle, line) = if overlay {
         (OVERLAY_LINE, OVERLAY_LINE)
     } else {

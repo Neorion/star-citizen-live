@@ -11,10 +11,10 @@ publish.workspace = true
 gc-model.workspace = true
 gc-screen = { path = "../gc-screen" }
 gc-ui-kit = { path = "../gc-ui-kit" }
-egui = "0.36"
+egui = "0.38"
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
 gc-screen = { path = "../gc-screen", features = ["testing"] }
-egui_kittest = "0.36"
+egui_kittest = "0.38"

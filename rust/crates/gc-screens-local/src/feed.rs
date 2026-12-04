@@ -404,7 +404,7 @@ pub fn load_feed(api: &dyn LocalApi) -> FeedData {
                 categories,
                 sources,
                 mission_stats: format!(
-                    "missions \u{2714}{} \u{b7} \u{293a}{} \u{b7} \u{2716}{} \u{b7} \u{25cf}{}",
+                    "missions \u{2714}{} \u{b7} \u{21a9}{} \u{b7} \u{2716}{} \u{b7} \u{25cf}{}",
                     n("completed"),
                     n("abandoned"),
                     n("failed"),

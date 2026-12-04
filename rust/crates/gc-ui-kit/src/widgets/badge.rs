@@ -28,6 +28,6 @@ fn chip(ui: &mut Ui, text: &str, color: Color32, radius: f32) -> Response {
         StrokeKind::Inside,
     );
     p.galley(rect.center() - galley.size() / 2.0, galley, color);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     resp
 }

@@ -19,7 +19,7 @@ gc-ui-kit = { path = "../gc-ui-kit" }
 gc-capture = { path = "../gc-capture" }
 # The Stability tab reads the stability observer's store.
 gc-stability = { path = "../gc-stability" }
-egui = "0.36"
+egui = "0.38"
 serde.workspace = true
 serde_json.workspace = true
 # Parser-rule highlight: the rules route serves JS patterns; the ones the
@@ -32,5 +32,5 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 gc-screen = { path = "../gc-screen", features = ["testing"] }
 gc-core = { path = "../gc-core" }
 gc-parse = { path = "../gc-parse" }
-egui_kittest = "0.36"
+egui_kittest = "0.38"
 tempfile = "3.20.0"

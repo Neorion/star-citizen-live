@@ -148,7 +148,7 @@ impl Toasts {
                                 tint,
                             );
                             resp.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Dismiss")
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, "Dismiss")
                             });
                             resp.on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
@@ -176,7 +176,7 @@ struct Area(egui::Area);
 impl Area {
     fn new(id: u64, anchor: egui::Pos2) -> Self {
         Self(
-            egui::Area::new(Id::new(("gc-toast", id)))
+            egui::Area::new(Id::unique(("gc-toast", id)))
                 .order(Order::Tooltip)
                 .pivot(Align2::RIGHT_TOP)
                 .fixed_pos(anchor)

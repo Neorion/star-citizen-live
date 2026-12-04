@@ -1129,12 +1129,12 @@ fn invitation_qr_is_a_square_module_image_with_a_quiet_border() {
     use crate::signers::invitation_qr;
     assert!(invitation_qr("").is_none());
     let img = invitation_qr("fabric:test-invitation-only").unwrap();
-    let [w, h] = img.size;
+    let [w, h] = img.resolution();
     assert_eq!(w, h);
     // version 3 (29 modules: 27 bytes at level M), plus one module of margin
     // on each side (protocolQr.js `margin: 1`)
     assert_eq!(w, 29 + 2);
-    let px = |x: usize, y: usize| img.pixels[y * w + x];
+    let px = |x: usize, y: usize| img.pixels()[y * w + x];
     for i in 0..w {
         for p in [px(i, 0), px(0, i), px(i, w - 1), px(w - 1, i)] {
             assert_eq!(p, egui::Color32::WHITE);

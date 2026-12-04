@@ -164,7 +164,7 @@ fn bind_field(ui: &mut Ui, capturing: bool, bind: &PttBind) {
         galley,
         color,
     );
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
 }
 
 /// Input level bar with the VAD threshold marked. Live only while the
