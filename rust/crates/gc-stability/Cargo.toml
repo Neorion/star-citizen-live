@@ -14,7 +14,7 @@ gc-parse = { path = "../gc-parse" }
 serde.workspace = true
 serde_json.workspace = true
 # Same version and features as gc-store (bundled SQLite, nothing to install).
-rusqlite = { version = "0.37.0", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 
 [dev-dependencies]
 tempfile = "3"
