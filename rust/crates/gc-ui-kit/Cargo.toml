@@ -12,7 +12,7 @@ publish.workspace = true
 snapshots = ["egui_kittest/wgpu", "egui_kittest/snapshot"]
 
 [dependencies]
-egui = { version = "0.38", features = ["default_fonts", "monochrome_emoji_fonts"] }
+egui = { version = "0.38", features = ["default_fonts", "experimental", "monochrome_emoji_fonts"] }
 
 [dev-dependencies]
 egui_kittest = "0.38"

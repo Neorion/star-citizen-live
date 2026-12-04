@@ -4,6 +4,8 @@
 //! surfaces, 15 % white hairlines, 3 px corners and a 34 px control height. The brand blue is
 //! reserved for primary actions. GoonCitizen adds status colours and a translucent overlay variant.
 
+use egui::theme::{DefaultStyle, StyleProvider};
+use egui::widget_style::{StyleArgs, TextEditStyle};
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Visuals};
 
 const fn hex(rgb: u32) -> Color32 {
@@ -261,9 +263,32 @@ pub fn apply_overlay(ctx: &egui::Context) {
     apply_variant(ctx, Variant::Overlay);
 }
 
+/// Text fields as the app was designed (egui 0.36): 4 px at the sides, 2 px above and below,
+/// no minimum height. egui 0.37 moved to the button padding and the full control height.
+/// Everything else (colours, stroke, focus outline) is egui's default text field style.
+struct CompactTextEdit;
+
+impl StyleProvider<TextEditStyle> for CompactTextEdit {
+    fn style(&mut self, args: &StyleArgs<'_>) -> TextEditStyle {
+        let mut style: TextEditStyle = DefaultStyle.style(args);
+        let frame = style.atom_layout.frame;
+        let expansion = args.style.visuals.widgets.state(args.state).expansion;
+        style.atom_layout.frame = egui::Frame {
+            inner_margin: egui::Margin::symmetric(4, 2),
+            outer_margin: egui::Margin::ZERO,
+            stroke: Stroke::NONE,
+            ..frame
+        }
+        .apply_stroke_and_expansion_without_layout_shift(frame.stroke, expansion);
+        style.atom_layout.min_size = egui::Vec2::ZERO;
+        style
+    }
+}
+
 /// Installs `variant`.
 pub fn apply_variant(ctx: &egui::Context, variant: Variant) {
     crate::fonts::install(ctx);
+    ctx.replace_widget_theme::<TextEditStyle>(CompactTextEdit);
     ctx.set_visuals_of(egui::Theme::Dark, visuals(variant));
     ctx.set_theme(egui::ThemePreference::Dark);
     let compact = variant == Variant::Overlay;

@@ -329,3 +329,35 @@ fn table_rows_have_a_name_and_show_keyboard_focus() {
     h.run();
     assert_eq!(h.state().table.selected, Some(3));
 }
+
+/// egui 0.37 gave text fields the button padding and the full control height (34 px here).
+/// The theme keeps the compact fields the app was designed with: text height plus 2 px above
+/// and below, 4 px at the sides, in the app and in the overlay.
+#[test]
+fn single_line_text_fields_keep_their_compact_size() {
+    for variant in [theme::Variant::App, theme::Variant::Overlay] {
+        let mut h = Harness::builder()
+            .with_size(vec2(400.0, 200.0))
+            .build_ui_state(
+                move |ui, s: &mut (bool, String, egui::Rect, f32)| {
+                    if !s.0 {
+                        theme::apply_variant(ui.ctx(), variant);
+                        s.0 = true;
+                        return;
+                    }
+                    let l = ui.label("Handle");
+                    let r = ui.add(egui::TextEdit::singleline(&mut s.1).desired_width(200.0));
+                    s.2 = r.labelled_by(l.id).rect;
+                    s.3 = ui.text_style_height(&egui::TextStyle::Body);
+                },
+                (false, "TestPilot".to_owned(), egui::Rect::NOTHING, 0.0),
+            );
+        h.run_steps(3);
+        let (_, _, rect, row) = h.state().clone();
+        assert!(
+            (rect.height() - (row + 4.0)).abs() < 1.0,
+            "{variant:?}: field is {} tall, text row {row}",
+            rect.height()
+        );
+    }
+}
