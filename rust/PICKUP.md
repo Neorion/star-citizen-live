@@ -159,7 +159,7 @@ rust/
   crates/gc-bridge       starts, supervises and talks to the Node sidecar
   crates/gc-screen       Screen trait, Registry, Action, Cx
   crates/gc-screens-*    local, identity, social, places, fleets, files
-  crates/gc-insights     deaths, shards     crates/gc-ledger  ledger, mining
+  crates/gc-insights     deaths, shards, quiet servers     crates/gc-ledger  ledger, mining
   crates/gc-overlay      in-game overlay    crates/gc-capture screen capture
   crates/gc-ui-kit       design tokens and widgets (ArtCraft-style)
   crates/gc-update       updater and the sign-release binary
@@ -178,9 +178,9 @@ rust/
 Conventions that bite:
 
 - A new screen registers in `gc_app::assemble`; tabs sort by their order
-  number (Home 0, Missions 10, Deaths 14, Ledger 16, Map 20, Files 30,
-  Groups 40, Fleets 50, Mining 55, Chat 60, Wallet 70, Library 90,
-  Shards 95). Pick an unused number.
+  number (Home 0, Missions 10, Deaths 14, Ledger 16, Stability 18, Map 20,
+  Files 30, Groups 40, Fleets 50, Mining 55, Chat 60, Wallet 70,
+  Library 90, Quiet servers 94, Shards 95). Pick an unused number.
 - Navigation routes need a leading slash, for example `/profiles/<key>`.
 - The JS outside `rust/` is upstream's plus 5 patched files. If you change
   any of those 5 (`functions/androidRelaySettings.js`,
@@ -427,6 +427,7 @@ hand) is not yet decided; ask Neo before building.
 | 2026-12-03 | Ruin door timer | Neo's words: "ruin door timer" (Ruin Station is in the location catalog). Not started. A likely shape is candidate C2 below |
 | 2026-12-03 | Pop-out tabs | Open any tab (for example Ledger) in its own native window with egui's multi-viewport, as the overlay does, so it can be dragged to a second screen. Works on Windows, macOS and Linux; on Wayland the window position can't be restored. Not started |
 | 2026-12-03 | Docking layout | Drag, dock and rearrange panels inside the main window, with the layout saved. Needs a docking crate such as `egui_dock` or `egui_tiles`. Not started |
+| 2026-12-12 | Quiet servers estimate | **Built 2026-12-12** (tab "Quiet servers", order 94, `gc-insights/src/quiet` and `ui/quiet.rs`). Neo's words: "build in a selectable region quiet times estimation dashboard... User should be able to select their city or timezone and the dashboard updates." Ported from Neo's own Alaska page: pick a city (59, with a ping guess) or any time zone (about 600, from the bundled time-zone database); the page shows best quiet windows per region, the busiest hours, each region's offset, and an hour-by-hour grid for today and the next six days, with daylight saving per day. Saved in preferences `quietServers.city` / `quietServers.zone`; nothing leaves the PC and no game data is used. Inferred, not measured: the busy curves (one weekday and one weekend curve in each region's local time, copied from Neo's page), the data-centre places, the population labels and the ping guess (distance only). Offsets for Anchorage match Neo's page in summer and winter (verified by unit tests) |
 | 2026-12-04 | Last ship location on the map | Neo's words: "add last ship location option to the map with a dropdown. Ships can disappear right now as the server does not keep their location. Add a function where the user can select their ships and see any server information available, the region and other info you can glean. Consider that 5.0 may bring new telemetry to the game." Log lines the parser already reads that could feed it (verified by reading `gc-parse`): `vehicle:control` (ship name and id when the pilot leaves the seat), `vehicle:stow` (stowed at a landing area), `vehicle:destroy` (destroyed, with zone and position), `quantum:select`, `quantum:route` and `quantum:arrive` (destination and start point per ship), `vehicle:list` (hangar or location inventory queries), and shard capture in `gc-insights` (region, shard index and build; off by default, holds server addresses, so show region and shard index only). A last location is inferred from these, never reported by the game; label it so. Keep the rules table-driven so new 5.0 lines can be added without a rework. Neo chose 2026-12-04: his PC only, never shared with the group. Not started; ask Neo before building. See T3: 5.0 telemetry reports the place name (not coordinates) while you are in the ship |
 
 ### Feature candidates (research 2026-12-12, not requested yet)

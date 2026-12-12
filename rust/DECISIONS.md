@@ -4,6 +4,18 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-12 Quiet servers tab uses `jiff` for time zones.** The tab needs
+  every region's local hour and weekday on a chosen day, with daylight
+  saving, for any city or time zone the player picks. `jiff` 1.1 (MIT or
+  Unlicense) with its bundled time-zone database (`tzdb-bundle-always`)
+  gives the same answer on Windows, Linux and macOS without reading the
+  system's zone files; the system zone is only used to pick the default.
+  Cost: about 0.2 MiB of zone data in the app (the bundled data file is
+  204 KiB, verified; the installer size change was not measured). Alternative was `chrono-tz`; not
+  taken because `jiff` handles the daylight-saving gaps directly.
+  Reversible: the zone code sits behind five small helpers in
+  `gc-insights/src/quiet/mod.rs`.
+
 - **2026-12-03 Sync to upstream `feature/passport`** (Neo: "yes bring in
   passport sync from feature/passport"). Merged into `rust-rebuild` after
   the full gate passed on macOS (581 Rust tests, 13 sidecar tests, lint,

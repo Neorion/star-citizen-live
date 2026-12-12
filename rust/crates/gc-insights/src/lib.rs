@@ -20,6 +20,7 @@ pub mod deaths;
 pub mod http;
 mod journal;
 mod notify;
+pub mod quiet;
 pub mod shards;
 pub mod time;
 pub mod ui;
@@ -30,6 +31,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 pub use ui::deaths::DeathsScreen;
+pub use ui::quiet::QuietServersScreen;
 pub use ui::shards::ShardsScreen;
 
 /// This crate's folder under the app's data folder.
@@ -38,6 +40,8 @@ pub const FOLDER: &str = "insights";
 pub const DEATHS_TAB_ORDER: i32 = 14;
 /// Tab order: last, after Library (90).
 pub const SHARDS_TAB_ORDER: i32 = 95;
+/// Tab order: after Library (90), just before Shards.
+pub const QUIET_TAB_ORDER: i32 = 94;
 
 /// The shared state behind both features, for tests and the app.
 pub struct Installed {
@@ -59,7 +63,8 @@ pub fn open(data_dir: &Path) -> Installed {
     Installed { deaths, shards }
 }
 
-/// Adds the `deaths` and `shards` line observers and their two tabs, and
+/// Adds the `deaths` and `shards` line observers, their two tabs and the
+/// Quiet servers tab, and
 /// returns the shared state (the app hands it to gc-server's routes).
 pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) -> Installed {
     let i = open(data_dir);
@@ -67,5 +72,6 @@ pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) -> 
     observers.add(shards::ShardsObserver::new(Arc::clone(&i.shards)));
     r.tab(DEATHS_TAB_ORDER, DeathsScreen::new(Arc::clone(&i.deaths)));
     r.tab(SHARDS_TAB_ORDER, ShardsScreen::new(Arc::clone(&i.shards)));
+    r.tab(QUIET_TAB_ORDER, QuietServersScreen::new());
     i
 }

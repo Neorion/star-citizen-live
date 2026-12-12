@@ -1,6 +1,8 @@
-//! The Deaths and Shards screens (class Local: game-log data only).
+//! The Deaths, Shards and Quiet servers screens (class Local: game-log
+//! data, or no data at all for Quiet servers).
 
 pub mod deaths;
+pub mod quiet;
 pub mod shards;
 
 use egui::{Response, RichText, Ui};
