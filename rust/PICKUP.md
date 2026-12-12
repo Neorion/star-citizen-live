@@ -427,7 +427,7 @@ hand) is not yet decided; ask Neo before building.
 | 2026-12-03 | Ruin door timer | Neo's words: "ruin door timer" (Ruin Station is in the location catalog). Not started. A likely shape is candidate C2 below |
 | 2026-12-03 | Pop-out tabs | Open any tab (for example Ledger) in its own native window with egui's multi-viewport, as the overlay does, so it can be dragged to a second screen. Works on Windows, macOS and Linux; on Wayland the window position can't be restored. Not started |
 | 2026-12-03 | Docking layout | Drag, dock and rearrange panels inside the main window, with the layout saved. Needs a docking crate such as `egui_dock` or `egui_tiles`. Not started |
-| 2026-12-04 | Last ship location on the map | Neo's words: "add last ship location option to the map with a dropdown. Ships can disappear right now as the server does not keep their location. Add a function where the user can select their ships and see any server information available, the region and other info you can glean. Consider that 5.0 may bring new telemetry to the game." Log lines the parser already reads that could feed it (verified by reading `gc-parse`): `vehicle:control` (ship name and id when the pilot leaves the seat), `vehicle:stow` (stowed at a landing area), `vehicle:destroy` (destroyed, with zone and position), `quantum:select`, `quantum:route` and `quantum:arrive` (destination and start point per ship), `vehicle:list` (hangar or location inventory queries), and shard capture in `gc-insights` (region, shard index and build; off by default, holds server addresses, so show region and shard index only). A last location is inferred from these, never reported by the game; label it so. Keep the rules table-driven so new 5.0 lines can be added without a rework. Neo chose 2026-12-04: his PC only, never shared with the group. Not started; ask Neo before building |
+| 2026-12-04 | Last ship location on the map | Neo's words: "add last ship location option to the map with a dropdown. Ships can disappear right now as the server does not keep their location. Add a function where the user can select their ships and see any server information available, the region and other info you can glean. Consider that 5.0 may bring new telemetry to the game." Log lines the parser already reads that could feed it (verified by reading `gc-parse`): `vehicle:control` (ship name and id when the pilot leaves the seat), `vehicle:stow` (stowed at a landing area), `vehicle:destroy` (destroyed, with zone and position), `quantum:select`, `quantum:route` and `quantum:arrive` (destination and start point per ship), `vehicle:list` (hangar or location inventory queries), and shard capture in `gc-insights` (region, shard index and build; off by default, holds server addresses, so show region and shard index only). A last location is inferred from these, never reported by the game; label it so. Keep the rules table-driven so new 5.0 lines can be added without a rework. Neo chose 2026-12-04: his PC only, never shared with the group. Not started; ask Neo before building. See T3: 5.0 telemetry reports the place name (not coordinates) while you are in the ship |
 
 ### Feature candidates (research 2026-12-12, not requested yet)
 
@@ -447,7 +447,7 @@ first. Everything below is local to the player's PC.
 
 | # | Item | Data comes from | Size | Blocker or note |
 |---|---|---|---|---|
-| C1 | Game telemetry reader, display only: a live ship panel on the overlay or a second screen, alerts (fuel, shields, fast descent), and real data for "Last ship location" | The game's local data feed over gRPC (Google's remote procedure call protocol); the log line "Local services server is running on" gives the port | L | Unofficial and undocumented; the switch differs between 4.10 and 5.0 PTU (Public Test Universe). Neo turns it on himself: the app never edits `user.cfg` or anything in the game folders. Read only, never send actions back. Never shared over Fabric. Readers: [sc-telemetry](https://github.com/greenygh0st/sc-telemetry), [star-citizen-local-telemetry](https://github.com/ROBdk97/star-citizen-local-telemetry), [Citadel guide](https://www.citadelsc.com/en/companion/telemetry) |
+| C1 | Game telemetry (now split into T0 to T7 in "Game telemetry candidates" below) | The game's local data feed | see T0 to T7 | See below |
 | C2 | CZ (Contested Zone), keycard and Executive Hangar timers: press start, fixed cooldown; hangar cycle (about 185 minutes per timer sites) recalibrated by hand; shown on the overlay | Player input | S to M | Covers the "CZ card timer" and "Ruin door timer" rows above; build once, not twice. Cooldown values come from timer sites ([exectimer](https://exectimer.com/en), [cztimer](https://cztimer.com/)) and change with patches, so make them editable |
 | C3 | Fleet import from HangarXPLOR and FleetYards exports | The player's export file | S to M | Convert in Rust to the Starjump shape the sidecar already accepts (`gc-screens-fleets/src/roster.rs`, `preview_import`); no JS change. Needs sample exports with placeholder names |
 | C4 | Refinery order timers with an alert when ready | Game.log | S | Blocked: no confirmed log line. Needs a real line from Neo's own logs (parser honesty rule); [citizen-assistant](https://github.com/fishtaco7/citizen-assistant) claims it |
@@ -459,7 +459,91 @@ first. Everything below is local to the player's PC.
 | C10 | Reading text off the screen (mining scanner value, contract lists) | Screen capture (`gc-capture`) | L | Later; fragile and slow |
 | C11 | Local AI query service over the player's own history | Local store | M | Later; loopback only, read only |
 
-Suggested order: C2, C3, C1, then C4 and C5 once a real log line is in hand.
+Suggested order: C2, C3, then the telemetry items T0, T3, T1 (once Neo decides when to start, see below), then C4 and C5 once a real log line is in hand.
+
+### Game telemetry candidates (research 2026-12-12)
+
+What the game's local data feed contains, from six community projects that
+read it ([sc-telemetry](https://github.com/greenygh0st/sc-telemetry),
+[sc-telemetry-deck](https://github.com/Sokren/sc-telemetry-deck),
+[star-citizen-local-telemetry](https://github.com/ROBdk97/star-citizen-local-telemetry),
+[sc-cockpit-relay](https://github.com/MrMaco/sc-cockpit-relay),
+[voidput/sc-telemetry](https://github.com/voidput/sc-telemetry),
+[star-citizen-rpc](https://github.com/raidoudou/star-citizen-rpc)). CIG
+(Cloud Imperium Games) documents none of it and has said nothing about
+whether tools may use it. All of this is what those projects report, not
+something run here (inferred).
+
+**What it is:** a gRPC (Google's remote procedure call protocol) service the
+game hosts on 127.0.0.1 (port 2942 in most reports; the real port is in
+Game.log), plain text, about 17 to 20 updates a second. 4.10 LIVE turns it
+on with a Windows setting or a `user.cfg` line (sources disagree); 5.0 PTU
+(Public Test Universe) with `server.game.telemetry.enabled = 1` in
+`user.cfg`. One project says 5.0 also needs a passphrase from the game's
+profile file `attributes.xml`; another says there is no login at all.
+
+**What it sends:**
+
+- Ship: name, maker, type; speed, hydrogen and quantum fuel, G-force,
+  altitude, vertical speed, heading; power per system; shields per face
+  and hull (5.0 only); master mode (5.0); quantum travel distance left and
+  calibration (5.0); warning lights; weapons ready, countermeasures left.
+- Player: health, oxygen, hunger, thirst, body temperature, heart rate;
+  on foot, in space suit or seated, and the seat and crew role; aUEC
+  (in-game money) balance; CrimeStat; tracked contract with its current
+  objective and end time (5.0).
+- Location (5.0): a list of place names (for example system, planet,
+  station), the jurisdiction and whether you are in an armistice zone. **No
+  coordinates** in any report.
+- Game (5.0): menu, loading or in game; frame rate, frame time, GPU
+  (graphics card) time and memory, ping, packet loss, server frame rate,
+  shard name and id, universe time.
+- Events: only entering and leaving a seat were seen in practice; death and
+  respawn are listed but were not observed.
+- 5.0 can also take about 112 actions back (lights, landing gear, even
+  self-destruct and eject), with no login in some reports.
+
+**Big caution:** two projects report that the newest 5.0 PTU builds (from
+24 Nov to 2 Dec 2026) no longer start the service at all, and one
+Spanish-language project says CIG switched it off for now in 5.0 PTU. It
+may return in 5.0 LIVE, change shape, or stay off. Build behind a "not
+available" state from day one.
+
+**House rules for all items:** read only, never send actions; the player
+turns the feed on, the app never edits `user.cfg` or anything in the game
+folders; if a passphrase is needed, read `attributes.xml` without changing
+it, keep the passphrase in memory only and never log it; telemetry stays
+on the player's PC like log data (player name, balance, shard ids are
+personal); test fixtures use placeholders; write our own schema file
+covering only what we read, rather than copying a project's (licences
+differ: MIT, MPL-2.0).
+
+| # | Item | What the player gets | Size | Depends on, notes |
+|---|---|---|---|---|
+| T0 | Telemetry reader (new crate) | Nothing visible yet: connects when the game offers the feed, shows "off" or "not available" otherwise, handles 4.10 and 5.0 differences, records frames for replay in tests | L | Start of everything below. Finds the port from Game.log, reconnects quietly, low CPU (frames are dropped, not queued, when the app is busy) |
+| T1 | Live ship panel on the overlay or a second screen | Fuel, quantum fuel, shields per face, hull, power, master mode, quantum travel left, speed and altitude | M | T0. Shields, hull and quantum need 5.0 |
+| T2 | Alerts | Low fuel, shields down, hull damage, low oxygen or health, CrimeStat change, leaving an armistice zone, falling fast near the ground | M | T0, T1. Each alert can be switched off; spoken or sound alerts later |
+| T3 | Last ship location from the game | When you leave the pilot seat: the ship, the named place and jurisdiction, labelled "reported by the game" (the log-based version stays labelled "inferred") | S to M | T0, 5.0 for location. Feeds the existing "Last ship location" item; Neo's PC only, never shared |
+| T4 | Tracked contract on the overlay | Current objective and time left, matched to the Missions history from the log | S | T0, 5.0 |
+| T5 | Session health in the Stability tab | Frame rate, ping, packet loss and server frame rate over a session, next to crashes and disconnects; shard index only | M | T0, 5.0 for these fields |
+| T6 | Balance check in the Ledger | aUEC balance over time, compared with the log-based ledger to show income or costs the log missed | S to M | T0. Label which numbers come from where |
+| T7 | Downed and death confirmation in Deaths | Uses health reaching zero as a second signal next to the log's death line | S | T0. Low value: the log already has deaths |
+
+**Left out:**
+
+- Sending actions to the game (lights, gear, doors, self-destruct): sends
+  input to the game, and some reports say any program on the PC can do it
+  without a login.
+- Live crew view (each crew member's ship and health shared with the
+  group, as the commercial [Comms Array](https://commsarray.com/) offers):
+  clashes with Fabric as it stands, since it needs a new shared data type
+  upstream, and with the rule that this data stays on the player's PC.
+  Revisit only with Neo and Eric.
+
+**Needs Neo:** start T0 on 4.10 LIVE now (display only, fewer fields, and
+he would turn the feed on himself), or wait until 5.0 LIVE shows whether
+the feed is back. Recommended: wait, since the newest PTU builds have it
+off and 5.0 is where the useful fields are.
 
 **Left out: these clash with Fabric** (do not re-propose without Neo):
 
