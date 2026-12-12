@@ -76,9 +76,9 @@ Last CI results (verified, re-checked 2026-12-02 by the next agent):
 - `c11ab59` (after the passport sync, Node 26.13.0): every job passed on
   Windows, Linux and macOS, including the MSI install test, which ran the
   bundled Node 26.13.0 and the sidecar (verified, run 47008581836).
-- macOS was **cancelled on the last four runs** because GitHub had no macOS
-  runner free ("job was not acquired by Runner"), not because of a code
-  failure. The last macOS pass is older. Agents cannot re-run a job from
+- macOS is often **cancelled** because GitHub has no macOS runner free
+  ("job was not acquired by Runner"), not because of a code failure. A
+  macOS test run is parked in the backlog (O3) by Neo's choice. Agents cannot re-run a job from
   this session (the GitHub token lacks that right); a new push queues it
   again, or Neo can press "Re-run failed jobs" on the run page.
 
@@ -446,7 +446,7 @@ Order to run it in:
 |---|---|---|---|
 | O1 | Update `rusqlite` 0.37 to 0.41 or newer (bundles SQLite 3.54) | RUSTSEC-2026-0459: bundled SQLite before 3.54 can return stale memory when it opens a database with a mismatched `-wal` file. Local only and our own files, so low risk (inferred), but it is a known vulnerability in what ships | Small; rerun the store and golden tests **Done 2026-12-04** (`opt1/data`, merged in `26a9105`): rusqlite 0.43, libsqlite3-sys 0.40 bundling SQLite 3.54.1; test `bundled_sqlite_is_at_least_3_54` failed before (verified). |
 | O2 | Update egui, eframe and egui_kittest 0.36 to 0.38 | Two releases behind. On Linux the accessibility stack pulls `zvariant`, `zvariant_derive` and `zbus_names`, now marked unmaintained (RUSTSEC-2026-0370 to 0372); check whether 0.38 moves to zbus 6. Do this before docking, since `egui_dock` and `egui_tiles` follow egui versions | Medium; every screen test and screenshot to recheck **Done 2026-12-04** (`opt1/ui`, merged in `26a9105`): egui, eframe and egui_kittest 0.38.0. Compact text fields kept through egui's `experimental` theme API (0.37 made them 34 px tall); four symbols that drew as empty boxes fixed; voice screenshots 15c to 15f moved about 1 px and were regenerated. `zvariant` is still pulled in via accesskit_unix 0.24.1, the newest; it goes when accesskit_unix moves to zbus 6 (verified). |
-| O3 | Run `cargo test --workspace` on the MacBook | macOS never ran in CI for the voice round or round 5 (no free GitHub machine) | Small |
+| O3 | Run `cargo test --workspace` on the MacBook | macOS never ran in CI for the voice round or round 5 (no free GitHub machine) | Small **Parked 2026-12-12 by Neo: "leave mac in the backlog for now".** Do not chase it unprompted. When he picks it up: a cloud session could not reach the Mac (Remote Control offered no usable folder; "Downloads" and "Projects" were refused without a reason, "Strateger" sits in `~/Library`), so run Claude Code on the Mac itself (see "Set up on macOS"), or press "Re-run failed jobs" when GitHub has a macOS machine free |
 | O4 | Move the Windows installer from WiX 5 to WiX 6 | WiX 5 is out of support | Small to medium; CI installer test proves it **Neo chose 2026-12-04: stay on WiX 5** (not merged; revisit with the release decision). WiX 6 ships under the Open Source Maintenance Fee EULA (a fee for those who make money using WiX; WiX 5.0.2 was MS-RL only). The ready change (WiX 6.0.2 in CI, comments only in the installer files) is kept as `/mnt/project-files/gooncitizen/wix6-opt1.patch` in the project's shared files |
 | O5 | Drop duplicate libraries (67 crates built twice) | Two crypto stacks (`ring` for updates, `aws-lc-rs` for voice), two `curve25519-dalek` (4.1.3 via `ed25519-dalek` 2 in gc-update; RUSTSEC-2026-0620 affects 4.1.3 only on nightly builds with AVX-512, so not this app, inferred), two `aes-gcm`, two `rand`, two `smithay-client-toolkit`. Fewer copies mean faster builds and a smaller exe | Medium; one library family at a time |
 | O6 | Audit number conversions that can cut values (about 120 places) | Money, sizes and times converted to smaller types could wrap or truncate. Look first at the ledger, server features, store import, files sizes and time helpers; use checked or saturating conversions | Medium |
