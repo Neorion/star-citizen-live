@@ -423,11 +423,64 @@ hand) is not yet decided; ask Neo before building.
 
 | Added | Item | Notes |
 |---|---|---|
-| 2026-12-03 | CZ (Contested Zone) card timer | Neo's words: "CZ card timer". Not started |
-| 2026-12-03 | Ruin door timer | Neo's words: "ruin door timer" (Ruin Station is in the location catalog). Not started |
+| 2026-12-03 | CZ (Contested Zone) card timer | Neo's words: "CZ card timer". Not started. A likely shape is candidate C2 below (press start, fixed cooldown) |
+| 2026-12-03 | Ruin door timer | Neo's words: "ruin door timer" (Ruin Station is in the location catalog). Not started. A likely shape is candidate C2 below |
 | 2026-12-03 | Pop-out tabs | Open any tab (for example Ledger) in its own native window with egui's multi-viewport, as the overlay does, so it can be dragged to a second screen. Works on Windows, macOS and Linux; on Wayland the window position can't be restored. Not started |
 | 2026-12-03 | Docking layout | Drag, dock and rearrange panels inside the main window, with the layout saved. Needs a docking crate such as `egui_dock` or `egui_tiles`. Not started |
 | 2026-12-04 | Last ship location on the map | Neo's words: "add last ship location option to the map with a dropdown. Ships can disappear right now as the server does not keep their location. Add a function where the user can select their ships and see any server information available, the region and other info you can glean. Consider that 5.0 may bring new telemetry to the game." Log lines the parser already reads that could feed it (verified by reading `gc-parse`): `vehicle:control` (ship name and id when the pilot leaves the seat), `vehicle:stow` (stowed at a landing area), `vehicle:destroy` (destroyed, with zone and position), `quantum:select`, `quantum:route` and `quantum:arrive` (destination and start point per ship), `vehicle:list` (hangar or location inventory queries), and shard capture in `gc-insights` (region, shard index and build; off by default, holds server addresses, so show region and shard index only). A last location is inferred from these, never reported by the game; label it so. Keep the rules table-driven so new 5.0 lines can be added without a rework. Neo chose 2026-12-04: his PC only, never shared with the group. Not started; ask Neo before building |
+
+### Feature candidates (research 2026-12-12, not requested yet)
+
+Neo asked what other Star Citizen tools offer (SCORG, GravesCoPilot,
+citizen-assistant, local telemetry readers, timer sites, UEX), then which of
+those clash with what Fabric already gives the app. None is started; Neo
+picks. Every claim about another tool comes from its web page or README,
+not from running it (inferred). Sizes are agent work, not counting review:
+S under a day, M 1 to 3 days, L about a week (inferred).
+
+Two limits shape this list (verified by reading the code): group sharing
+only carries known packs (`functions/groupDataSync.js` `KNOWN_PACKS`;
+unknown packs are dropped), and new message types live in upstream JS
+(`contracts/applicationMessageTypes.js`), which we do not change beyond our
+5 patches. So "share it with the group" always means an upstream change
+first. Everything below is local to the player's PC.
+
+| # | Item | Data comes from | Size | Blocker or note |
+|---|---|---|---|---|
+| C1 | Game telemetry reader, display only: a live ship panel on the overlay or a second screen, alerts (fuel, shields, fast descent), and real data for "Last ship location" | The game's local data feed over gRPC (Google's remote procedure call protocol); the log line "Local services server is running on" gives the port | L | Unofficial and undocumented; the switch differs between 4.10 and 5.0 PTU (Public Test Universe). Neo turns it on himself: the app never edits `user.cfg` or anything in the game folders. Read only, never send actions back. Never shared over Fabric. Readers: [sc-telemetry](https://github.com/greenygh0st/sc-telemetry), [star-citizen-local-telemetry](https://github.com/ROBdk97/star-citizen-local-telemetry), [Citadel guide](https://www.citadelsc.com/en/companion/telemetry) |
+| C2 | CZ (Contested Zone), keycard and Executive Hangar timers: press start, fixed cooldown; hangar cycle (about 185 minutes per timer sites) recalibrated by hand; shown on the overlay | Player input | S to M | Covers the "CZ card timer" and "Ruin door timer" rows above; build once, not twice. Cooldown values come from timer sites ([exectimer](https://exectimer.com/en), [cztimer](https://cztimer.com/)) and change with patches, so make them editable |
+| C3 | Fleet import from HangarXPLOR and FleetYards exports | The player's export file | S to M | Convert in Rust to the Starjump shape the sidecar already accepts (`gc-screens-fleets/src/roster.rs`, `preview_import`); no JS change. Needs sample exports with placeholder names |
+| C4 | Refinery order timers with an alert when ready | Game.log | S | Blocked: no confirmed log line. Needs a real line from Neo's own logs (parser honesty rule); [citizen-assistant](https://github.com/fishtaco7/citizen-assistant) claims it |
+| C5 | Crafting and blueprint unlocks, including unlocks found in old logs | Game.log and logbackups | M | Same blocker as C4; reuses the archive backfill |
+| C6 | Hauling run tracker (contract, pickup, drop-off) | Game.log | M | Fold into the cargo board item in `docs/review-2026-12-03/branch-backlog.md`, not a separate feature |
+| C7 | Mining signature lookup: type the scanner number, get the rock type | A fixed table | S | Goes in the Mining tab. Check the table's licence first (one public dataset is non-commercial, CC BY-NC-SA) |
+| C8 | Commodity prices, trade routes and fuel prices from UEX | [UEX](https://uexcorp.space/trade/routes) web API, download only, nothing sent about the player | M to L | Neo's call on using outside data; check UEX's terms; needs the session and the app to reach UEX |
+| C9 | Keybinding viewer with a clash check | The game's keybinding file, read only | S to M | Never write the file |
+| C10 | Reading text off the screen (mining scanner value, contract lists) | Screen capture (`gc-capture`) | L | Later; fragile and slow |
+| C11 | Local AI query service over the player's own history | Local store | M | Later; loopback only, read only |
+
+Suggested order: C2, C3, C1, then C4 and C5 once a real log line is in hand.
+
+**Left out: these clash with Fabric** (do not re-propose without Neo):
+
+- Org roster with roles, departments and permissions (SCORG): a second
+  membership system beside Fabric Groups, which already hold signers,
+  threshold and subgroups. Extra role fields would be an upstream
+  `GroupChange` change (Eric's).
+- Cross-org marketplace and contracts board (SCORG, scorg.tools):
+  duplicates the mission register, `MissionBroadcast` and the Files market.
+- Event planning with sign-ups as its own system (SCORG): needs a new
+  signed, group-scoped message type, so it belongs upstream. Until then the
+  JS already reads Discord scheduled events.
+- Sharing timers or prices with the group: needs new `GroupDataShare`
+  packs upstream. The local versions (C2, C8) are fine.
+- Discord "now playing" status ([star-citizen-rpc](https://github.com/raidoudou/star-citizen-rpc)):
+  publishes play activity and location to Discord, outside Fabric's opt-in
+  sharing (D-017, `shareLogsGlobal` off by default) and against Neo's
+  choice that ship location stays on his PC.
+
+Also left out, not because of Fabric: voice commands that press game keys
+(the app would send input to the game).
 
 ## Optimization plan (2026-12-04, planned, not started)
 
