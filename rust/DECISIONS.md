@@ -4,6 +4,22 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-14 Cargo board (phase 1 of the cargo route planner).** Neo chose
+  three phases, screenshot reading on the PC only, no cloud. Choices in
+  phase 1, each reversible:
+  - The hauling lines are read from the raw line inside `gc-cargo`, not
+    added to `gc-parse`: `gc-parse` must give exactly upstream's output
+    (golden tests), where these lines are `mission:notification`.
+  - Only the live `Game.log` feeds the board; old logs and replays are past
+    launches, not hauls in hand. Sessions are keyed by the `Log started`
+    time so reading a log twice adds nothing.
+  - Saved as a small JSON file (`cargo/board.json`), written after each
+    change; the board is tens of contracts, not a history.
+  - The fork's UEX snapshot (`data/uex-reference.json`) is not ported: no
+    redistribution grant was found. Planets come from name and token rules.
+  - The hauling-title filter is wider than the fork's (`haul` anywhere, so
+    "Linehaul" counts; also "courier").
+
 - **2026-12-12 Quiet servers tab uses `jiff` for time zones.** The tab needs
   every region's local hour and weekday on a chosen day, with daylight
   saving, for any city or time zone the player picks. `jiff` 1.1 (MIT or

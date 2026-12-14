@@ -2074,6 +2074,7 @@ dependencies = [
  "gc-audio",
  "gc-bridge",
  "gc-capture",
+ "gc-cargo",
  "gc-core",
  "gc-insights",
  "gc-ledger",
@@ -2138,6 +2139,23 @@ dependencies = [
  "serde",
  "serde_json",
  "windows",
+]
+
+[[package]]
+name = "gc-cargo"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "gc-core",
+ "gc-model",
+ "gc-parse",
+ "gc-screen",
+ "gc-ui-kit",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
