@@ -344,3 +344,79 @@ fn a_broken_file_starts_empty_and_says_so() {
     assert!(h.board().missions.is_empty());
     assert!(h.last_error().unwrap().contains("unreadable"));
 }
+
+#[test]
+fn cards_by_stage_and_stops_in_route_order() {
+    use crate::route::{cards, next_stop, stops, Position, Stage, StopKind};
+    let b = board(&[
+        start("2026-06-28T18:00:00.000Z"),
+        accept(
+            "2026-06-28T18:01:00.000Z",
+            M1,
+            "Junior | Small Haul | from Seraphim Station",
+        ),
+        deliver(
+            "2026-06-28T18:02:00.000Z",
+            M1,
+            G1,
+            0,
+            10,
+            "Iron",
+            "MIC-L1 Shallow Frontier Station",
+        ),
+        deliver(
+            "2026-06-28T18:02:00.000Z",
+            M1,
+            G2,
+            2,
+            6,
+            "Gold",
+            "HUR-L2 Faithful Dream Station",
+        ),
+        accept(
+            "2026-06-28T18:03:00.000Z",
+            M2,
+            "Junior | Small Haul | from Seraphim Station",
+        ),
+        accept(
+            "2026-06-28T18:04:00.000Z",
+            M3,
+            "Junior | Small Haul | to Ruin Station",
+        ),
+    ]);
+    let c = cards(&b);
+    let stage = |id: &str| c.iter().find(|x| x.mission_id == id).unwrap().stage;
+    assert_eq!(stage(M1), Stage::PartlyDelivered);
+    assert_eq!(stage(M2), Stage::Accepted);
+    assert_eq!(stage(M3), Stage::Accepted);
+    let m1 = c.iter().find(|x| x.mission_id == M1).unwrap();
+    assert_eq!((m1.scu_done, m1.scu_total), (2, 16));
+    assert_eq!(
+        m1.dropoffs[0], "HUR-L2 Faithful Dream Station",
+        "planet order"
+    );
+
+    let r = route::build(&b, None);
+    let s = stops(&r);
+    // M2 still needs its pickup, so the pickup comes first, then drops by planet.
+    assert_eq!(s[0].kind, StopKind::Pickup);
+    assert_eq!(s[0].place, "Seraphim Station");
+    assert_eq!(s[1].place, "HUR-L2 Faithful Dream Station");
+    assert_eq!(s[1].items, ["4 SCU Gold"]);
+    assert_eq!(s[2].place, "MIC-L1 Shallow Frontier Station");
+    assert_eq!(s.last().unwrap().place, "Ruin Station");
+    assert_eq!(route::carrying_scu(&r), 14);
+
+    assert_eq!(next_stop(&s, None), Some(0));
+    let at = Position {
+        places: vec!["microTech".into(), "MIC-L1 Shallow Frontier Station".into()],
+        source: "t".into(),
+    };
+    assert_eq!(next_stop(&s, Some(&at)), Some(2));
+    let nowhere = Position {
+        places: vec!["Somewhere".into()],
+        source: "t".into(),
+    };
+    assert_eq!(next_stop(&s, Some(&nowhere)), Some(0));
+    assert_eq!(next_stop(&[], Some(&at)), None);
+}

@@ -3,7 +3,8 @@
 use egui::vec2;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
-use gc_cargo::{CargoHandle, CargoScreen, PREF_SHIP_SCU};
+use gc_cargo::route::Position;
+use gc_cargo::{CargoHandle, CargoScreen, View, PREF_SHIP_SCU, PREF_VIEW};
 use gc_model::ParsedLine;
 use gc_screen::testing::{FakeLocal, TestEnv};
 use gc_screen::{Prefs, Remote, Screen};
@@ -83,7 +84,9 @@ fn shows_the_route_and_finishes_and_clears() {
         "1. Drop 7 SCU Iron at HUR-L2 Faithful Dream Station (Hurston)"
     ));
     assert!(has(&h, "Stellar Small Haul"));
-    assert!(has(&h, "Finished"));
+    // Fly view first: the next stop is the first drop-off.
+    assert!(has(&h, "Next: drop off"));
+    assert!(has(&h, "Drop: 7 SCU Iron"));
     h.get_by_label("Clear finished").click();
     h.run();
     assert!(has(&h, "Cleared 1 finished contract(s)."));
@@ -97,7 +100,7 @@ fn new_lines_show_without_a_restart() {
     assert!(has(&h, "No hauling contracts yet"));
     board.apply_lines(&lines());
     h.run();
-    assert!(has(&h, "Suggested route"));
+    assert!(has(&h, "Route"));
     assert_eq!(h.state().screen.route().total_scu, 7);
 }
 
@@ -109,4 +112,51 @@ fn a_saved_ship_hold_flags_extra_loads() {
     prefs.set(PREF_SHIP_SCU, serde_json::json!(4));
     let h = harness_with(board, prefs);
     assert!(has(&h, "7 SCU, more than your 4 SCU hold: about 2 loads"));
+}
+
+#[test]
+fn plan_view_shows_contracts_by_status_and_is_remembered() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    let mut h = harness(board);
+    assert_eq!(h.state().screen.view(), View::Fly);
+    h.get_by_label("Plan").click();
+    h.run();
+    assert_eq!(h.state().screen.view(), View::Plan);
+    assert_eq!(h.state().env.prefs.str(PREF_VIEW), Some("plan"));
+    assert!(has(&h, "Carrying (1)"));
+    assert!(has(&h, "Done (1)"));
+    assert!(has(&h, "Accepted (0)"));
+    assert!(has(&h, "0 / 7 SCU delivered"));
+    assert!(has(&h, "From Seraphim Station"));
+}
+
+#[test]
+fn a_saved_plan_view_opens_on_plan() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_VIEW, serde_json::json!("plan"));
+    let h = harness_with(board, prefs);
+    assert_eq!(h.state().screen.view(), View::Plan);
+    assert!(has(&h, "Partly delivered (0)"));
+}
+
+#[test]
+fn a_live_position_marks_the_stop_you_are_at() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    let mut h = harness(board.clone());
+    assert!(has(&h, "Location: not known"));
+    board.set_position(Some(Position {
+        places: vec![
+            "Stanton".into(),
+            "Hurston".into(),
+            "HUR-L2 Faithful Dream Station".into(),
+        ],
+        source: "game telemetry (test)".into(),
+    }));
+    h.run();
+    assert!(has(&h, "You are here"));
+    assert!(has(&h, "Location from game telemetry (test)."));
 }

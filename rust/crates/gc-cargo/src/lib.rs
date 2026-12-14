@@ -23,7 +23,7 @@ pub mod route;
 mod ui;
 
 pub use board::Board;
-pub use ui::{CargoScreen, PREF_SHIP_SCU};
+pub use ui::{CargoScreen, View, PREF_SHIP_SCU, PREF_VIEW};
 
 use gc_core::{LineObserver, ObservedBatch, Observers};
 use gc_screen::Registry;
@@ -43,6 +43,7 @@ type Repaint = Box<dyn Fn() + Send + Sync>;
 
 struct State {
     board: Board,
+    position: Option<route::Position>,
     file: Option<PathBuf>,
     version: u64,
     error: Option<String>,
@@ -114,6 +115,7 @@ impl CargoHandle {
         CargoHandle {
             inner: Arc::new(Mutex::new(State {
                 board,
+                position: None,
                 file,
                 version: 0,
                 error,
@@ -143,6 +145,25 @@ impl CargoHandle {
     /// A copy of the board.
     pub fn board(&self) -> Board {
         self.lock().board.clone()
+    }
+
+    /// Where the player is, from a live source (none yet: see
+    /// [`route::Position`]).
+    pub fn position(&self) -> Option<route::Position> {
+        self.lock().position.clone()
+    }
+
+    /// Sets or clears the live position (the future telemetry reader, and
+    /// tests). Repaints when it changes; never saved.
+    pub fn set_position(&self, p: Option<route::Position>) {
+        let mut st = self.lock();
+        if st.position != p {
+            st.position = p;
+            st.version += 1;
+            if let Some(f) = &st.repaint {
+                f();
+            }
+        }
     }
 
     /// The last storage problem, if any.

@@ -19,6 +19,11 @@ Newest first. "Open" items wait for Neo.
     redistribution grant was found. Planets come from name and token rules.
   - The hauling-title filter is wider than the fork's (`haul` anywhere, so
     "Linehaul" counts; also "courier").
+  - Two views (Neo, 2026-12-14): Fly (next stop, hold, route) and Plan
+    (status columns). Plan cards move only from the log, never by hand,
+    so the board cannot disagree with the game. A position slot
+    (`set_position`, place names only) waits for 5.0 telemetry (T8); with
+    no feed the Fly view advances on log progress alone.
 
 - **2026-12-12 Quiet servers tab uses `jiff` for time zones.** The tab needs
   every region's local hour and weekday on a chosen day, with daylight
