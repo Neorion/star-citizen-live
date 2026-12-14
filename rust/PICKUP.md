@@ -427,6 +427,7 @@ hand) is not yet decided; ask Neo before building.
 | 2026-12-03 | Ruin door timer | Neo's words: "ruin door timer" (Ruin Station is in the location catalog). Not started. A likely shape is candidate C2 below |
 | 2026-12-03 | Pop-out tabs | Open any tab (for example Ledger) in its own native window with egui's multi-viewport, as the overlay does, so it can be dragged to a second screen. Works on Windows, macOS and Linux; on Wayland the window position can't be restored. Not started |
 | 2026-12-03 | Docking layout | Drag, dock and rearrange panels inside the main window, with the layout saved. Needs a docking crate such as `egui_dock` or `egui_tiles`. Not started |
+| 2026-12-14 | Cargo route planner with screenshot reading | Neo's words: "Do we have an ocr cargo router for optimal cargo routes? Also look on GitHub for suitable reuse items." Not in the Rust app (verified). It exists unported in JavaScript on `origin/feat/cargo-log-board` (three `verified` hauling log rules, route builder, Cargo panel) and `origin/feature/cargo-router` (adds `app/ocr-parse.js`, tested on 7 real contract screenshots with tesseract.js, plus an optional cloud reader). Both route with a fixed planet circuit, not an optimal order. **Neo chose 2026-12-14: three phases, reading on the PC only, no cloud.** Phase 1: log-only board in a new `gc-cargo` crate (port the three rules into `gc-parse`, join parcels by mission and drop-off id, clear on mission end, ship SCU (cargo units) capacity, "Cargo" tab after Mining). Phase 2: a pickup-before-drop route search with capacity over a distance table, labelled "suggested order". Phase 3: OCR (optical character recognition, reading text from an image) of contract screenshots, a dropped image file or a full-resolution capture, into a draft the player confirms. Reuse list below. Started with Phase 1 |
 | 2026-12-12 | Quiet servers estimate | **Built 2026-12-12** (tab "Quiet servers", order 94, `gc-insights/src/quiet` and `ui/quiet.rs`). Neo's words: "build in a selectable region quiet times estimation dashboard... User should be able to select their city or timezone and the dashboard updates." Ported from Neo's own Alaska page: pick a city (59, with a ping guess) or any time zone (about 600, from the bundled time-zone database); the page shows best quiet windows per region, the busiest hours, each region's offset, and an hour-by-hour grid for today and the next six days, with daylight saving per day. Saved in preferences `quietServers.city` / `quietServers.zone`; nothing leaves the PC and no game data is used. Inferred, not measured: the busy curves (one weekday and one weekend curve in each region's local time, copied from Neo's page), the data-centre places, the population labels and the ping guess (distance only). Offsets for Anchorage match Neo's page in summer and winter (verified by unit tests) |
 | 2026-12-04 | Last ship location on the map | Neo's words: "add last ship location option to the map with a dropdown. Ships can disappear right now as the server does not keep their location. Add a function where the user can select their ships and see any server information available, the region and other info you can glean. Consider that 5.0 may bring new telemetry to the game." Log lines the parser already reads that could feed it (verified by reading `gc-parse`): `vehicle:control` (ship name and id when the pilot leaves the seat), `vehicle:stow` (stowed at a landing area), `vehicle:destroy` (destroyed, with zone and position), `quantum:select`, `quantum:route` and `quantum:arrive` (destination and start point per ship), `vehicle:list` (hangar or location inventory queries), and shard capture in `gc-insights` (region, shard index and build; off by default, holds server addresses, so show region and shard index only). A last location is inferred from these, never reported by the game; label it so. Keep the rules table-driven so new 5.0 lines can be added without a rework. Neo chose 2026-12-04: his PC only, never shared with the group. Not started; ask Neo before building. See T3: 5.0 telemetry reports the place name (not coordinates) while you are in the ship |
 
@@ -453,14 +454,38 @@ first. Everything below is local to the player's PC.
 | C3 | Fleet import from HangarXPLOR and FleetYards exports | The player's export file | S to M | Convert in Rust to the Starjump shape the sidecar already accepts (`gc-screens-fleets/src/roster.rs`, `preview_import`); no JS change. Needs sample exports with placeholder names |
 | C4 | Refinery order timers with an alert when ready | Game.log | S | Blocked: no confirmed log line. Needs a real line from Neo's own logs (parser honesty rule); [citizen-assistant](https://github.com/fishtaco7/citizen-assistant) claims it |
 | C5 | Crafting and blueprint unlocks, including unlocks found in old logs | Game.log and logbackups | M | Same blocker as C4; reuses the archive backfill |
-| C6 | Hauling run tracker (contract, pickup, drop-off) | Game.log | M | Fold into the cargo board item in `docs/review-2026-12-03/branch-backlog.md`, not a separate feature |
+| C6 | Hauling run tracker (contract, pickup, drop-off) | Game.log | M | Now part of the cargo route planner (Feature backlog, 2026-12-14), Phase 1 |
 | C7 | Mining signature lookup: type the scanner number, get the rock type | A fixed table | S | Goes in the Mining tab. Check the table's licence first (one public dataset is non-commercial, CC BY-NC-SA) |
 | C8 | Commodity prices, trade routes and fuel prices from UEX | [UEX](https://uexcorp.space/trade/routes) web API, download only, nothing sent about the player | M to L | Neo's call on using outside data; check UEX's terms; needs the session and the app to reach UEX |
 | C9 | Keybinding viewer with a clash check | The game's keybinding file, read only | S to M | Never write the file |
-| C10 | Reading text off the screen (mining scanner value, contract lists) | Screen capture (`gc-capture`) | L | Later; fragile and slow |
+| C10 | Reading text off the screen (mining scanner value, contract lists) | Screen capture (`gc-capture`) | L | Later; fragile and slow. Contract screenshots: cargo route planner Phase 3 |
 | C11 | Local AI query service over the player's own history | Local store | M | Later; loopback only, read only |
 
 Suggested order: C2, C3, then the telemetry items T0, T3, T1 (once Neo decides when to start, see below), then C4 and C5 once a real log line is in hand.
+
+### Cargo planner: reusable code on GitHub (research 2026-12-14)
+
+Licence files read for the first four (verified MIT); the rest from the
+repositories' licence metadata and READMEs (inferred where noted). Keep each
+copyright notice in ported code and list it in a third-party notices file.
+
+| Use | Repository | What we take |
+|---|---|---|
+| Phase 1–2 | [clementvtrd/covalex-relay](https://github.com/clementvtrd/covalex-relay) (Rust, MIT) | Its capacity-aware stop planner (pickups before drop-offs, whole-SCU trips); closest fit. Young, one star |
+| Phase 1 | [AquatikJustice/SuperCargo](https://github.com/AquatikJustice/SuperCargo) (TypeScript, MIT) | About ten hauling log patterns to cross-check ours. A rule is `verified` only with a real line from Neo's logs |
+| Phase 3 | [MRiediger/sc-cargoplan](https://github.com/MRiediger/sc-cargoplan) and `sc-cargoplan-shipdata` (C#, MIT) | Contract screen crop regions and image clean-up; ship cargo grids with attribution. Not its station positions (part comes from a site whose terms were not checked) |
+| Phase 3 | [w00zla/sc-ohseearr](https://github.com/w00zla/sc-ohseearr) (Rust, MIT, pre-1.0) | Text reader tuned to the game's font; the model files' licence is not stated, so ask the author before shipping them |
+| Phase 3 | `windows` crate, built-in Windows OCR (MIT or Apache-2.0) | First choice on Windows: nothing to download. `ocrs` (pure Rust, models CC BY-SA, needs attribution) on Linux. Pick by accuracy on Neo's screenshots |
+| Phase 2 | `vrp-pragmatic` (Apache-2.0), `good_lp` with `microlp` (MIT) | Only if time windows or container packing are needed; a small exact search covers tens of stops |
+| Phase 2 | Pyro terminal coordinates from TechnoTroglodtye/Star-Citizen-Pyro-Router (MIT) | With attribution |
+
+Do not use: repositories with no licence file (sc-hauler-planner,
+sc-cargo-tracker, StarCitizen-CargoConsolidator, sc-price-scanner, SCHOT);
+GPL code (SC-hauling-tool, Substrate, TDD-Uplink) except as ideas; bundled
+data from scunpacked, star-citizen.wiki, UEX, Erkul or SC Trade Tools (no
+redistribution grant found, inferred). That includes the
+`data/uex-reference.json` snapshot on our own JavaScript branches: the Rust
+port keeps its own place table and reaches UEX live only if Neo says yes (C8).
 
 ### Game telemetry candidates (research 2026-12-12)
 
