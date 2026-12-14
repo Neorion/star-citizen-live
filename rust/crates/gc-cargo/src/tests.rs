@@ -234,7 +234,7 @@ fn a_new_launch_carries_open_missions_and_drops_finished_ones() {
         "HUR-L2 Faithful Dream Station",
     ));
     assert!(!b.carried_over(&b.missions[M1]));
-    assert_eq!(b.clear_carried_over(), 0);
+    assert_eq!(b.clear_carried_over().len(), 0);
 }
 
 #[test]

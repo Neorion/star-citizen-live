@@ -3,18 +3,26 @@
 //! - **Fly**: the next stop in a large card, the hold, then the rest of the
 //!   route. For the cockpit.
 //! - **Plan**: every contract as a card in four columns (Accepted, Carrying,
-//!   Partly delivered, Done). For the contract terminal. Cards move only
-//!   from the log; there is no dragging, so the board cannot disagree with
-//!   the game.
+//!   Partly delivered, Done). For the contract terminal. Cards move from
+//!   the log; when the log misses a step the player can fix a card by hand
+//!   (Mark delivered, Mark done, Mark abandoned, Remove), every fix shows
+//!   "set by you" and can be undone, and a later end line in the log wins.
+//!
+//! Keeping in step: a banner when the live log goes quiet with contracts
+//! open, a "check in game" tag on cards silent for 30 minutes (log time),
+//! and Resync, which re-reads the logs (`Action::Replay("cargo")`) to close
+//! contracts that ended while the app was not watching.
 //!
 //! The last view used is remembered.
 
 use crate::route::{self, Card, Hub, Leg, Position, Route, Stage, Stop, StopKind};
-use crate::CargoHandle;
+use crate::{CargoHandle, Health, Manual, OBSERVER};
 use egui::{Color32, Layout, Margin, RichText, Ui};
-use gc_screen::{Cx, Screen, ScreenClass};
+use gc_screen::{Action, Cx, Screen, ScreenClass};
 use gc_ui_kit::theme;
-use gc_ui_kit::widgets::{empty_state, panel, panel_frame, secondary_button, stat_tile, tab_bar};
+use gc_ui_kit::widgets::{
+    empty_state, ghost_button, panel, panel_frame, secondary_button, stat_tile, tab_bar,
+};
 use serde_json::json;
 
 /// Preference: the ship's hold size in SCU (0 or missing: not set).
@@ -49,6 +57,18 @@ pub struct CargoScreen {
     position: Option<Position>,
     built_for: Option<(u64, u32)>,
     message: Option<String>,
+    health: Option<Health>,
+    tracked: Option<String>,
+    removed: Vec<(String, String)>,
+    undo: Option<&'static str>,
+}
+
+/// A button press on a card, done after drawing.
+enum Click {
+    Delivered(Vec<(String, String)>),
+    Mark(String, Option<Manual>),
+    Remove(String),
+    Restore(String),
 }
 
 impl CargoScreen {
@@ -65,6 +85,10 @@ impl CargoScreen {
             position: None,
             built_for: None,
             message: None,
+            health: None,
+            tracked: None,
+            removed: Vec::new(),
+            undo: None,
         }
     }
 
@@ -102,10 +126,81 @@ impl CargoScreen {
             let hold = (self.ship_scu > 0).then_some(self.ship_scu);
             self.route = route::build(&board, hold);
             self.cards = route::cards(&board);
-            self.stops = route::stops(&self.route);
+            self.tracked = board.tracked.as_ref().map(|t| t.text.clone());
+            let place = board.tracked.as_ref().and_then(|t| t.place.clone());
+            self.stops = route::stops_tracked(&self.route, place.as_deref());
+            self.removed = board
+                .removed
+                .values()
+                .map(|m| (m.mission_id.clone(), m.contract_type()))
+                .collect();
+            self.undo = self.h.undo_label();
             self.position = self.h.position();
             self.built_for = Some((v, self.ship_scu));
         }
+        self.health = Some(self.h.health(cx.now));
+    }
+
+    fn apply(&mut self, c: Click) {
+        let msg = match c {
+            Click::Delivered(keys) => match self.h.mark_delivered(&keys) {
+                0 => "Nothing left to mark delivered there.".to_string(),
+                n => format!("Marked {n} delivery(ies) done by hand. Undo puts them back."),
+            },
+            Click::Mark(id, how) => {
+                self.h.mark(&id, how);
+                match how {
+                    Some(Manual::Done) => {
+                        "Marked done by hand. A later end line in the log still wins."
+                    }
+                    Some(Manual::Abandoned) => {
+                        "Marked abandoned by hand. A later end line in the log still wins."
+                    }
+                    None => "Hand mark cleared.",
+                }
+                .to_string()
+            }
+            Click::Remove(id) => {
+                self.h.remove(&id);
+                "Removed. Later log lines for it are ignored; Restore brings it back.".to_string()
+            }
+            Click::Restore(id) => {
+                self.h.restore(&id);
+                "Restored.".to_string()
+            }
+        };
+        self.message = Some(msg);
+    }
+
+    /// Says when the board may be out of step with the game.
+    fn banner(&self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let Some(h) = self.health else { return };
+        if h.resyncing {
+            sub(ui, "Resync running: re-reading the game logs.");
+            return;
+        }
+        if !h.log_quiet() {
+            return;
+        }
+        panel_frame().inner_margin(Margin::same(10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let mins = h.quiet.as_secs() / 60;
+            let what = if h.heard_live {
+                format!("No new lines from Game.log for {mins} min, and {} contract(s) are open.", h.open)
+            } else {
+                format!("No lines from Game.log since the app started ({mins} min), and {} contract(s) are open.", h.open)
+            };
+            ui.label(RichText::new(what).color(theme::WARNING));
+            sub(
+                ui,
+                "Is the game running? Settings > Game log shows which file is followed. If you \
+                 finished or dropped contracts while the app was closed, Resync reads the logs again.",
+            );
+            if secondary_button(ui, "Resync now").clicked() {
+                cx.actions.push(Action::Replay(OBSERVER.into()));
+            }
+        });
+        ui.add_space(6.0);
     }
 
     fn toolbar(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
@@ -141,17 +236,32 @@ impl CargoScreen {
                 let n = self.h.clear_finished();
                 self.message = Some(format!("Cleared {n} finished contract(s)."));
             }
+            let resync = ghost_button(ui, "Resync").on_hover_text(
+                "Re-read the game logs to catch contracts that ended or moved while the app was not watching.",
+            );
+            if resync.clicked() {
+                cx.actions.push(Action::Replay(OBSERVER.into()));
+                self.message = Some("Resync started: re-reading the game logs.".into());
+            }
+            if let Some(what) = self.undo {
+                if secondary_button(ui, &format!("Undo {what}")).clicked() {
+                    if let Some(w) = self.h.undo() {
+                        self.message = Some(format!("Undid {w}."));
+                    }
+                }
+            }
         });
     }
 
-    fn fly(&self, ui: &mut Ui) {
+    fn fly(&self, ui: &mut Ui) -> Option<Click> {
         let r = &self.route;
         let next = route::next_stop(&self.stops, self.position.as_ref());
-        next_card(
+        let click = next_card(
             ui,
             next.map(|i| (&self.stops[i], i)),
             self.stops.len(),
             self.position.as_ref(),
+            self.tracked.as_deref(),
         );
         ui.add_space(8.0);
         hold_bar(ui, route::carrying_scu(r), self.ship_scu);
@@ -177,9 +287,11 @@ impl CargoScreen {
             ui.add_space(8.0);
         }
         notes(ui, r);
+        click
     }
 
-    fn plan(&self, ui: &mut Ui) {
+    fn plan(&self, ui: &mut Ui) -> Option<Click> {
+        let mut click = None;
         let r = &self.route;
         ui.horizontal_wrapped(|ui| {
             stat_tile(ui, &r.missions.to_string(), "Active contracts", None);
@@ -199,13 +311,31 @@ impl CargoScreen {
             ui.columns(per_row, |cols| {
                 for (col, stage) in cols.iter_mut().zip(row) {
                     col.with_layout(Layout::top_down(egui::Align::Min), |col| {
-                        column(col, *stage, &self.cards);
+                        if let Some(c) = column(col, *stage, &self.cards) {
+                            click = Some(c);
+                        }
+                    });
+                }
+            });
+            ui.add_space(8.0);
+        }
+        if !self.removed.is_empty() {
+            panel(ui, &format!("Removed ({})", self.removed.len()), |ui| {
+                for (id, kind) in &self.removed {
+                    ui.push_id(id, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(kind);
+                            if ghost_button(ui, "Restore").clicked() {
+                                click = Some(Click::Restore(id.clone()));
+                            }
+                        });
                     });
                 }
             });
             ui.add_space(8.0);
         }
         notes(ui, r);
+        click
     }
 }
 
@@ -259,7 +389,14 @@ fn leg_row(ui: &mut Ui, n: usize, l: &Leg) {
     });
 }
 
-fn next_card(ui: &mut Ui, next: Option<(&Stop, usize)>, total: usize, at: Option<&Position>) {
+fn next_card(
+    ui: &mut Ui,
+    next: Option<(&Stop, usize)>,
+    total: usize,
+    at: Option<&Position>,
+    tracked: Option<&str>,
+) -> Option<Click> {
+    let mut click = None;
     panel_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let Some((s, i)) = next else {
@@ -268,6 +405,9 @@ fn next_card(ui: &mut Ui, next: Option<(&Stop, usize)>, total: usize, at: Option
                 ui,
                 "Every named stop is done, or the log has not named one yet.",
             );
+            if let Some(t) = tracked {
+                sub(ui, format!("Tracked in game: {t}"));
+            }
             return;
         };
         let here = at.is_some_and(|p| p.at(&s.place));
@@ -276,7 +416,16 @@ fn next_card(ui: &mut Ui, next: Option<(&Stop, usize)>, total: usize, at: Option
             (false, StopKind::Pickup) => "Next: pick up",
             (false, StopKind::Dropoff) => "Next: drop off",
         };
-        ui.label(RichText::new(head).size(12.0).color(theme::ACCENT));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(head).size(12.0).color(theme::ACCENT));
+            if s.tracked {
+                ui.label(
+                    RichText::new("tracked in game")
+                        .size(12.0)
+                        .color(theme::SUCCESS),
+                );
+            }
+        });
         ui.label(
             RichText::new(place(Some(&s.place), s.body.as_deref(), ""))
                 .size(22.0)
@@ -301,7 +450,20 @@ fn next_card(ui: &mut Ui, next: Option<(&Stop, usize)>, total: usize, at: Option
                  live location needs the game's 5.0 data feed.",
             ),
         }
+        if let Some(t) = tracked {
+            sub(ui, format!("Tracked in game: {t}"));
+        }
+        if !s.parcels.is_empty() {
+            ui.add_space(4.0);
+            let b = secondary_button(ui, "Mark delivered here").on_hover_text(
+                "The game says it is delivered but the log did not? Mark it by hand; Undo puts it back.",
+            );
+            if b.clicked() {
+                click = Some(Click::Delivered(s.parcels.clone()));
+            }
+        }
     });
+    click
 }
 
 fn hold_bar(ui: &mut Ui, carrying: u32, hold: u32) {
@@ -343,7 +505,8 @@ fn stage_color(s: Stage) -> Color32 {
     }
 }
 
-fn column(ui: &mut Ui, stage: Stage, cards: &[Card]) {
+fn column(ui: &mut Ui, stage: Stage, cards: &[Card]) -> Option<Click> {
+    let mut click = None;
     let mine: Vec<&Card> = cards.iter().filter(|c| c.stage == stage).collect();
     ui.label(
         RichText::new(format!("{} ({})", stage.label(), mine.len()))
@@ -357,6 +520,9 @@ fn column(ui: &mut Ui, stage: Stage, cards: &[Card]) {
         panel_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(&c.contract_type).strong());
+            if !c.details_known {
+                sub(ui, "Active in game; details not in the log yet");
+            }
             if let Some(p) = &c.pickup {
                 sub(ui, format!("From {p}"));
             }
@@ -373,7 +539,17 @@ fn column(ui: &mut Ui, stage: Stage, cards: &[Card]) {
                 );
             }
             if let Some(o) = c.outcome {
-                sub(ui, o.label());
+                let by = if c.set_by_you && !c.ended_in_log {
+                    "set by you"
+                } else {
+                    "from game log"
+                };
+                sub(ui, format!("{}, {by}", o.label()));
+            } else if c.set_by_you {
+                sub(ui, "some deliveries set by you");
+            }
+            if let Some(q) = c.quiet_minutes.filter(|q| *q > 0) {
+                sub(ui, format!("updated {q} min ago (log time)"));
             }
             if let Some(rw) = &c.reward {
                 sub(ui, rw.clone());
@@ -384,10 +560,41 @@ fn column(ui: &mut Ui, stage: Stage, cards: &[Card]) {
                         .size(12.0)
                         .color(theme::WARNING),
                 );
+            } else if c.check_in_game() {
+                ui.label(
+                    RichText::new("no news for a while: check in game")
+                        .size(12.0)
+                        .color(theme::WARNING),
+                );
             }
+            ui.push_id(&c.mission_id, |ui| {
+                ui.menu_button(RichText::new("Fix by hand").size(12.0), |ui| {
+                    if c.outcome.is_none() {
+                        if !c.open_parcels.is_empty() && ui.button("Mark delivered").clicked() {
+                            click = Some(Click::Delivered(c.open_parcels.clone()));
+                        }
+                        if ui.button("Mark done").clicked() {
+                            click = Some(Click::Mark(c.mission_id.clone(), Some(Manual::Done)));
+                        }
+                        if ui.button("Mark abandoned").clicked() {
+                            click =
+                                Some(Click::Mark(c.mission_id.clone(), Some(Manual::Abandoned)));
+                        }
+                    } else if c.hand_mark && ui.button("Reopen").clicked() {
+                        click = Some(Click::Mark(c.mission_id.clone(), None));
+                    }
+                    if ui.button("Remove").clicked() {
+                        click = Some(Click::Remove(c.mission_id.clone()));
+                    }
+                    sub(ui, "Undo takes a fix back. The log's own end line still wins.");
+                })
+                .response
+                .on_hover_text("When the game and the log disagree: mark it delivered, done or abandoned, or remove it.");
+            });
         });
         ui.add_space(4.0);
     }
+    click
 }
 
 fn notes(ui: &mut Ui, r: &Route) {
@@ -429,10 +636,11 @@ impl Screen for CargoScreen {
         if let Some(e) = self.h.last_error() {
             ui.label(RichText::new(format!("Storage: {e}")).color(theme::WARNING));
         }
+        self.banner(ui, cx);
         // The toolbar can change the board this frame.
         self.refresh(ui, cx);
         ui.add_space(8.0);
-        if self.route.is_empty() {
+        if self.route.is_empty() && self.removed.is_empty() {
             empty_state(
                 ui,
                 "No hauling contracts yet",
@@ -442,12 +650,16 @@ impl Screen for CargoScreen {
             );
             return;
         }
-        egui::ScrollArea::vertical()
+        let click = egui::ScrollArea::vertical()
             .id_salt("cargo-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| match self.view {
                 View::Fly => self.fly(ui),
                 View::Plan => self.plan(ui),
-            });
+            })
+            .inner;
+        if let Some(c) = click {
+            self.apply(c);
+        }
     }
 }

@@ -1,20 +1,31 @@
 //! The hauling board: missions and their parcels as the log reports them
-//! (port of the fork's `services/CargoRouter.js`, `feat/cargo-log-board`).
+//! (port of the fork's `services/CargoRouter.js`, `feat/cargo-log-board`),
+//! with the rules that keep it in step with the game.
 //!
-//! - A mission starts at its accept line (hauling titles only) or at its
-//!   first delivery objective; each `dropoff_<guid>_<n>` objective is one
-//!   parcel with SCU (standard cargo units) delivered and needed.
+//! - A mission starts at its accept line (hauling titles only), its first
+//!   delivery objective, or a mission marker whose generator is hauling (the
+//!   accept line was missed: app started mid-run, log rotated). Each
+//!   `dropoff_<guid>_<n>` objective is one parcel with SCU (standard cargo
+//!   units) delivered and needed.
 //! - A parcel whose destination is a bare `<System> System` takes its
 //!   station from the drop-off line with the same id, whichever comes first.
-//! - `mission:end` closes a mission; a mission with every parcel delivered
-//!   counts as completed even before that line.
-//! - A game launch is one session, keyed by its `Log started` time, so
-//!   reading the same log again does not start a new one. Missions not
-//!   seen in the current session are "carried over": a crash or exit logs
-//!   no end line, so they may be gone in game.
+//! - Progress only moves forward: an older "0/7" read after "4/7" is
+//!   ignored and counted. Once the log ends a mission, later lines never
+//!   reopen it.
+//! - Every line naming a known mission id (start, marker, objective state,
+//!   objective marker, notification) stamps when it was last seen.
+//! - A game launch is one session, keyed by its `Log started` time. Missions
+//!   not seen in the current session are "carried over": a crash or exit
+//!   logs no end line.
+//! - Lines from old logs (archive) and from a Resync only update missions
+//!   already on the board; they never add one or start a session. That is
+//!   how a session played while the app was closed still closes contracts.
+//! - Hand fixes (Neo, 2026-12-14): mark a stop delivered, mark a contract
+//!   done or abandoned, remove it. The log's own end line beats a hand
+//!   mark; a hand mark beats log progress; a removed contract never comes
+//!   back from later lines (it can be restored).
 //!
-//! Everything is applied by value (set, not add), so a line read twice
-//! changes nothing.
+//! Applying a line twice changes nothing.
 
 use crate::parse::{self, Line};
 use crate::places;
@@ -54,6 +65,23 @@ impl Outcome {
     }
 }
 
+/// A hand mark on a whole contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Manual {
+    Done,
+    Abandoned,
+}
+
+/// Where a line came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The live `Game.log`: may add missions and start sessions.
+    Live,
+    /// An old log or a Resync: updates known missions only.
+    Archive,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Parcel {
@@ -68,11 +96,17 @@ pub struct Parcel {
     pub station: Option<String>,
     /// Planet or area, once known (see [`places`]).
     pub body: Option<String>,
+    /// Marked delivered by hand.
+    pub hand_delivered: bool,
 }
 
 impl Parcel {
     pub fn remaining(&self) -> u32 {
-        self.scu_need.saturating_sub(self.scu_have)
+        if self.hand_delivered {
+            0
+        } else {
+            self.scu_need.saturating_sub(self.scu_have)
+        }
     }
 }
 
@@ -86,24 +120,48 @@ pub struct Mission {
     /// The drop-off a "to <Place>" title names.
     pub title_dropoff: Option<String>,
     pub reward: Option<String>,
+    /// The log's end line.
     pub ended: Option<Outcome>,
-    /// The session this mission was last seen in.
+    /// A hand mark (the log's end line wins over it).
+    pub manual: Option<Manual>,
+    /// The session this mission was last seen in (live lines only).
     pub session: u32,
     /// Log time of the first line seen for it.
     pub first_seen: Option<String>,
+    /// Log time of the newest line naming it.
+    pub last_seen: Option<String>,
+    /// The mission generator, when it came from a marker line.
+    pub generator: Option<String>,
     pub parcels: BTreeMap<String, Parcel>,
 }
 
 impl Mission {
     fn fully_delivered(&self) -> bool {
         let mut need = self.parcels.values().filter(|p| p.scu_need > 0).peekable();
-        need.peek().is_some() && need.all(|p| p.scu_have >= p.scu_need)
+        need.peek().is_some() && need.all(|p| p.remaining() == 0)
     }
 
-    /// The log's outcome, else completed when every parcel is delivered.
+    /// The log's outcome, else a hand mark, else completed when every
+    /// parcel is delivered.
     pub fn outcome(&self) -> Option<Outcome> {
         self.ended
+            .or(match self.manual {
+                Some(Manual::Done) => Some(Outcome::Completed),
+                Some(Manual::Abandoned) => Some(Outcome::Abandoned),
+                None => None,
+            })
             .or_else(|| self.fully_delivered().then_some(Outcome::Completed))
+    }
+
+    /// True when the outcome or any delivered parcel was set by hand.
+    pub fn set_by_hand(&self) -> bool {
+        (self.ended.is_none() && self.manual.is_some())
+            || self.parcels.values().any(|p| p.hand_delivered)
+    }
+
+    /// False for a mission known only from a marker line.
+    pub fn details_known(&self) -> bool {
+        self.title.is_some() || !self.parcels.is_empty()
     }
 
     /// Title parts: rank, contract type, direction.
@@ -139,6 +197,28 @@ pub struct Station {
     pub body: Option<String>,
 }
 
+/// The game's active objective, from `CMissionLogEntry::UpdateActiveObjective`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Tracked {
+    pub text: String,
+    pub at: Option<String>,
+    /// The place, when the text is a delivery.
+    pub place: Option<String>,
+}
+
+/// Lines the board could not use, this session. Counts only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Diagnostics {
+    /// Looked like hauling lines but did not match (format change?).
+    pub unreadable: u32,
+    /// Older progress read after newer progress (ignored).
+    pub backwards: u32,
+    /// Cargo lines for a mission the log had already ended (ignored).
+    pub after_end: u32,
+}
+
 /// The whole board, as saved in `cargo/board.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -149,11 +229,33 @@ pub struct Board {
     /// The current session's `Log started` time.
     pub session_key: Option<String>,
     pub missions: BTreeMap<String, Mission>,
+    /// Removed by hand; lines for these ids are ignored until restored.
+    pub removed: BTreeMap<String, Mission>,
     /// Drop-off id -> named station.
     pub stations: BTreeMap<String, Station>,
+    /// The game's active objective, latest first seen this session.
+    pub tracked: Option<Tracked>,
+    /// Newest log time of any line the board used (live).
+    pub latest: Option<String>,
+    pub diagnostics: Diagnostics,
 }
 
-pub const BOARD_VERSION: u32 = 1;
+/// Version 2 adds hand marks, removed contracts, last-seen times, the
+/// tracked objective and diagnostics; version 1 files load with defaults.
+pub const BOARD_VERSION: u32 = 2;
+
+fn later(a: &mut Option<String>, t: Option<&str>) {
+    if let Some(t) = t {
+        if a.as_deref().is_none_or(|x| x < t) {
+            *a = Some(t.to_string());
+        }
+    }
+}
+
+fn lower(id: Option<&str>) -> Option<String> {
+    id.map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != parse::ZERO_GUID)
+}
 
 impl Board {
     /// True when the mission was not seen in the current session.
@@ -161,33 +263,103 @@ impl Board {
         self.session > 0 && m.session < self.session
     }
 
-    /// Applies one parsed line; true when the board changed.
+    /// Applies one live line; true when the board changed.
     pub fn apply(&mut self, l: &ParsedLine) -> bool {
+        self.apply_from(l, Source::Live)
+    }
+
+    /// Applies one line from `src`; true when the board changed.
+    pub fn apply_from(&mut self, l: &ParsedLine, src: Source) -> bool {
+        let live = src == Source::Live;
+        let ts = l.timestamp.as_deref();
         match l.kind.as_str() {
-            "session:start" => return self.start_session(l),
+            "session:start" => return live && self.start_session(l),
             "mission:end" => {
-                let (Some(id), Some(c)) = (l.str_field("missionId"), l.str_field("completionType"))
-                else {
+                let Some(id) = lower(l.str_field("missionId")) else {
                     return false;
                 };
-                let Some(m) = self.missions.get_mut(&id.to_ascii_lowercase()) else {
+                let o = l.str_field("completionType").map(Outcome::from_completion);
+                let Some(m) = self.missions.get_mut(&id) else {
                     return false;
                 };
-                let o = Some(Outcome::from_completion(c));
-                if m.ended == o {
+                if m.ended == o || o.is_none() {
                     return false;
                 }
                 m.ended = o;
+                later(&mut m.last_seen, ts);
                 return true;
+            }
+            "mission:objective" if live => {
+                let Some(text) = l.str_field("text").filter(|t| !t.trim().is_empty()) else {
+                    return false;
+                };
+                let t = Tracked {
+                    text: text.trim().to_string(),
+                    at: ts.map(str::to_string),
+                    place: parse::tracked_delivery(text).map(|d| d.3),
+                };
+                if self.tracked.as_ref().map(|x| (&x.text, &x.place)) == Some((&t.text, &t.place)) {
+                    return false;
+                }
+                self.tracked = Some(t);
+                return true;
+            }
+            "mission:marker" => {
+                let Some(id) = lower(l.str_field("missionId")) else {
+                    return false;
+                };
+                let generator = l.str_field("generator");
+                let hauling = gc_parse::mission_type(generator) == "Hauling";
+                if live
+                    && hauling
+                    && !self.missions.contains_key(&id)
+                    && !self.removed.contains_key(&id)
+                {
+                    let m = self.mission(&id, ts);
+                    m.generator = generator.map(str::to_string);
+                    return true;
+                }
+                return self.stamp(&id, ts, live);
+            }
+            "mission:start" | "mission:objective:state" | "mission:objective:marker" => {
+                return match lower(l.str_field("missionId")) {
+                    Some(id) => self.stamp(&id, ts, live),
+                    None => false,
+                };
             }
             _ => {}
         }
         match parse::line(&l.raw) {
-            Some(Line::Accept(a)) => self.accept(a, l.timestamp.as_deref()),
-            Some(Line::Deliver(d)) => self.deliver(d, l.timestamp.as_deref()),
+            Some(Line::Accept(a)) => self.accept(a, ts, live),
+            Some(Line::Deliver(d)) => self.deliver(d, ts, live),
             Some(Line::Dropoff(d)) => self.dropoff(d),
-            None => false,
+            None => {
+                if live && parse::looks_like_cargo(&l.raw) {
+                    self.diagnostics.unreadable += 1;
+                    return true;
+                }
+                // Other notifications for a known mission keep it fresh.
+                match lower(l.str_field("missionId")) {
+                    Some(id) if l.kind == "mission:notification" => self.stamp(&id, ts, live),
+                    _ => false,
+                }
+            }
         }
+    }
+
+    /// A line named a known mission: it is alive in this session.
+    fn stamp(&mut self, id: &str, ts: Option<&str>, live: bool) -> bool {
+        let session = self.session;
+        let Some(m) = self.missions.get_mut(id) else {
+            return false;
+        };
+        let before = (m.session, m.last_seen.clone());
+        if live {
+            m.session = session;
+            later(&mut self.latest, ts);
+        }
+        later(&mut m.last_seen, ts);
+        before != (m.session, m.last_seen.clone())
     }
 
     fn start_session(&mut self, l: &ParsedLine) -> bool {
@@ -200,6 +372,9 @@ impl Board {
         }
         self.session += 1;
         self.session_key = key;
+        self.tracked = None;
+        self.diagnostics = Diagnostics::default();
+        later(&mut self.latest, l.timestamp.as_deref());
         // Finished missions of earlier launches leave the board.
         let now = self.session;
         self.missions
@@ -209,6 +384,7 @@ impl Board {
 
     fn mission(&mut self, id: &str, ts: Option<&str>) -> &mut Mission {
         let session = self.session;
+        later(&mut self.latest, ts);
         let m = self
             .missions
             .entry(id.to_string())
@@ -219,15 +395,47 @@ impl Board {
                 ..Mission::default()
             });
         m.session = session;
+        later(&mut m.last_seen, ts);
         m
     }
 
-    fn accept(&mut self, a: parse::Accept, ts: Option<&str>) -> bool {
-        if !parse::is_haul_title(&a.title) && !self.missions.contains_key(&a.mission_id) {
-            return false;
+    /// The mission to update: live lines may add it; archive lines only
+    /// find it. Removed and ended missions are left alone.
+    fn target(
+        &mut self,
+        id: &str,
+        ts: Option<&str>,
+        live: bool,
+        may_add: bool,
+    ) -> Option<&mut Mission> {
+        if self.removed.contains_key(id) {
+            return None;
         }
+        if let Some(m) = self.missions.get(id) {
+            if m.ended.is_some() {
+                if live {
+                    self.diagnostics.after_end += 1;
+                }
+                return None;
+            }
+        } else if !(live && may_add) {
+            return None;
+        }
+        if live {
+            return Some(self.mission(id, ts));
+        }
+        let m = self.missions.get_mut(id)?;
+        later(&mut m.last_seen, ts);
+        Some(m)
+    }
+
+    fn accept(&mut self, a: parse::Accept, ts: Option<&str>, live: bool) -> bool {
+        let is_haul = parse::is_haul_title(&a.title);
         let before = self.missions.get(&a.mission_id).cloned();
-        let m = self.mission(&a.mission_id, ts);
+        let ended_before = self.diagnostics;
+        let Some(m) = self.target(&a.mission_id, ts, live, is_haul) else {
+            return self.diagnostics != ended_before;
+        };
         m.title = Some(a.title);
         if a.reward.is_some() {
             m.reward = a.reward;
@@ -241,7 +449,7 @@ impl Board {
         before.as_ref() != Some(m)
     }
 
-    fn deliver(&mut self, d: parse::Deliver, ts: Option<&str>) -> bool {
+    fn deliver(&mut self, d: parse::Deliver, ts: Option<&str>, live: bool) -> bool {
         let guid = parse::guid_of(&d.drop_key);
         let named = !places::is_generic_system(&d.destination);
         let (station, body) = if named {
@@ -256,7 +464,25 @@ impl Board {
             }
         };
         let before = self.missions.get(&d.mission_id).cloned();
-        let m = self.mission(&d.mission_id, ts);
+        let diag_before = self.diagnostics;
+        let Some(m) = self.target(&d.mission_id, ts, live, true) else {
+            return self.diagnostics != diag_before;
+        };
+        let old = m.parcels.get(&d.drop_key);
+        let backwards = old.is_some_and(|o| o.scu_need == d.scu_need && d.scu_have < o.scu_have);
+        if backwards {
+            let changed = before.as_ref() != Some(m);
+            if live {
+                self.diagnostics.backwards += 1;
+                return true;
+            }
+            return changed;
+        }
+        let hand = old.is_some_and(|o| o.hand_delivered);
+        let (station, body) = match (station, old) {
+            (None, Some(o)) => (o.station.clone(), o.body.clone()),
+            (s, _) => (s, body),
+        };
         m.parcels.insert(
             d.drop_key.clone(),
             Parcel {
@@ -268,6 +494,7 @@ impl Board {
                 destination: d.destination,
                 station,
                 body,
+                hand_delivered: hand,
             },
         );
         before.as_ref() != Some(m)
@@ -296,18 +523,60 @@ impl Board {
         changed
     }
 
-    /// Drops missions not seen in this game launch.
-    pub fn clear_carried_over(&mut self) -> usize {
+    /// Drops missions not seen in this game launch; returns them.
+    pub fn clear_carried_over(&mut self) -> Vec<Mission> {
         let now = self.session;
-        let before = self.missions.len();
-        self.missions.retain(|_, m| now == 0 || m.session >= now);
-        before - self.missions.len()
+        self.take_where(|m| now > 0 && m.session < now)
     }
 
-    /// Drops finished missions.
-    pub fn clear_finished(&mut self) -> usize {
-        let before = self.missions.len();
-        self.missions.retain(|_, m| m.outcome().is_none());
-        before - self.missions.len()
+    /// Drops finished missions; returns them.
+    pub fn clear_finished(&mut self) -> Vec<Mission> {
+        self.take_where(|m| m.outcome().is_some())
     }
+
+    fn take_where(&mut self, f: impl Fn(&Mission) -> bool) -> Vec<Mission> {
+        let ids: Vec<String> = self
+            .missions
+            .values()
+            .filter(|m| f(m))
+            .map(|m| m.mission_id.clone())
+            .collect();
+        ids.iter()
+            .filter_map(|id| self.missions.remove(id))
+            .collect()
+    }
+}
+
+/// Seconds since 1970 for a log time `YYYY-MM-DDTHH:MM:SS...` (UTC).
+pub fn log_secs(ts: &str) -> Option<i64> {
+    let b = ts.as_bytes();
+    if b.len() < 19
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| ts.get(r)?.parse::<i64>().ok();
+    let (y, mo, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (h, mi, s) = (n(11..13)?, n(14..16)?, n(17..19)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 60 {
+        return None;
+    }
+    // Days from civil (Howard Hinnant's algorithm).
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3_600 + mi * 60 + s)
+}
+
+/// Minutes between two log times (`to` later), if both read.
+pub fn minutes_between(from: Option<&str>, to: Option<&str>) -> Option<i64> {
+    Some((log_secs(to?)? - log_secs(from?)?) / 60)
 }

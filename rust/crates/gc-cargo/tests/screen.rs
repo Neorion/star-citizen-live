@@ -160,3 +160,92 @@ fn a_live_position_marks_the_stop_you_are_at() {
     assert!(has(&h, "You are here"));
     assert!(has(&h, "Location from game telemetry (test)."));
 }
+
+fn plan_prefs() -> Prefs {
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_VIEW, serde_json::json!("plan"));
+    prefs
+}
+
+#[test]
+fn a_quiet_log_with_open_contracts_shows_a_banner_and_resync() {
+    let board = CargoHandle::in_memory();
+    let Some(then) = std::time::Instant::now().checked_sub(gc_cargo::QUIET_LOG * 2) else {
+        return; // the machine has been up for less than 20 minutes
+    };
+    board.apply_from(&lines(), gc_cargo::Source::Live, then);
+    let mut h = harness(board.clone());
+    assert!(has(&h, "No new lines from Game.log for 20 min"));
+    h.get_by_label("Resync now").click();
+    h.run();
+    assert!(matches!(
+        h.state().env.actions.last(),
+        Some(gc_screen::Action::Replay(name)) if name == "cargo"
+    ));
+    // Fresh lines: no banner.
+    board.apply_lines(&lines()[2..3]);
+    h.run();
+    assert!(!has(&h, "No new lines from Game.log"));
+}
+
+#[test]
+fn the_toolbar_resync_asks_for_a_replay() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    let mut h = harness(board);
+    assert!(!has(&h, "No new lines from Game.log"));
+    h.get_by_label("Resync").click();
+    h.run();
+    assert!(matches!(
+        h.state().env.actions.last(),
+        Some(gc_screen::Action::Replay(name)) if name == "cargo"
+    ));
+    assert!(has(&h, "Resync started"));
+}
+
+#[test]
+fn mark_done_by_hand_then_undo() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    let mut h = harness_with(board.clone(), plan_prefs());
+    h.query_all_by_label("Fix by hand").next().unwrap().click();
+    h.run();
+    h.get_by_label("Mark done").click();
+    h.run();
+    assert!(has(&h, "completed, set by you"));
+    assert!(has(&h, "A later end line in the log still wins"));
+    assert!(board.board().missions[M1].manual.is_some());
+    h.get_by_label("Undo mark").click();
+    h.run();
+    assert!(board.board().missions[M1].manual.is_none());
+    assert!(has(&h, "Undid mark."));
+}
+
+#[test]
+fn remove_then_restore() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    let mut h = harness_with(board.clone(), plan_prefs());
+    h.query_all_by_label("Fix by hand").next().unwrap().click();
+    h.run();
+    h.get_by_label("Remove").click();
+    h.run();
+    assert!(has(&h, "Removed (1)"));
+    assert_eq!(board.board().removed.len(), 1);
+    h.get_by_label("Restore").click();
+    h.run();
+    assert!(board.board().removed.is_empty());
+    assert!(!has(&h, "Removed (1)"));
+}
+
+#[test]
+fn fly_marks_a_stop_delivered_by_hand() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    let mut h = harness(board.clone());
+    h.get_by_label("Mark delivered here").click();
+    h.run();
+    assert!(board.board().missions[M1].outcome().is_some());
+    assert!(has(&h, "Undo puts them back"));
+    assert!(has(&h, "Undo mark delivered"));
+}

@@ -6,7 +6,7 @@
 //! Inferred, not optimal: the log has no distances, so this is a sensible
 //! grouping, not a shortest path.
 
-use crate::board::{Board, Outcome};
+use crate::board::{self, Board, Outcome};
 use crate::places;
 
 /// One drop-off leg.
@@ -24,6 +24,10 @@ pub struct Leg {
     /// Accepted, but no cargo picked up yet.
     pub awaiting: bool,
     pub carried_over: bool,
+    /// The parcel's objective id (empty for an awaiting leg).
+    pub drop_key: String,
+    /// Known only from a marker line: no title or cargo in the log yet.
+    pub details_unknown: bool,
 }
 
 /// One pickup and its drop-offs.
@@ -57,6 +61,8 @@ pub struct Route {
     pub total_scu: u32,
     pub carried_over: usize,
     pub awaiting: usize,
+    /// Contracts known only from a marker line.
+    pub details_unknown: usize,
 }
 
 impl Route {
@@ -113,7 +119,12 @@ pub fn build(board: &Board, ship_scu: Option<u32>) -> Route {
             scu: None,
             awaiting: false,
             carried_over: carried,
+            drop_key: String::new(),
+            details_unknown: !m.details_known(),
         };
+        if !m.details_known() {
+            r.details_unknown += 1;
+        }
         let open: Vec<_> = m.parcels.values().filter(|p| p.remaining() > 0).collect();
         if open.is_empty() {
             r.awaiting += 1;
@@ -136,6 +147,7 @@ pub fn build(board: &Board, ship_scu: Option<u32>) -> Route {
             hub.legs.push(Leg {
                 dropoff,
                 body,
+                drop_key: p.drop_key.clone(),
                 commodity: Some(p.commodity.clone()),
                 scu: Some(p.remaining()),
                 ..base.clone()
@@ -182,10 +194,30 @@ pub fn build(board: &Board, ship_scu: Option<u32>) -> Route {
             r.carried_over
         ));
     }
-    if r.awaiting > 0 {
+    if r.details_unknown > 0 {
+        r.notes.push(format!(
+            "{} active hauling contract(s) found from mission markers, but their accept line is not in this log (the app started mid-run, or the log was replaced). Details fill in from the next cargo line.",
+            r.details_unknown
+        ));
+    }
+    let d = board.diagnostics;
+    if d.unreadable > 0 {
+        r.notes.push(format!(
+            "{} cargo line(s) could not be read this launch; a game update may have changed them. Check the contract manager in game, and use Mark delivered or Mark done if a card is stuck.",
+            d.unreadable
+        ));
+    }
+    if d.backwards > 0 {
+        r.notes.push(format!(
+            "{} older progress line(s) arrived after newer ones and were ignored.",
+            d.backwards
+        ));
+    }
+    let awaiting_known = r.awaiting.saturating_sub(r.details_unknown);
+    if awaiting_known > 0 {
         r.notes.push(format!(
             "{} contract(s) accepted with no cargo line yet. The cargo shows once you pick it up in game.",
-            r.awaiting
+            awaiting_known
         ));
     }
     let no_pickup: usize = hubs
@@ -256,6 +288,29 @@ pub struct Card {
     pub scu_total: u32,
     pub outcome: Option<Outcome>,
     pub carried_over: bool,
+    /// The outcome or a delivery was set by hand.
+    pub set_by_you: bool,
+    /// Marked done or abandoned by hand (and not ended by the log).
+    pub hand_mark: bool,
+    /// The log ended it (hand marks then no longer apply).
+    pub ended_in_log: bool,
+    /// False when known only from a marker line.
+    pub details_known: bool,
+    /// Minutes (log time) since the last line naming it, against the
+    /// newest line the board read.
+    pub quiet_minutes: Option<i64>,
+    /// Open parcels: (mission id, drop key), for Mark delivered.
+    pub open_parcels: Vec<(String, String)>,
+}
+
+impl Card {
+    /// Open and silent long enough to be worth checking in game.
+    pub fn check_in_game(&self) -> bool {
+        self.outcome.is_none()
+            && self
+                .quiet_minutes
+                .is_some_and(|q| q >= crate::QUIET_CARD_MINUTES)
+    }
 }
 
 /// Every contract as a card, by stage, then planet of first drop-off.
@@ -306,6 +361,20 @@ pub fn cards(board: &Board) -> Vec<Card> {
                 scu_total: total,
                 outcome,
                 carried_over: board.carried_over(m),
+                set_by_you: m.set_by_hand(),
+                hand_mark: m.ended.is_none() && m.manual.is_some(),
+                ended_in_log: m.ended.is_some(),
+                details_known: m.details_known(),
+                quiet_minutes: board::minutes_between(
+                    m.last_seen.as_deref(),
+                    board.latest.as_deref(),
+                ),
+                open_parcels: m
+                    .parcels
+                    .values()
+                    .filter(|p| p.remaining() > 0)
+                    .map(|p| (m.mission_id.clone(), p.drop_key.clone()))
+                    .collect(),
             }
         })
         .collect();
@@ -335,6 +404,10 @@ pub struct Stop {
     pub items: Vec<String>,
     /// SCU to load or unload here, where known.
     pub scu: u32,
+    /// The game's tracked objective names this place.
+    pub tracked: bool,
+    /// Parcels to unload here: (mission id, drop key).
+    pub parcels: Vec<(String, String)>,
 }
 
 /// Where the player is, from a live source. Nothing fills it yet: the
@@ -365,6 +438,11 @@ impl Position {
 /// loaded, then its drop-offs (one stop per place). Unnamed places are left
 /// out (the route view shows them).
 pub fn stops(r: &Route) -> Vec<Stop> {
+    stops_tracked(r, None)
+}
+
+/// [`stops`], marking the stop the game's tracked objective names.
+pub fn stops_tracked(r: &Route, tracked: Option<&str>) -> Vec<Stop> {
     let mut out: Vec<Stop> = Vec::new();
     for h in r.hubs.iter().filter(|h| !h.carried_over) {
         let waiting: Vec<&Leg> = h.legs.iter().filter(|l| l.awaiting).collect();
@@ -375,6 +453,8 @@ pub fn stops(r: &Route) -> Vec<Stop> {
                 body: h.body.clone(),
                 items: waiting.iter().map(|l| l.contract_type.clone()).collect(),
                 scu: 0,
+                tracked: false,
+                parcels: Vec::new(),
             });
         }
         for l in &h.legs {
@@ -383,6 +463,8 @@ pub fn stops(r: &Route) -> Vec<Stop> {
                 (Some(s), Some(c)) => format!("{s} SCU {c}"),
                 _ => format!("{} (cargo not loaded yet)", l.contract_type),
             };
+            let parcel =
+                (!l.drop_key.is_empty()).then(|| (l.mission_id.clone(), l.drop_key.clone()));
             match out
                 .iter_mut()
                 .find(|s| s.kind == StopKind::Dropoff && &s.place == place)
@@ -390,6 +472,7 @@ pub fn stops(r: &Route) -> Vec<Stop> {
                 Some(s) => {
                     s.items.push(item);
                     s.scu += l.scu.unwrap_or(0);
+                    s.parcels.extend(parcel);
                 }
                 None => out.push(Stop {
                     kind: StopKind::Dropoff,
@@ -397,20 +480,30 @@ pub fn stops(r: &Route) -> Vec<Stop> {
                     body: l.body.clone(),
                     items: vec![item],
                     scu: l.scu.unwrap_or(0),
+                    tracked: false,
+                    parcels: parcel.into_iter().collect(),
                 }),
             }
+        }
+    }
+    if let Some(t) = tracked.map(str::to_lowercase).filter(|t| !t.is_empty()) {
+        for s in out.iter_mut().filter(|s| s.kind == StopKind::Dropoff) {
+            let p = s.place.to_lowercase();
+            s.tracked = p == t || p.contains(&t) || t.contains(&p);
         }
     }
     out
 }
 
 /// The stop to show as "next": the one the player is at, if a position is
-/// known and matches, else the first.
+/// known and matches, else the one the game's tracked objective names (the
+/// player chose it in game), else the first.
 pub fn next_stop(stops: &[Stop], at: Option<&Position>) -> Option<usize> {
     if stops.is_empty() {
         return None;
     }
     at.and_then(|p| stops.iter().position(|s| p.at(&s.place)))
+        .or_else(|| stops.iter().position(|s| s.tracked))
         .or(Some(0))
 }
 

@@ -10,11 +10,14 @@
 //!   circuit; inferred, not shortest).
 //! - [`CargoScreen`]: the Cargo tab.
 //!
-//! Only the live `Game.log` feeds the board (the archive and replays are
-//! old launches, not hauls in hand). The board is saved to
-//! `data_dir/cargo/board.json` after each change, so a restart mid-run
-//! keeps it. Local only: nothing is shared over Fabric or sent anywhere;
-//! no handle, player id or path is kept.
+//! The live `Game.log` adds contracts; old logs and a Resync
+//! (`Action::Replay("cargo")`) only update contracts already on the board
+//! (see [`board`]). The board is saved to `data_dir/cargo/board.json`
+//! after each change, so a restart mid-run keeps it; a file that cannot be
+//! read is kept as `board.json.bad`, and a failed save is retried on the
+//! next change. [`CargoHandle::health`] says when the live log has gone
+//! quiet. Local only: nothing is shared over Fabric or sent anywhere; no
+//! handle, player id or path is kept.
 
 pub mod board;
 pub mod parse;
@@ -22,13 +25,14 @@ pub mod places;
 pub mod route;
 mod ui;
 
-pub use board::Board;
+pub use board::{Board, Manual, Mission, Source};
 pub use ui::{CargoScreen, View, PREF_SHIP_SCU, PREF_VIEW};
 
 use gc_core::{LineObserver, ObservedBatch, Observers};
 use gc_screen::Registry;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 /// The observer's name.
 pub const OBSERVER: &str = "cargo";
@@ -38,6 +42,64 @@ pub const FOLDER: &str = "cargo";
 pub const FILE_NAME: &str = "board.json";
 /// Tab order: after Mining (55), the other hauling-and-trade tool.
 pub const CARGO_TAB_ORDER: i32 = 57;
+/// Open contracts and no live log line for this long: say so.
+pub const QUIET_LOG: Duration = Duration::from_secs(10 * 60);
+/// An open contract with no line for this many minutes (log time) gets a
+/// "check in game" tag.
+pub const QUIET_CARD_MINUTES: i64 = 30;
+/// Hand edits that can be undone.
+const UNDO_DEPTH: usize = 20;
+
+/// One hand edit, kept so it can be undone.
+#[derive(Debug, Clone)]
+enum Edit {
+    Mark {
+        id: String,
+        prev: Option<Manual>,
+    },
+    Parcels {
+        keys: Vec<(String, String)>,
+    },
+    Took {
+        missions: Vec<Mission>,
+        removed: bool,
+    },
+    Restored {
+        id: String,
+    },
+}
+
+impl Edit {
+    fn label(&self) -> &'static str {
+        match self {
+            Edit::Mark { .. } => "mark",
+            Edit::Parcels { .. } => "mark delivered",
+            Edit::Took { removed: true, .. } => "remove",
+            Edit::Took { removed: false, .. } => "clear",
+            Edit::Restored { .. } => "restore",
+        }
+    }
+}
+
+/// How well the board is keeping up with the game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Health {
+    /// Contracts not finished.
+    pub open: usize,
+    /// Time since the last live log line (or since the app started, if none).
+    pub quiet: Duration,
+    /// True once any live line arrived this run.
+    pub heard_live: bool,
+    /// A Resync is running.
+    pub resyncing: bool,
+}
+
+impl Health {
+    /// Open contracts and a silent live log.
+    pub fn log_quiet(&self) -> bool {
+        self.open > 0 && !self.resyncing && self.quiet >= QUIET_LOG
+    }
+}
 
 type Repaint = Box<dyn Fn() + Send + Sync>;
 
@@ -46,7 +108,14 @@ struct State {
     position: Option<route::Position>,
     file: Option<PathBuf>,
     version: u64,
+    /// The last save failed (cleared by the next good save).
     error: Option<String>,
+    /// Said once at open: the saved file could not be read.
+    load_note: Option<String>,
+    undo: Vec<Edit>,
+    started: Instant,
+    last_live: Option<Instant>,
+    resyncing: bool,
     repaint: Option<Repaint>,
 }
 
@@ -54,10 +123,23 @@ impl State {
     fn changed(&mut self) {
         self.version += 1;
         if let Some(file) = &self.file {
-            self.error = save(file, &self.board).err().map(|e| e.to_string());
+            self.error = save(file, &self.board)
+                .err()
+                .map(|e| format!("could not save the cargo board ({e}); it is kept in memory and saved again on the next change"));
         }
+        self.wake();
+    }
+
+    fn wake(&self) {
         if let Some(f) = &self.repaint {
             f();
+        }
+    }
+
+    fn push(&mut self, e: Edit) {
+        self.undo.push(e);
+        if self.undo.len() > UNDO_DEPTH {
+            self.undo.remove(0);
         }
     }
 }
@@ -78,10 +160,16 @@ fn load(file: &Path) -> (Board, Option<String>) {
     match std::fs::read(file) {
         Ok(bytes) => match serde_json::from_slice::<Board>(&bytes) {
             Ok(b) => (b, None),
-            Err(e) => (
-                Board::default(),
-                Some(format!("board file unreadable, started empty: {e}")),
-            ),
+            Err(e) => {
+                let bad = file.with_extension("json.bad");
+                let kept = std::fs::rename(file, &bad).is_ok();
+                let note = if kept {
+                    format!("The saved cargo board was unreadable ({e}); it is kept as board.json.bad and a new board started.")
+                } else {
+                    format!("The saved cargo board was unreadable ({e}); a new board started.")
+                };
+                (Board::default(), Some(note))
+            }
         },
         Err(_) => (Board::default(), None),
     }
@@ -118,7 +206,12 @@ impl CargoHandle {
                 position: None,
                 file,
                 version: 0,
-                error,
+                error: None,
+                load_note: error,
+                undo: Vec::new(),
+                started: Instant::now(),
+                last_live: None,
+                resyncing: false,
                 repaint: None,
             })),
         }
@@ -166,17 +259,36 @@ impl CargoHandle {
         }
     }
 
-    /// The last storage problem, if any.
+    /// The storage problem to show, if any: a failed save, else the note
+    /// from opening an unreadable file.
     pub fn last_error(&self) -> Option<String> {
-        self.lock().error.clone()
+        let st = self.lock();
+        st.error.clone().or_else(|| st.load_note.clone())
+    }
+
+    /// Hides the note from opening an unreadable file.
+    pub fn dismiss_note(&self) {
+        let mut st = self.lock();
+        if st.load_note.take().is_some() {
+            st.version += 1;
+            st.wake();
+        }
     }
 
     /// Applies lines as if read from the live log (tests and tools).
     pub fn apply_lines(&self, lines: &[gc_model::ParsedLine]) -> bool {
+        self.apply_from(lines, Source::Live, Instant::now())
+    }
+
+    /// Applies lines from `src`; `now` is when they arrived.
+    pub fn apply_from(&self, lines: &[gc_model::ParsedLine], src: Source, now: Instant) -> bool {
         let mut st = self.lock();
+        if src == Source::Live {
+            st.last_live = Some(now);
+        }
         let mut changed = false;
         for l in lines {
-            changed |= st.board.apply(l);
+            changed |= st.board.apply_from(l, src);
         }
         if changed {
             st.changed();
@@ -184,25 +296,166 @@ impl CargoHandle {
         changed
     }
 
+    /// How well the board keeps up, at `now`.
+    pub fn health(&self, now: Instant) -> Health {
+        let st = self.lock();
+        let since = st.last_live.unwrap_or(st.started);
+        Health {
+            open: st
+                .board
+                .missions
+                .values()
+                .filter(|m| m.outcome().is_none())
+                .count(),
+            quiet: now.saturating_duration_since(since),
+            heard_live: st.last_live.is_some(),
+            resyncing: st.resyncing,
+        }
+    }
+
     pub fn clear_carried_over(&self) -> usize {
-        self.edit(Board::clear_carried_over)
+        self.take(Board::clear_carried_over)
     }
 
     pub fn clear_finished(&self) -> usize {
-        self.edit(Board::clear_finished)
+        self.take(Board::clear_finished)
     }
 
-    fn edit(&self, f: impl FnOnce(&mut Board) -> usize) -> usize {
+    fn take(&self, f: impl FnOnce(&mut Board) -> Vec<Mission>) -> usize {
         let mut st = self.lock();
-        let n = f(&mut st.board);
+        let missions = f(&mut st.board);
+        let n = missions.len();
         if n > 0 {
+            st.push(Edit::Took {
+                missions,
+                removed: false,
+            });
             st.changed();
         }
         n
     }
+
+    /// Marks a contract done or abandoned by hand (`None` clears the mark).
+    pub fn mark(&self, id: &str, how: Option<Manual>) -> bool {
+        let mut st = self.lock();
+        let Some(m) = st.board.missions.get_mut(id) else {
+            return false;
+        };
+        if m.manual == how {
+            return false;
+        }
+        let prev = std::mem::replace(&mut m.manual, how);
+        st.push(Edit::Mark {
+            id: id.to_string(),
+            prev,
+        });
+        st.changed();
+        true
+    }
+
+    /// Marks parcels (mission id, drop key) delivered by hand.
+    pub fn mark_delivered(&self, keys: &[(String, String)]) -> usize {
+        let mut st = self.lock();
+        let mut done = Vec::new();
+        for (id, key) in keys {
+            if let Some(p) = st
+                .board
+                .missions
+                .get_mut(id)
+                .and_then(|m| m.parcels.get_mut(key))
+            {
+                if !p.hand_delivered && p.remaining() > 0 {
+                    p.hand_delivered = true;
+                    done.push((id.clone(), key.clone()));
+                }
+            }
+        }
+        let n = done.len();
+        if n > 0 {
+            st.push(Edit::Parcels { keys: done });
+            st.changed();
+        }
+        n
+    }
+
+    /// Removes a contract; later log lines for it are ignored until it is
+    /// restored.
+    pub fn remove(&self, id: &str) -> bool {
+        let mut st = self.lock();
+        let Some(m) = st.board.missions.remove(id) else {
+            return false;
+        };
+        st.board.removed.insert(id.to_string(), m.clone());
+        st.push(Edit::Took {
+            missions: vec![m],
+            removed: true,
+        });
+        st.changed();
+        true
+    }
+
+    /// Puts a removed contract back.
+    pub fn restore(&self, id: &str) -> bool {
+        let mut st = self.lock();
+        let Some(m) = st.board.removed.remove(id) else {
+            return false;
+        };
+        st.board.missions.insert(id.to_string(), m);
+        st.push(Edit::Restored { id: id.to_string() });
+        st.changed();
+        true
+    }
+
+    /// What Undo would undo ("mark", "remove", ...), if anything.
+    pub fn undo_label(&self) -> Option<&'static str> {
+        self.lock().undo.last().map(Edit::label)
+    }
+
+    /// Undoes the last hand edit; returns what it undid.
+    pub fn undo(&self) -> Option<&'static str> {
+        let mut st = self.lock();
+        let e = st.undo.pop()?;
+        let label = e.label();
+        let b = &mut st.board;
+        match e {
+            Edit::Mark { id, prev } => {
+                if let Some(m) = b.missions.get_mut(&id) {
+                    m.manual = prev;
+                }
+            }
+            Edit::Parcels { keys } => {
+                for (id, key) in keys {
+                    if let Some(p) = b
+                        .missions
+                        .get_mut(&id)
+                        .and_then(|m| m.parcels.get_mut(&key))
+                    {
+                        p.hand_delivered = false;
+                    }
+                }
+            }
+            Edit::Took { missions, removed } => {
+                for m in missions {
+                    if removed {
+                        b.removed.remove(&m.mission_id);
+                    }
+                    // Lines read since then win over the old copy.
+                    b.missions.entry(m.mission_id.clone()).or_insert(m);
+                }
+            }
+            Edit::Restored { id } => {
+                if let Some(m) = b.missions.remove(&id) {
+                    b.removed.insert(id, m);
+                }
+            }
+        }
+        st.changed();
+        Some(label)
+    }
 }
 
-/// The `cargo` line observer: live `Game.log` lines only.
+/// The `cargo` line observer. Live lines add and update; old logs and
+/// replays (Resync) only update contracts already on the board.
 pub struct CargoObserver {
     h: CargoHandle,
 }
@@ -213,9 +466,26 @@ impl LineObserver for CargoObserver {
     }
 
     fn on_lines(&mut self, b: &ObservedBatch<'_>) {
-        if b.live && !b.replay {
-            self.h.apply_lines(b.lines);
-        }
+        let src = if b.live && !b.replay {
+            Source::Live
+        } else {
+            Source::Archive
+        };
+        self.h.apply_from(b.lines, src, Instant::now());
+    }
+
+    fn on_replay_start(&mut self) {
+        let mut st = self.h.lock();
+        st.resyncing = true;
+        st.version += 1;
+        st.wake();
+    }
+
+    fn on_replay_end(&mut self) {
+        let mut st = self.h.lock();
+        st.resyncing = false;
+        st.version += 1;
+        st.wake();
     }
 }
 
@@ -228,5 +498,7 @@ pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) -> 
     h
 }
 
+#[cfg(test)]
+mod sync_tests;
 #[cfg(test)]
 mod tests;

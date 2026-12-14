@@ -153,6 +153,30 @@ pub fn guid_of(key: &str) -> Option<String> {
     GUID.captures(key).map(|m| m[1].to_ascii_lowercase())
 }
 
+/// True for a line that looks like one of the three hauling lines; when
+/// [`line`] cannot read such a line, the game may have changed its format.
+pub fn looks_like_cargo(raw: &str) -> bool {
+    (raw.contains(NOTIFY_TAG) && (raw.contains("Contract Accepted:") || raw.contains("SCU of ")))
+        || (raw.contains(DROPOFF_TAG) && raw.contains("Dropoff created"))
+}
+
+static TRACKED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"Deliver (\d+)/(\d+) SCU of (.+?) to (.+?)\s*:?\s*$").expect("tracked pattern")
+});
+
+/// The game's active objective text, when it is a delivery: (have, need,
+/// commodity, place). The objective line carries no mission id, so it only
+/// marks a stop; it never changes progress.
+pub fn tracked_delivery(text: &str) -> Option<(u32, u32, String, String)> {
+    let m = TRACKED.captures(text.trim())?;
+    Some((
+        m[1].parse().ok()?,
+        m[2].parse().ok()?,
+        m[3].trim().to_string(),
+        m[4].trim().to_string(),
+    ))
+}
+
 /// True for a hauling contract title. Wider than the fork's `\bhaul`: it
 /// also takes "Linehaul" and courier titles.
 pub fn is_haul_title(title: &str) -> bool {

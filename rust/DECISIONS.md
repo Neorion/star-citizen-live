@@ -4,6 +4,43 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-14 Cargo board: keeping it in step with the game.** Neo: "Ensure
+  you bake in error and issue handling. There's nothing more annoying than
+  the game and app losing sync or not updating when a part of the mission
+  has been completed. Also check for active mission." Neo chose hand fixes
+  with undo. This supersedes "Plan cards move only from the log" and "only
+  the live `Game.log` feeds the board" below.
+  - Old logs and a Resync (`Action::Replay("cargo")`) now feed the board,
+    but only update contracts already on it: an end line closes one, a
+    delivery line moves it forward. They never add a contract or start a
+    session. A session played while the app was closed therefore still
+    closes its contracts.
+  - Progress only moves forward per drop-off; an older "0/7" after "4/7"
+    is ignored and counted. After the log's end line, later lines never
+    reopen a contract.
+  - Active missions: a mission marker line whose generator is hauling adds
+    the contract as "active, details not in the log yet" (app started
+    mid-run). Start, marker and objective lines naming a contract keep it
+    fresh (it stops being "carried over"). The game's tracked objective
+    (`UpdateActiveObjective`) marks its stop "tracked in game" and leads
+    the Fly view when no live position is known; it never changes progress
+    (the line has no mission id).
+  - Hand fixes: Mark delivered (one stop, or all of a contract), Mark done,
+    Mark abandoned, Remove, each labelled "set by you" and undoable (last
+    20, this run only). The log's end line beats a hand mark; a hand mark
+    beats log progress; a removed contract never comes back from log lines
+    until restored.
+  - Health: a banner when contracts are open and no live line came for 10
+    minutes; cards with no line for 30 minutes (log time) say "check in
+    game"; counts of unreadable cargo-looking lines warn of a game format
+    change (counts only, no text kept).
+  - Storage: an unreadable `board.json` is kept as `board.json.bad`; a
+    failed save keeps the board in memory, says so, and clears once a save
+    works. Board format 2; format 1 files load.
+  - Inferred, not verified: the marker, start, objective-state and tracked
+    objective shapes come from upstream's parser rules; none was checked
+    against a real hauling log in this repo.
+
 - **2026-12-14 Cargo board (phase 1 of the cargo route planner).** Neo chose
   three phases, screenshot reading on the PC only, no cloud. Choices in
   phase 1, each reversible:
