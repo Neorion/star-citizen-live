@@ -4,6 +4,44 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-16 Cargo Resync reads only the logs that can matter (H1).**
+  Neo asked for a quick Resync beside the full one. Built as he agreed:
+  - "Resync" reads today's log, then only saved logs whose file date is
+    after the oldest open contract's accept, less two days. A Resync only
+    updates contracts on the board, and a contract cannot be in a log
+    written before it was accepted. No open contract: today's log only.
+    An open contract with no readable time: every file.
+  - "Full resync" (More menu) reads every file, as before.
+  - In gc-core this is `LineObserver::replay_since_ms` (default: every
+    file); only the cargo board uses it.
+  - Why two days: the file date of a saved log is usually its last line's
+    time (median gap 0 s over 648 files) but was earlier in 8 files, by
+    0.5 to 14.8 hours (measured on Neo's PC; cause not known).
+  - Not a fixed "last 10 minutes": the game writes one file per launch,
+    and his contracts that day were an hour old when the board was wrong.
+- **2026-12-16 Marker positions identify a place (H3 check, read-only).**
+  Over 649 of Neo's logs: 1,569 hauling marker lines in 70 files, 473 of
+  them tied to a place name by a delivery line or a "from X" / "to X"
+  title (49 names). Verified:
+  - Every real place name had exactly one position (to 1 m) across all
+    sessions. No two real places shared a position; the closest two were
+    9.5 km apart (August Dunlow Spaceport and Orison).
+  - `zoneHostId` is not stable: one place appeared under up to 18 ids. It
+    changes between sessions. Do not key on it.
+  - The generic names "Stanton System" and "Pyro System" each covered
+    several positions, and 12 of those positions matched a real place
+    seen elsewhere (for example Seraphim Station, Checkmate, Starlight
+    Service Station). So a learned position table also fixes the generic
+    names. "Ruin Station" and "Ruin Station above Pyro VI" are one place.
+  - Limit: positions are measured from the marker's own zone (a planet or
+    a station's surroundings), not from one origin: Ruin Station reads 448
+    km from its origin, Stanton Gateway 43 km. So the numbers give place
+    identity, and distance only between places of one zone. Distances
+    between zones need another source (inferred from the magnitudes).
+  - So H2 (board by location) can key places on position and learn names
+    locally; H6 (route search) still needs a distance table or a rule
+    such as "same zone first".
+
 - **2026-12-16 Cargo Resync reads today's log first and shows progress.**
   Neo's Resync took about three minutes to fix a board that only needed
   today's log, because a replay read all 1,649 old files first. Now:

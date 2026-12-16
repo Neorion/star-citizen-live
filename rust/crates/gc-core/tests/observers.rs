@@ -22,6 +22,7 @@ struct Tally {
     replay_order: Vec<bool>,
     progress: Vec<(usize, usize)>,
     live_first: bool,
+    since_ms: Option<f64>,
 }
 
 struct Counter(Arc<Mutex<Tally>>);
@@ -53,6 +54,9 @@ impl LineObserver for Counter {
     }
     fn replay_live_first(&self) -> bool {
         self.0.lock().unwrap().live_first
+    }
+    fn replay_since_ms(&self) -> Option<f64> {
+        self.0.lock().unwrap().since_ms
     }
     fn on_replay_progress(&mut self, done: usize, total: usize) {
         self.0.lock().unwrap().progress.push((done, total));
@@ -149,6 +153,30 @@ fn observers_get_each_line_once_and_replay_feeds_them_again() {
     assert_eq!(t.replayed, stored);
     assert_eq!(t.progress, [(0, 2), (1, 2), (2, 2)]);
     t.live_first = false;
+    t.replay_done = 1;
+    let both = t.replayed;
+    // A time after every archive file: only the live log is read.
+    t.since_ms = Some(f64::MAX);
+    drop(t);
+    assert!(core.replay("counter"));
+    wait_for("live-only replay to finish", || {
+        tally.lock().unwrap().replay_done == 2
+    });
+    let mut t = tally.lock().unwrap();
+    assert_eq!(t.replay_order, [true], "live only");
+    assert!(t.replayed > 0 && t.replayed < both);
+    assert_eq!(t.progress, [(0, 1), (1, 1)]);
+    // A time before every file: all of them again.
+    t.since_ms = Some(0.0);
+    t.replay_done = 1;
+    drop(t);
+    assert!(core.replay("counter"));
+    wait_for("since-zero replay to finish", || {
+        tally.lock().unwrap().replay_done == 2
+    });
+    let mut t = tally.lock().unwrap();
+    assert_eq!(t.replayed, both);
+    t.since_ms = None;
     t.replay_done = 1;
     drop(t);
 

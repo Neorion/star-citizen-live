@@ -49,6 +49,13 @@ pub trait LineObserver: Send {
     fn replay_live_first(&self) -> bool {
         false
     }
+    /// Asked once at the start of a replay. `Some(ms)`: skip archive files
+    /// last written before that time (milliseconds since 1970, UTC); the
+    /// live log is always read. For a module that only needs lines from a
+    /// known time on. `None` (the default): every file.
+    fn replay_since_ms(&self) -> Option<f64> {
+        None
+    }
     /// During a replay: `done` of `total` log files are read. Called once
     /// with `done` 0 right after `on_replay_start`, then after each file.
     fn on_replay_progress(&mut self, _done: usize, _total: usize) {}

@@ -210,6 +210,22 @@ fn the_toolbar_resync_asks_for_a_replay() {
 }
 
 #[test]
+fn full_resync_is_in_the_more_menu() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    let mut h = harness(board);
+    h.get_by_label("More").click();
+    h.run();
+    h.get_by_label("Full resync").click();
+    h.run();
+    assert!(matches!(
+        h.state().env.actions.last(),
+        Some(gc_screen::Action::Replay(name)) if name == "cargo"
+    ));
+    assert!(has(&h, "Full resync started"));
+}
+
+#[test]
 fn a_running_resync_shows_how_far_it_is() {
     use gc_core::LineObserver;
     let board = CargoHandle::in_memory();
@@ -222,7 +238,7 @@ fn a_running_resync_shows_how_far_it_is() {
     assert!(has(&h, "reading today's log first"));
     o.on_replay_progress(10, 40);
     h.run();
-    assert!(has(&h, "Older logs: 10 of 40 files"));
+    assert!(has(&h, "Log files: 10 of 40"));
     o.on_replay_end();
     h.run();
     assert!(!has(&h, "Resync running"));

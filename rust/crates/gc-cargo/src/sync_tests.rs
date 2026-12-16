@@ -935,3 +935,45 @@ fn the_observer_reports_resync_progress() {
     assert!(!h.health(now).resyncing);
     assert_eq!(h.health(now).resync_files, None);
 }
+
+// Resync reads only the logs that can matter (H1, 2026-12-16).
+
+#[test]
+fn a_resync_skips_logs_older_than_the_oldest_open_contract() {
+    use gc_core::LineObserver;
+    let h = CargoHandle::in_memory();
+    let mut o = h.observer();
+    // Nothing open: today's log only.
+    assert_eq!(o.replay_since_ms(), Some(f64::MAX));
+    // Two open contracts: back to the older accept, less the margin.
+    h.apply_lines(&hauling());
+    h.apply_lines(&[accept(
+        "2026-06-28T19:00:00.000Z",
+        M2,
+        "Junior | Small Haul | from X",
+    )]);
+    let accept_ms = crate::board::log_ms("2026-06-28T18:01:00.000Z").unwrap();
+    assert_eq!(accept_ms, 1_782_669_660_000.0);
+    let margin = crate::RESYNC_MARGIN.as_secs_f64() * 1000.0;
+    assert_eq!(o.replay_since_ms(), Some(accept_ms - margin));
+    // Once the older one is finished, only the newer one counts.
+    h.apply_lines(&[end("2026-06-28T19:30:00.000Z", M1, "Complete")]);
+    let newer = crate::board::log_ms("2026-06-28T19:00:00.000Z").unwrap();
+    assert_eq!(o.replay_since_ms(), Some(newer - margin));
+    // "Full resync" reads everything, once.
+    h.full_resync_next();
+    assert_eq!(o.replay_since_ms(), None);
+    o.on_replay_start();
+    o.on_replay_end();
+    assert_eq!(o.replay_since_ms(), Some(newer - margin));
+}
+
+#[test]
+fn an_open_contract_with_no_time_makes_the_resync_read_everything() {
+    let mut b = live(&hauling());
+    use crate::board::OldestOpen;
+    assert!(matches!(b.oldest_open(), OldestOpen::At(_)));
+    b.missions.get_mut(M1).unwrap().first_seen = None;
+    assert_eq!(b.oldest_open(), OldestOpen::Unknown);
+    assert_eq!(Board::default().oldest_open(), OldestOpen::NoneOpen);
+}

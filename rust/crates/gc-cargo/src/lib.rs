@@ -44,6 +44,11 @@ pub const FILE_NAME: &str = "board.json";
 pub const CARGO_TAB_ORDER: i32 = 57;
 /// Open contracts and no live log line for this long: say so.
 pub const QUIET_LOG: Duration = Duration::from_secs(10 * 60);
+
+/// How far before the oldest open contract a Resync still reads old logs.
+/// A saved log's file date can be earlier than its last line: 8 of 648 on
+/// Neo's PC, by up to 14.8 hours (measured 2026-12-16), so two days.
+pub const RESYNC_MARGIN: Duration = Duration::from_secs(48 * 60 * 60);
 /// An open contract with no line for this many minutes (log time) gets a
 /// "check in game" tag.
 pub const QUIET_CARD_MINUTES: i64 = 30;
@@ -119,6 +124,8 @@ struct State {
     last_live: Option<Instant>,
     resyncing: bool,
     resync_files: Option<(usize, usize)>,
+    /// The next Resync reads every log file (cleared when it ends).
+    full_resync: bool,
     repaint: Option<Repaint>,
 }
 
@@ -216,6 +223,7 @@ impl CargoHandle {
                 last_live: None,
                 resyncing: false,
                 resync_files: None,
+                full_resync: false,
                 repaint: None,
             })),
         }
@@ -411,6 +419,12 @@ impl CargoHandle {
         true
     }
 
+    /// Makes the next Resync read every log file, not only those since the
+    /// oldest open contract.
+    pub fn full_resync_next(&self) {
+        self.lock().full_resync = true;
+    }
+
     /// What Undo would undo ("mark", "remove", ...), if anything.
     pub fn undo_label(&self) -> Option<&'static str> {
         self.lock().undo.last().map(Edit::label)
@@ -491,8 +505,25 @@ impl LineObserver for CargoObserver {
         let mut st = self.h.lock();
         st.resyncing = false;
         st.resync_files = None;
+        st.full_resync = false;
         st.version += 1;
         st.wake();
+    }
+
+    /// A Resync only updates contracts on the board, and a contract cannot
+    /// be in a log last written before it was accepted: skip those files.
+    /// With no open contract only today's log is read. "Full resync" and
+    /// an open contract with no readable time read everything.
+    fn replay_since_ms(&self) -> Option<f64> {
+        let st = self.h.lock();
+        if st.full_resync {
+            return None;
+        }
+        match st.board.oldest_open() {
+            board::OldestOpen::At(t) => Some(t - RESYNC_MARGIN.as_secs_f64() * 1000.0),
+            board::OldestOpen::NoneOpen => Some(f64::MAX),
+            board::OldestOpen::Unknown => None,
+        }
     }
 
     /// The board only moves forward and only for contracts it knows, so it

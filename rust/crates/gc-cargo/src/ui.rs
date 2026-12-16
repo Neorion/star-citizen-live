@@ -183,7 +183,7 @@ impl CargoScreen {
                     } else {
                         format!(
                             "Resync running: today's log is read, the board is up to date for this \
-                             launch. Older logs: {done} of {total} files."
+                             launch. Log files: {done} of {total}."
                         )
                     };
                     sub(ui, what);
@@ -255,12 +255,26 @@ impl CargoScreen {
                 self.message = Some(format!("Cleared {n} finished contract(s)."));
             }
             let resync = ghost_button(ui, "Resync").on_hover_text(
-                "Re-read the game logs to catch contracts that ended or moved while the app was not watching.",
+                "Re-read today's log, and older logs back to your oldest open contract, to catch \
+                 contracts that ended or moved while the app was not watching.",
             );
             if resync.clicked() {
                 cx.actions.push(Action::Replay(OBSERVER.into()));
-                self.message = Some("Resync started: re-reading the game logs.".into());
+                self.message = Some(
+                    "Resync started: reading the logs since your oldest open contract.".into(),
+                );
             }
+            ui.menu_button(RichText::new("More").size(12.0), |ui| {
+                let full = ui.button("Full resync").on_hover_text(
+                    "Re-read every saved game log. Slow; use it if the board still looks wrong after a Resync.",
+                );
+                if full.clicked() {
+                    self.h.full_resync_next();
+                    cx.actions.push(Action::Replay(OBSERVER.into()));
+                    self.message =
+                        Some("Full resync started: re-reading every saved game log.".into());
+                }
+            });
             if let Some(what) = self.undo {
                 if secondary_button(ui, &format!("Undo {what}")).clicked() {
                     if let Some(w) = self.h.undo() {

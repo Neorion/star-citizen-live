@@ -321,7 +321,33 @@ fn lower(id: Option<&str>) -> Option<String> {
         .filter(|s| !s.is_empty() && s != parse::ZERO_GUID)
 }
 
+/// What [`Board::oldest_open`] found.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OldestOpen {
+    /// No open contract.
+    NoneOpen,
+    /// Milliseconds since 1970 (UTC).
+    At(f64),
+    /// An open contract has no readable time, so no cut-off is safe.
+    Unknown,
+}
+
 impl Board {
+    /// When the oldest open contract was first seen.
+    pub fn oldest_open(&self) -> OldestOpen {
+        let mut oldest = OldestOpen::NoneOpen;
+        for m in self.missions.values().filter(|m| m.outcome().is_none()) {
+            let Some(t) = m.first_seen.as_deref().and_then(log_ms) else {
+                return OldestOpen::Unknown;
+            };
+            oldest = match oldest {
+                OldestOpen::At(o) => OldestOpen::At(o.min(t)),
+                _ => OldestOpen::At(t),
+            };
+        }
+        oldest
+    }
+
     /// True when the mission was not seen in the current session.
     pub fn carried_over(&self, m: &Mission) -> bool {
         self.session > 0 && m.session < self.session
@@ -759,6 +785,11 @@ pub fn log_secs(ts: &str) -> Option<i64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     Some(days * 86_400 + h * 3_600 + mi * 60 + s)
+}
+
+/// A log time as milliseconds since 1970 (UTC), if it reads.
+pub fn log_ms(ts: &str) -> Option<f64> {
+    log_secs(ts).map(|s| s as f64 * 1000.0)
 }
 
 /// Minutes between two log times (`to` later), if both read.

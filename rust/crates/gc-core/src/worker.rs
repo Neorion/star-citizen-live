@@ -1158,7 +1158,9 @@ fn find_rotated(dir: &Path, prev: &LiveIdent, consumed: u64) -> Option<PathBuf> 
 /// Feed one observer every known log file again (see [`crate::Core::replay`]).
 /// Archive files first (oldest first, as discovery lists them), then the
 /// live log up to its last complete line; the live log comes first for an
-/// observer that asks ([`crate::LineObserver::replay_live_first`]). Tells
+/// observer that asks ([`crate::LineObserver::replay_live_first`]), and
+/// archive files written before
+/// [`crate::LineObserver::replay_since_ms`] are skipped. Tells
 /// the observer how many files are read as it goes. Stops early on
 /// shutdown.
 pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::Found) {
@@ -1183,11 +1185,22 @@ pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::Found) {
         }
     };
     let mut live_first = false;
+    let mut since = None;
     if off(obs.call(|g| {
         g.on_replay_start();
         live_first = g.replay_live_first();
+        since = g.replay_since_ms();
     })) {
         return;
+    }
+    if let Some(since) = since {
+        // A file whose date cannot be read is kept.
+        files.retain(|(p, _, role)| {
+            *role == LogRole::Live
+                || std::fs::metadata(p)
+                    .and_then(|m| m.modified())
+                    .map_or(true, |t| crate::time::ms_of(t) >= since)
+        });
     }
     if live_first && files.last().is_some_and(|f| f.2 == LogRole::Live) {
         files.rotate_right(1);
