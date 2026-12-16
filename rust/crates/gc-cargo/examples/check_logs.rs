@@ -68,6 +68,17 @@ struct Tally {
     tracked: u64,
     tracked_delivery: u64,
     tracked_other: BTreeMap<String, u64>,
+    tracked_placeholder: u64,
+    /// Objective-state lines by "pickup|dropoff STATE".
+    objective: BTreeMap<String, u64>,
+    /// (mission id, drop-off id) pairs a Deliver line named.
+    parcels: BTreeSet<(String, String)>,
+    /// Parcels whose Deliver line ever reached the full amount.
+    parcels_full: BTreeSet<(String, String)>,
+    /// (mission id, drop-off id) pairs the game completed.
+    completed: BTreeSet<(String, String)>,
+    /// Drop-off guid -> missions using it.
+    guid_missions: BTreeMap<String, BTreeSet<String>>,
 }
 
 fn main() {
@@ -117,7 +128,9 @@ fn main() {
                 "mission:objective" => {
                     t.tracked += 1;
                     let text = l.str_field("text").unwrap_or("");
-                    if parse::tracked_delivery(text).is_some() {
+                    if text.trim() == parse::NO_OBJECTIVE_TEXT {
+                        t.tracked_placeholder += 1;
+                    } else if parse::tracked_delivery(text).is_some() {
                         t.tracked_delivery += 1;
                     } else if text.to_ascii_lowercase().contains("scu")
                         || text.to_ascii_lowercase().contains("deliver")
@@ -134,7 +147,30 @@ fn main() {
                 }
                 Some(Line::Deliver(d)) => {
                     t.deliver += 1;
+                    let k = (d.mission_id.clone(), d.drop_key.clone());
+                    if d.scu_need > 0 && d.scu_have >= d.scu_need {
+                        t.parcels_full.insert(k.clone());
+                    }
+                    t.parcels.insert(k);
+                    if let Some(g) = parse::guid_of(&d.drop_key) {
+                        t.guid_missions
+                            .entry(g)
+                            .or_default()
+                            .insert(d.mission_id.clone());
+                    }
                     t.cargo_ids.insert(d.mission_id);
+                }
+                Some(Line::Objective(o)) => {
+                    let side = match o.side {
+                        parse::Side::Pickup => "pickup",
+                        parse::Side::Dropoff => "dropoff",
+                    };
+                    *t.objective
+                        .entry(format!("{side} {:?}", o.state))
+                        .or_default() += 1;
+                    if o.side == parse::Side::Dropoff && o.state == parse::State::Completed {
+                        t.completed.insert((o.mission_id, o.key));
+                    }
                 }
                 Some(Line::Dropoff(_)) => t.dropoff += 1,
                 None if parse::looks_like_cargo(&l.raw) => {
@@ -159,6 +195,35 @@ fn main() {
     println!("  Contract Accepted (hauling or not): {}", t.accept);
     println!("  Deliver x/y SCU objective: {}", t.deliver);
     println!("  Dropoff created: {}", t.dropoff);
+    println!("\nObjective-state lines (pickup and drop-off):");
+    for (k, n) in &t.objective {
+        println!("  {k}: {n}");
+    }
+    println!("\nStops (mission and drop-off id together):");
+    println!("  named by a Deliver line: {}", t.parcels.len());
+    println!(
+        "  whose Deliver lines ever reached the full amount: {}",
+        t.parcels_full.len()
+    );
+    println!(
+        "  completed by an objective-state line: {}",
+        t.completed.len()
+    );
+    println!(
+        "  both named and completed: {}",
+        t.parcels.intersection(&t.completed).count()
+    );
+    let shared = t.guid_missions.values().filter(|m| m.len() > 1).count();
+    let most = t
+        .guid_missions
+        .values()
+        .map(BTreeSet::len)
+        .max()
+        .unwrap_or(0);
+    println!(
+        "  drop-off guids: {}, used by more than one mission: {shared} (most missions on one: {most})",
+        t.guid_missions.len()
+    );
     println!("\nMission marker generators (game names, counts):");
     for (g, n) in &t.generators {
         let ty = gc_parse::mission_type(Some(g));
@@ -188,6 +253,10 @@ fn main() {
     }
     println!("  cargo-line missions by end type: {how:?}");
     println!("\nTracked objective lines: {}", t.tracked);
+    println!(
+        "  placeholder text (no text of its own): {}",
+        t.tracked_placeholder
+    );
     println!("  read as a delivery: {}", t.tracked_delivery);
     for (s, n) in &t.tracked_other {
         println!("  NOT read, mentions SCU/deliver ({n}x): {s}");
@@ -216,6 +285,12 @@ fn main() {
         "\nBoard after the last launch: {} contract(s) {out:?}",
         board.missions.len()
     );
+    let (mut stops, mut stops_done) = (0u64, 0u64);
+    for p in board.missions.values().flat_map(|m| m.parcels.values()) {
+        stops += 1;
+        stops_done += u64::from(p.log_delivered);
+    }
+    println!("  stops on it: {stops}, of which the game completed: {stops_done}");
     println!("  launches seen: {}", board.session);
     println!("  details unknown (marker only): {}", r.details_unknown);
     println!("  diagnostics this launch: {:?}", board.diagnostics);

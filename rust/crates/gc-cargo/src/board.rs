@@ -9,9 +9,17 @@
 //!   units) delivered and needed.
 //! - A parcel whose destination is a bare `<System> System` takes its
 //!   station from the drop-off line with the same id, whichever comes first.
+//!   (That line is in no log of Neo's, 2026-12-16; such parcels keep the
+//!   system name.)
+//! - A stop is done when the game says so: the objective-state line
+//!   (`ObjectiveUpserted`) with state COMPLETED for its drop-off id. The
+//!   delivery lines come at accept and never count up on real logs
+//!   (verified on Neo's logs, 2026-12-16), so this is the only per-stop
+//!   progress. The same line with state INPROGRESS marks the stop the game
+//!   last touched ("tracked in game"); it never changes progress.
 //! - Progress only moves forward: an older "0/7" read after "4/7" is
-//!   ignored and counted. Once the log ends a mission, later lines never
-//!   reopen it.
+//!   ignored and counted, and a stop the game completed stays completed.
+//!   Once the log ends a mission, later lines never reopen it.
 //! - Every line naming a known mission id (start, marker, objective state,
 //!   objective marker, notification) stamps when it was last seen.
 //! - A game launch is one session, keyed by its `Log started` time. Missions
@@ -98,11 +106,13 @@ pub struct Parcel {
     pub body: Option<String>,
     /// Marked delivered by hand.
     pub hand_delivered: bool,
+    /// The game's objective-state line said this drop-off is completed.
+    pub log_delivered: bool,
 }
 
 impl Parcel {
     pub fn remaining(&self) -> u32 {
-        if self.hand_delivered {
+        if self.hand_delivered || self.log_delivered {
             0
         } else {
             self.scu_need.saturating_sub(self.scu_have)
@@ -197,14 +207,26 @@ pub struct Station {
     pub body: Option<String>,
 }
 
-/// The game's active objective, from `CMissionLogEntry::UpdateActiveObjective`.
+/// The objective the game last touched: a hauling drop-off the
+/// objective-state line reported in progress, or the text of
+/// `CMissionLogEntry::UpdateActiveObjective` for other missions (hauling
+/// objectives carry only a placeholder text there).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Tracked {
     pub text: String,
     pub at: Option<String>,
-    /// The place, when the text is a delivery.
+    /// The place, when it is a delivery.
     pub place: Option<String>,
+    /// The parcel, when it came from the objective-state line.
+    pub mission_id: Option<String>,
+    pub drop_key: Option<String>,
+}
+
+impl Tracked {
+    fn is_parcel(&self, mission_id: &str, drop_key: &str) -> bool {
+        self.mission_id.as_deref() == Some(mission_id) && self.drop_key.as_deref() == Some(drop_key)
+    }
 }
 
 /// Lines the board could not use, this session. Counts only.
@@ -241,8 +263,10 @@ pub struct Board {
 }
 
 /// Version 2 adds hand marks, removed contracts, last-seen times, the
-/// tracked objective and diagnostics; version 1 files load with defaults.
-pub const BOARD_VERSION: u32 = 2;
+/// tracked objective and diagnostics; version 3 adds stops completed by the
+/// game's objective-state line and the tracked parcel. Older files load
+/// with defaults.
+pub const BOARD_VERSION: u32 = 3;
 
 fn later(a: &mut Option<String>, t: Option<&str>) {
     if let Some(t) = t {
@@ -290,13 +314,20 @@ impl Board {
                 return true;
             }
             "mission:objective" if live => {
-                let Some(text) = l.str_field("text").filter(|t| !t.trim().is_empty()) else {
+                // Hauling objectives carry a placeholder here; their stop
+                // comes from the objective-state line instead.
+                let Some(text) = l
+                    .str_field("text")
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty() && *t != parse::NO_OBJECTIVE_TEXT)
+                else {
                     return false;
                 };
                 let t = Tracked {
-                    text: text.trim().to_string(),
+                    text: text.to_string(),
                     at: ts.map(str::to_string),
                     place: parse::tracked_delivery(text).map(|d| d.3),
+                    ..Tracked::default()
                 };
                 if self.tracked.as_ref().map(|x| (&x.text, &x.place)) == Some((&t.text, &t.place)) {
                     return false;
@@ -333,6 +364,7 @@ impl Board {
             Some(Line::Accept(a)) => self.accept(a, ts, live),
             Some(Line::Deliver(d)) => self.deliver(d, ts, live),
             Some(Line::Dropoff(d)) => self.dropoff(d),
+            Some(Line::Objective(o)) => self.objective(o, ts, live),
             None => {
                 if live && parse::looks_like_cargo(&l.raw) {
                     self.diagnostics.unreadable += 1;
@@ -469,7 +501,11 @@ impl Board {
             return self.diagnostics != diag_before;
         };
         let old = m.parcels.get(&d.drop_key);
-        let backwards = old.is_some_and(|o| o.scu_need == d.scu_need && d.scu_have < o.scu_have);
+        // The game sends a completed stop's "0/7" again after a relaunch;
+        // that is expected, not an out-of-order line.
+        let backwards = old.is_some_and(|o| {
+            !o.log_delivered && o.scu_need == d.scu_need && d.scu_have < o.scu_have
+        });
         if backwards {
             let changed = before.as_ref() != Some(m);
             if live {
@@ -479,6 +515,8 @@ impl Board {
             return changed;
         }
         let hand = old.is_some_and(|o| o.hand_delivered);
+        // A stop the game completed stays completed, whatever this line counts.
+        let done = old.is_some_and(|o| o.log_delivered);
         let (station, body) = match (station, old) {
             (None, Some(o)) => (o.station.clone(), o.body.clone()),
             (s, _) => (s, body),
@@ -489,15 +527,78 @@ impl Board {
                 drop_key: d.drop_key,
                 guid,
                 commodity: d.commodity,
-                scu_have: d.scu_have,
+                scu_have: if done { d.scu_need } else { d.scu_have },
                 scu_need: d.scu_need,
                 destination: d.destination,
                 station,
                 body,
                 hand_delivered: hand,
+                log_delivered: done,
             },
         );
         before.as_ref() != Some(m)
+    }
+
+    /// The game's objective-state line. It never adds a mission: a hauling
+    /// mission is on the board from its marker, accept or delivery line
+    /// before any objective changes state.
+    fn objective(&mut self, o: parse::Objective, ts: Option<&str>, live: bool) -> bool {
+        use parse::{Side, State};
+        if !self.missions.contains_key(&o.mission_id) {
+            return false;
+        }
+        let before = self.missions.get(&o.mission_id).cloned();
+        let diag_before = self.diagnostics;
+        let tracked_before = self.tracked.clone();
+        let Some(m) = self.target(&o.mission_id, ts, live, false) else {
+            return self.diagnostics != diag_before;
+        };
+        match (o.side, o.state) {
+            (Side::Dropoff, State::Completed) => {
+                let p = m.parcels.entry(o.key.clone()).or_insert_with(|| Parcel {
+                    drop_key: o.key.clone(),
+                    guid: parse::guid_of(&o.key),
+                    ..Parcel::default()
+                });
+                p.log_delivered = true;
+                p.scu_have = p.scu_have.max(p.scu_need);
+                let changed = before.as_ref() != Some(m);
+                if self
+                    .tracked
+                    .as_ref()
+                    .is_some_and(|t| t.is_parcel(&o.mission_id, &o.key))
+                {
+                    self.tracked = None;
+                }
+                changed || self.tracked != tracked_before
+            }
+            (Side::Dropoff, State::InProgress) => {
+                let changed = before.as_ref() != Some(&*m);
+                let open = m.parcels.get(&o.key).filter(|p| p.remaining() > 0);
+                let Some(p) = open.filter(|_| live) else {
+                    return changed;
+                };
+                let place = p.station.clone().or_else(|| m.title_dropoff.clone());
+                let to = place.as_deref().unwrap_or(&p.destination);
+                let t = Tracked {
+                    text: format!("Deliver {} to {to}", p.commodity),
+                    at: ts.map(str::to_string),
+                    place,
+                    mission_id: Some(o.mission_id),
+                    drop_key: Some(o.key),
+                };
+                let same = self.tracked.as_ref().is_some_and(|x| {
+                    (&x.text, &x.place, &x.mission_id, &x.drop_key)
+                        == (&t.text, &t.place, &t.mission_id, &t.drop_key)
+                });
+                if !same {
+                    self.tracked = Some(t);
+                }
+                changed || !same
+            }
+            // Pickups and other states only show the mission is alive.
+            _ => before.as_ref() != Some(m),
+        }
     }
 
     fn dropoff(&mut self, d: parse::Dropoff) -> bool {

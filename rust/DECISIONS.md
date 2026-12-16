@@ -4,6 +4,58 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-16 Cargo board checked against real logs; stops now complete
+  from the game's objective-state line.** Neo gave read access to his game
+  folder on SNOWFLAKE and said "Write the fixes". `check_logs` ran over
+  650 log files (20.4 million lines, builds 4.5 to 4.10 and 1.0); nothing
+  from them is in the repo. What the logs showed (verified by that run)
+  and what changed:
+  - "Contract Accepted": every line read (3,425). No change.
+  - "Deliver x/y SCU": 32 lines from build 4.6 were missed because the
+    drop-off id ends in two numbers (`dropoff_<guid>_0_0`). The pattern now
+    takes one or more.
+  - These delivery lines arrive when the contract is accepted and are not
+    sent again as cargo is delivered: of 311 stops, none ever reached its
+    full amount. So until now a contract could only close on the mission's
+    end line, and "Partly delivered" never happened.
+  - New rule: `<ObjectiveUpserted> ... mission_id <id> - objective_id
+    dropoff_<guid>_<n> - state MISSION_OBJECTIVE_STATE_COMPLETED` marks
+    that stop delivered (`Parcel::log_delivered`, shown as full). Seen on
+    builds 4.6, 4.8 and 4.10: 522 completed stops. It is read from the raw
+    line in `gc-cargo`, because upstream's `mission:objective:state` rule
+    only takes plain-guid objective ids and `gc-parse` must match upstream.
+    A completed stop stays completed; the game's "0/7" for it after a
+    relaunch is no longer counted as out of order. It never adds a
+    contract, and old logs and Resync apply it to known contracts.
+  - The same line with state INPROGRESS marks the stop "tracked in game"
+    and clears when that stop completes. This replaces reading the text of
+    `UpdateActiveObjective` for hauling: every hauling objective carries
+    the placeholder `<= UNINITIALIZED =>` there (1,049 of 1,063 drop-off
+    lines), which the Fly view would have shown as the tracked objective.
+    That placeholder is now ignored. Inferred: that INPROGRESS means the
+    player is working that stop; the log does not say what triggers it.
+  - "Dropoff created" (`CreateHaulingObjectiveHandler`): not in any of
+    these logs. The rule is kept for logs that have it, unverified here.
+    76 stops name only a system ("Nyx System"); 3 were named later by
+    another delivery line. They show the system name.
+  - The guid inside a drop-off id belongs to the contract type, not the
+    mission: 24 of 68 were used by more than one mission, one by 23. Stops
+    were already keyed by mission and drop-off id together; a test now
+    holds that. The station table filled by "Dropoff created" is keyed by
+    guid alone and would mix missions if that line ever appears; left as
+    is, since the line carries no mission id.
+  - Build 4.6 writes "Objective Complete: Deliver ..." over two lines, the
+    ids on the second (66 notices). They were counted as unreadable cargo
+    lines and would have raised the "a game update may have changed them"
+    note; they are no longer counted. The stop's completion comes from the
+    objective-state line.
+  - Board format 3 (`logDelivered`, the tracked parcel); formats 1 and 2
+    load.
+  - Open, for Neo: the same line reports pickups (521 "pickup completed").
+    The "Carrying" column today means "has delivery lines", which on real
+    logs is true from the moment of accept; pickup completed could drive it
+    properly. Not built.
+
 - **2026-12-14 Cargo board: keeping it in step with the game.** Neo: "Ensure
   you bake in error and issue handling. There's nothing more annoying than
   the game and app losing sync or not updating when a part of the mission

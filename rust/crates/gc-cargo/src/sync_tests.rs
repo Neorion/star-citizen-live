@@ -3,7 +3,7 @@
 
 use crate::board::{Board, Manual, Outcome, Source};
 use crate::route;
-use crate::tests::{accept, deliver, dropoff, end, start, G1, G2, M1, M2, M3};
+use crate::tests::{accept, deliver, dropoff, end, start, upsert, G1, G2, M1, M2, M3};
 use crate::{CargoHandle, QUIET_LOG};
 use gc_model::ParsedLine;
 use std::time::{Duration, Instant};
@@ -475,4 +475,222 @@ fn a_version_1_file_still_loads() {
         5
     );
     assert!(b.removed.is_empty());
+}
+
+// Stops completed by the game's objective-state line (2026-12-16). Shapes
+// are from Neo's logs, builds 4.6, 4.8 and 4.10; ids are placeholders.
+
+fn key(guid: &str) -> String {
+    format!("dropoff_{guid}_0")
+}
+
+#[test]
+fn the_game_completing_a_stop_marks_it_delivered() {
+    let mut b = live(&hauling());
+    // The delivery line came at accept and never counts up.
+    assert_eq!(route::cards(&b)[0].stage, route::Stage::Carrying);
+    assert!(b.apply(&upsert(
+        "2026-06-28T18:20:00.000Z",
+        M1,
+        &key(G1),
+        "COMPLETED"
+    )));
+    let p = &b.missions[M1].parcels[&key(G1)];
+    assert!(p.log_delivered);
+    assert_eq!((p.scu_have, p.scu_need, p.remaining()), (7, 7, 0));
+    assert_eq!(b.missions[M1].outcome(), Some(Outcome::Completed));
+    let c = &route::cards(&b)[0];
+    assert_eq!((c.stage, c.scu_done), (route::Stage::Done, 7));
+    assert!(!c.set_by_you);
+    // Reading the line again changes nothing.
+    assert!(!b.apply(&upsert(
+        "2026-06-28T18:20:00.000Z",
+        M1,
+        &key(G1),
+        "COMPLETED"
+    )));
+}
+
+#[test]
+fn one_stop_of_two_done_is_partly_delivered_and_stays_done() {
+    let mut b = live(&hauling());
+    b.apply(&deliver(
+        "2026-06-28T18:02:00.000Z",
+        M1,
+        G2,
+        0,
+        5,
+        "Iron",
+        "Everus Harbor",
+    ));
+    b.apply(&upsert(
+        "2026-06-28T18:20:00.000Z",
+        M1,
+        &key(G1),
+        "COMPLETED",
+    ));
+    assert_eq!(b.missions[M1].outcome(), None);
+    let c = &route::cards(&b)[0];
+    assert_eq!(
+        (c.stage, c.scu_done, c.scu_total),
+        (route::Stage::PartlyDelivered, 7, 12)
+    );
+    assert_eq!(c.open_parcels, vec![(M1.to_string(), key(G2))]);
+    // After a relaunch the game sends "0/7" for the done stop again: it
+    // stays done, and that is not counted as an out-of-order line.
+    b.apply(&start("2026-06-29T18:00:00.000Z"));
+    b.apply(&deliver(
+        "2026-06-29T18:00:30.000Z",
+        M1,
+        G1,
+        0,
+        7,
+        "Iron",
+        FD,
+    ));
+    let p = &b.missions[M1].parcels[&key(G1)];
+    assert!(p.log_delivered);
+    assert_eq!((p.scu_have, p.remaining()), (7, 0));
+    assert_eq!(b.diagnostics.backwards, 0);
+}
+
+#[test]
+fn a_stop_completed_before_its_delivery_line_keeps_both() {
+    // The app started mid-run: the marker adds the contract, the stop is
+    // completed, and only then does a delivery line name the cargo.
+    let mut b = live(&[
+        start(T0),
+        marker("2026-06-28T18:01:00.000Z", M1, "Covalex_Hauling"),
+        upsert("2026-06-28T18:10:00.000Z", M1, &key(G1), "COMPLETED"),
+    ]);
+    let p = &b.missions[M1].parcels[&key(G1)];
+    assert!(p.log_delivered);
+    assert_eq!(p.scu_need, 0);
+    // One stop known done says nothing about stops the log has not named.
+    assert_eq!(b.missions[M1].outcome(), None);
+    b.apply(&deliver(
+        "2026-06-28T18:11:00.000Z",
+        M1,
+        G1,
+        0,
+        7,
+        "Iron",
+        FD,
+    ));
+    let p = &b.missions[M1].parcels[&key(G1)];
+    assert!(p.log_delivered);
+    assert_eq!(
+        (p.scu_have, p.scu_need, p.commodity.as_str()),
+        (7, 7, "Iron")
+    );
+}
+
+#[test]
+fn the_same_drop_off_id_in_two_contracts_stays_apart() {
+    // The id's guid belongs to the contract type, not the mission.
+    let mut b = live(&hauling());
+    b.apply(&accept(
+        "2026-06-28T18:03:00.000Z",
+        M2,
+        "Junior | Small Haul | from Seraphim Station",
+    ));
+    b.apply(&deliver(
+        "2026-06-28T18:03:00.000Z",
+        M2,
+        G1,
+        0,
+        9,
+        "Iron",
+        FD,
+    ));
+    b.apply(&upsert(
+        "2026-06-28T18:20:00.000Z",
+        M1,
+        &key(G1),
+        "COMPLETED",
+    ));
+    assert_eq!(b.missions[M1].parcels[&key(G1)].remaining(), 0);
+    assert_eq!(b.missions[M2].parcels[&key(G1)].remaining(), 9);
+    assert_eq!(b.missions[M2].outcome(), None);
+}
+
+#[test]
+fn a_stop_in_progress_is_tracked_until_it_is_done() {
+    let mut b = live(&hauling());
+    // Hauling objectives carry only a placeholder text: never shown.
+    assert!(!b.apply(&objective(
+        "2026-06-28T18:03:00.000Z",
+        crate::parse::NO_OBJECTIVE_TEXT
+    )));
+    assert_eq!(b.tracked, None);
+    assert!(b.apply(&upsert(
+        "2026-06-28T18:10:00.000Z",
+        M1,
+        &key(G1),
+        "INPROGRESS"
+    )));
+    let t = b.tracked.clone().unwrap();
+    assert_eq!(t.place.as_deref(), Some(FD));
+    assert_eq!(t.text, format!("Deliver Iron to {FD}"));
+    let r = route::build(&b, None);
+    let s = route::stops_tracked(&r, t.place.as_deref());
+    assert!(s.iter().find(|s| s.place == FD).unwrap().tracked);
+    // In progress never changes progress.
+    assert_eq!(b.missions[M1].parcels[&key(G1)].remaining(), 7);
+    // A pickup changing state only keeps the contract fresh.
+    b.apply(&upsert(
+        "2026-06-28T18:11:00.000Z",
+        M1,
+        &format!("pickup_{G1}_0"),
+        "COMPLETED",
+    ));
+    assert_eq!(b.missions[M1].parcels.len(), 1);
+    assert_eq!(
+        b.missions[M1].last_seen.as_deref(),
+        Some("2026-06-28T18:11:00.000Z")
+    );
+    assert!(b.tracked.is_some());
+    // Done: no longer tracked.
+    b.apply(&upsert(
+        "2026-06-28T18:20:00.000Z",
+        M1,
+        &key(G1),
+        "COMPLETED",
+    ));
+    assert_eq!(b.tracked, None);
+}
+
+#[test]
+fn an_old_log_completes_a_stop_but_never_adds_a_contract() {
+    let mut b = live(&hauling());
+    let done = upsert("2026-06-28T18:20:00.000Z", M1, &key(G1), "COMPLETED");
+    assert!(b.apply_from(&done, Source::Archive));
+    assert_eq!(b.missions[M1].parcels[&key(G1)].remaining(), 0);
+    // An objective line for a mission not on the board adds nothing, live
+    // or from an old log.
+    let other = upsert("2026-06-28T18:21:00.000Z", M3, &key(G2), "COMPLETED");
+    assert!(!b.apply_from(&other, Source::Archive));
+    assert!(!b.apply(&other));
+    assert!(!b.missions.contains_key(M3));
+    // In progress from an old log is not "tracked now".
+    let mut c = live(&hauling());
+    c.apply_from(
+        &upsert("2026-06-28T18:10:00.000Z", M1, &key(G1), "INPROGRESS"),
+        Source::Archive,
+    );
+    assert_eq!(c.tracked, None);
+}
+
+#[test]
+fn a_saved_board_from_before_loads_with_no_stop_marked_done() {
+    // Format 2 had no `logDelivered` and no tracked parcel.
+    let old = format!(
+        r#"{{"version":2,"session":1,"missions":{{"{M1}":{{"missionId":"{M1}","session":1,"parcels":{{"{k}":{{"dropKey":"{k}","commodity":"Iron","scuHave":0,"scuNeed":7,"destination":"{FD}","station":"{FD}"}}}}}}}},"tracked":{{"text":"x"}}}}"#,
+        k = key(G1)
+    );
+    let b: Board = serde_json::from_str(&old).unwrap();
+    let p = &b.missions[M1].parcels[&key(G1)];
+    assert!(!p.log_delivered);
+    assert_eq!(p.remaining(), 7);
+    assert_eq!(b.tracked.unwrap().drop_key, None);
 }

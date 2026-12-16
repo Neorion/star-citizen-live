@@ -4,8 +4,25 @@
 //!
 //! Patterns are the fork's (`feat/cargo-log-board` `functions/parser.js`,
 //! from `feature/cargo-router` `CargoRouter.js`), marked `verified: true`
-//! there against real 4.7 to 4.8.0 logs. Not re-checked against a log in
-//! this repo: the tests use lines in the same shape with placeholder ids.
+//! there against real 4.7 to 4.8.0 logs.
+//!
+//! Checked 2026-12-16 against Neo's own logs (650 files, builds 4.5 to
+//! 4.10 and 1.0, with `examples/check_logs.rs`; the logs stay on his PC and
+//! the tests here use the same shapes with placeholder ids):
+//!
+//! - Accept: verified, every line read.
+//! - Deliver: verified, once the drop-off id may end in two numbers
+//!   (`dropoff_<guid>_0_0`, build 4.6). These lines arrive when the contract
+//!   is accepted and are not sent again as cargo is delivered: no parcel
+//!   ever reached its full amount this way.
+//! - Dropoff created: never seen in those logs. Kept for logs that have
+//!   it, unverified here.
+//! - Objective state ([`Objective`], added 2026-12-16): verified on builds
+//!   4.6, 4.8 and 4.10. This is the only line that says a stop is done.
+//!
+//! The `<guid>` in a drop-off id is not unique to a mission (one was shared
+//! by 23 missions), so a parcel is always keyed by mission id and drop-off
+//! id together.
 
 use regex::Regex;
 use std::sync::LazyLock;
@@ -16,6 +33,7 @@ pub const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 const NOTIFY_TAG: &str = "SHUDEvent_OnNotification";
 const DROPOFF_TAG: &str = "CreateHaulingObjectiveHandler";
+const OBJECTIVE_TAG: &str = "<ObjectiveUpserted>";
 
 static ACCEPT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -25,7 +43,7 @@ static ACCEPT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static DELIVER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"Deliver (\d+)/(\d+) SCU of (.+?) to ([^:"]+?):.*?MissionId:\s*\[([0-9a-fA-F-]+)\],\s*ObjectiveId:\s*\[(dropoff_[0-9a-fA-F-]+_\d+)\]"#,
+        r#"Deliver (\d+)/(\d+) SCU of (.+?) to ([^:"]+?):.*?MissionId:\s*\[([0-9a-fA-F-]+)\],\s*ObjectiveId:\s*\[(dropoff_[0-9a-fA-F-]+(?:_\d+)+)\]"#,
     )
     .expect("deliver pattern")
 });
@@ -34,6 +52,12 @@ static DROPOFF: LazyLock<Regex> = LazyLock::new(|| {
         r"Dropoff created.*?locationName:\s*(.+?)\s*\[([^\]]+)\].*?objectiveId:\s*(dropoff_[0-9a-fA-F-]+(?:_\d+)*)",
     )
     .expect("dropoff pattern")
+});
+static OBJECTIVE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"mission_id ([0-9a-fA-F-]+) - objective_id ((pickup|dropoff)_[0-9a-fA-F-]+(?:_\d+)+) - state MISSION_OBJECTIVE_STATE_([A-Z_]+)",
+    )
+    .expect("objective pattern")
 });
 static DIRECTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\|\s*(from|to)\s+(.+?)\s*$").expect("direction pattern"));
@@ -76,16 +100,48 @@ pub struct Dropoff {
     pub objective_id: String,
 }
 
+/// Which end of a haul an objective is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Pickup,
+    Dropoff,
+}
+
+/// The state the game gives an objective.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    InProgress,
+    Completed,
+    /// Any other state name; kept so a new one is not an error.
+    Other,
+}
+
+/// The game's own word that a pickup or drop-off is in progress or done:
+/// `ObjectiveUpserted ... mission_id <id> - objective_id dropoff_<guid>_<n> - state MISSION_OBJECTIVE_STATE_COMPLETED`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Objective {
+    pub mission_id: String,
+    /// `pickup_<guid>_<n>` or `dropoff_<guid>_<n>[_<m>]`, as in [`Deliver`].
+    pub key: String,
+    pub side: Side,
+    pub state: State,
+}
+
 /// One hauling line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Line {
     Accept(Accept),
     Deliver(Deliver),
     Dropoff(Dropoff),
+    Objective(Objective),
 }
 
-/// Reads a raw log line. Cheap for every other line: two substring checks.
+/// Reads a raw log line. Cheap for every other line: three substring
+/// checks.
 pub fn line(raw: &str) -> Option<Line> {
+    if raw.contains(OBJECTIVE_TAG) {
+        return objective(raw).map(Line::Objective);
+    }
     if raw.contains(NOTIFY_TAG) {
         if raw.contains("Contract Accepted:") {
             return accept(raw).map(Line::Accept);
@@ -138,6 +194,28 @@ fn deliver(raw: &str) -> Option<Deliver> {
     })
 }
 
+fn objective(raw: &str) -> Option<Objective> {
+    let m = OBJECTIVE.captures(raw)?;
+    let mission_id = m[1].to_ascii_lowercase();
+    if mission_id == ZERO_GUID {
+        return None;
+    }
+    Some(Objective {
+        mission_id,
+        key: m[2].to_ascii_lowercase(),
+        side: if &m[3] == "pickup" {
+            Side::Pickup
+        } else {
+            Side::Dropoff
+        },
+        state: match &m[4] {
+            "INPROGRESS" => State::InProgress,
+            "COMPLETED" => State::Completed,
+            _ => State::Other,
+        },
+    })
+}
+
 fn dropoff(raw: &str) -> Option<Dropoff> {
     let m = DROPOFF.captures(raw)?;
     Some(Dropoff {
@@ -155,10 +233,22 @@ pub fn guid_of(key: &str) -> Option<String> {
 
 /// True for a line that looks like one of the three hauling lines; when
 /// [`line`] cannot read such a line, the game may have changed its format.
+///
+/// Not counted: build 4.6's "Objective Complete: Deliver ..." notice. The
+/// game writes it over two lines, the ids on the second, so it can never be
+/// read as one line; the stop's completion comes from [`Objective`].
 pub fn looks_like_cargo(raw: &str) -> bool {
-    (raw.contains(NOTIFY_TAG) && (raw.contains("Contract Accepted:") || raw.contains("SCU of ")))
+    (raw.contains(NOTIFY_TAG)
+        && (raw.contains("Contract Accepted:")
+            || (raw.contains("SCU of ") && !raw.contains("\"Objective Complete:"))))
         || (raw.contains(DROPOFF_TAG) && raw.contains("Dropoff created"))
+        || (raw.contains(OBJECTIVE_TAG)
+            && (raw.contains("objective_id dropoff_") || raw.contains("objective_id pickup_")))
 }
+
+/// The game's placeholder for an objective with no text of its own; every
+/// hauling objective has it (Neo's logs, 2026-12-16).
+pub const NO_OBJECTIVE_TEXT: &str = "<= UNINITIALIZED =>";
 
 static TRACKED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"Deliver (\d+)/(\d+) SCU of (.+?) to (.+?)\s*:?\s*$").expect("tracked pattern")
@@ -233,6 +323,68 @@ mod tests {
         assert_eq!(d.destination, "HUR-L2 Faithful Dream Station");
         assert_eq!(d.drop_key, format!("dropoff_{G1}_0"));
         assert_eq!(guid_of(&d.drop_key).as_deref(), Some(G1));
+    }
+
+    #[test]
+    fn reads_a_delivery_whose_id_ends_in_two_numbers() {
+        // Build 4.6 shape; failed before 2026-12-16 (one number only).
+        let raw = format!("<2026-02-20T11:42:30.122Z> [Notice] <SHUDEvent_OnNotification> Added notification \"New Objective: Deliver 0/616 SCU of Medical Supplies to Baijini Point: \" [682] to queue. New queue size: 2, MissionId: [{M1}], ObjectiveId: [dropoff_{G1}_0_0] [Team_CoreGameplayFeatures][Missions][Comms]");
+        let Some(Line::Deliver(d)) = line(&raw) else {
+            panic!("no deliver")
+        };
+        assert_eq!((d.scu_have, d.scu_need), (0, 616));
+        assert_eq!(d.drop_key, format!("dropoff_{G1}_0_0"));
+        assert_eq!(guid_of(&d.drop_key).as_deref(), Some(G1));
+    }
+
+    fn upsert(key: &str, state: &str) -> String {
+        format!("<2026-12-06T07:57:37.433Z> [Notice] <ObjectiveUpserted> Received ObjectiveUpserted push message for: mission_id {M1} - objective_id {key} - state MISSION_OBJECTIVE_STATE_{state} - created 0 - flags=ShowInLog| [Team_GameServices][Missions]")
+    }
+
+    #[test]
+    fn reads_the_objective_state_line() {
+        let key = format!("dropoff_{G1}_0");
+        let Some(Line::Objective(o)) = line(&upsert(&key, "COMPLETED")) else {
+            panic!("no objective")
+        };
+        assert_eq!(o.mission_id, M1);
+        assert_eq!(o.key, key);
+        assert_eq!((o.side, o.state), (Side::Dropoff, State::Completed));
+
+        let two = format!("dropoff_{G1}_0_0");
+        let Some(Line::Objective(o)) = line(&upsert(&two, "INPROGRESS")) else {
+            panic!("no objective")
+        };
+        assert_eq!((o.key, o.state), (two, State::InProgress));
+
+        let Some(Line::Objective(o)) = line(&upsert(&format!("pickup_{G1}_1"), "COMPLETED")) else {
+            panic!("no objective")
+        };
+        assert_eq!(o.side, Side::Pickup);
+
+        let Some(Line::Objective(o)) = line(&upsert(&key, "SOMETHING_NEW")) else {
+            panic!("no objective")
+        };
+        assert_eq!(o.state, State::Other);
+
+        // Objectives that are not a pickup or drop-off are not hauling lines.
+        assert_eq!(line(&upsert(&format!("phase_{G1}"), "COMPLETED")), None);
+        assert_eq!(line(&upsert(G1, "COMPLETED")), None);
+    }
+
+    #[test]
+    fn the_two_line_objective_complete_notice_is_not_a_format_change() {
+        // Build 4.6 writes this notice over two lines; neither half counts.
+        let first = "<2026-02-20T11:46:41.474Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Objective Complete: Deliver 616/616 SCU of Medical Supplies to Baijini Point";
+        let second = format!("<2026-02-20T11:46:41.474Z> : \" [687] to queue. New queue size: 1, MissionId: [{M1}], ObjectiveId: [dropoff_{G1}_0_0] [Team_CoreGameplayFeatures][Missions][Comms]");
+        for raw in [first, second.as_str()] {
+            assert_eq!(line(raw), None);
+            assert!(!looks_like_cargo(raw));
+        }
+        // A delivery line the rule cannot read still counts.
+        assert!(looks_like_cargo("<t> [Notice] <SHUDEvent_OnNotification> Added notification \"New Objective: Haul 7 SCU of Iron somewhere\" [8]"));
+        assert!(looks_like_cargo(&upsert("dropoff_", "COMPLETED")));
+        assert_eq!(line(&upsert("dropoff_", "COMPLETED")), None);
     }
 
     #[test]

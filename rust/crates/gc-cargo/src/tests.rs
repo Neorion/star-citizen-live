@@ -41,6 +41,12 @@ pub fn dropoff(t: &str, guid: &str, station: &str, token: &str) -> ParsedLine {
     p(&format!("<{t}> [Notice] <CreateHaulingObjectiveHandler> Dropoff created - [Cient] sourcename: X, missionId: 00000000-0000-0000-0000-000000000000, locationName: {station} [{token}], locationHash: 1, objectiveId: dropoff_{guid}_0_0"))
 }
 
+/// The game's objective-state line; `key` is `dropoff_<guid>_<n>` or
+/// `pickup_<guid>_<n>`, `state` is `INPROGRESS` or `COMPLETED`.
+pub fn upsert(t: &str, mission: &str, key: &str, state: &str) -> ParsedLine {
+    p(&format!("<{t}> [Notice] <ObjectiveUpserted> Received ObjectiveUpserted push message for: mission_id {mission} - objective_id {key} - state MISSION_OBJECTIVE_STATE_{state} - created 0 - flags=ShowInLog| [Team_GameServices][Missions]"))
+}
+
 pub fn end(t: &str, mission: &str, how: &str) -> ParsedLine {
     p(&format!("<{t}> [Notice] <EndMission> Ending mission for player. MissionId[{mission}] Player[TestPilot] PlayerId[1] CompletionType[{how}] Reason[x]"))
 }
