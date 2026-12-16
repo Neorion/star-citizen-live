@@ -526,17 +526,31 @@ fn column(ui: &mut Ui, stage: Stage, cards: &[Card]) -> Option<Click> {
             if let Some(p) = &c.pickup {
                 sub(ui, format!("From {p}"));
             }
-            if c.dropoffs.is_empty() {
-                sub(ui, "Drop-off not in log yet");
-            }
             for d in &c.dropoffs {
                 sub(ui, format!("To {d}"));
+            }
+            if let Some(cargo) = &c.commodity {
+                sub(ui, format!("Cargo: {cargo}"));
+            }
+            if c.pickups_total > 0 {
+                sub(
+                    ui,
+                    format!("Picked up {} of {}", c.pickups_done, c.pickups_total),
+                );
+            }
+            if c.stops_total > 0 {
+                sub(
+                    ui,
+                    format!("{} of {} stops delivered", c.stops_done, c.stops_total),
+                );
             }
             if c.scu_total > 0 {
                 sub(
                     ui,
                     format!("{} / {} SCU delivered", c.scu_done, c.scu_total),
                 );
+            } else if c.details_known && c.outcome.is_none() {
+                sub(ui, "Amounts and places not in the log: see contract manager");
             }
             if let Some(o) = c.outcome {
                 let by = if c.set_by_you && !c.ended_in_log {

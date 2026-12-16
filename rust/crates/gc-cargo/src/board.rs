@@ -17,6 +17,14 @@
 //!   (verified on Neo's logs, 2026-12-16), so this is the only per-stop
 //!   progress. The same line with state INPROGRESS marks the stop the game
 //!   last touched ("tracked in game"); it never changes progress.
+//! - The marker lines every hauling contract gets at accept name its
+//!   contract, its cargo (from the contract's name, inferred) and each
+//!   pickup and drop-off objective. The game writes delivery lines (amount
+//!   and place) only for some contracts, so for the rest the markers are all
+//!   the board has: how many stops, and which cargo.
+//! - Cargo is picked up when the objective-state line says a pickup
+//!   objective is COMPLETED. That, not the delivery lines, moves a contract
+//!   to "Carrying".
 //! - Progress only moves forward: an older "0/7" read after "4/7" is
 //!   ignored and counted, and a stop the game completed stays completed.
 //!   Once the log ends a mission, later lines never reopen it.
@@ -111,6 +119,13 @@ pub struct Parcel {
 }
 
 impl Parcel {
+    /// Delivered: by hand, by the game's word, or by its counted amount.
+    pub fn done(&self) -> bool {
+        self.hand_delivered
+            || self.log_delivered
+            || (self.scu_need > 0 && self.scu_have >= self.scu_need)
+    }
+
     pub fn remaining(&self) -> u32 {
         if self.hand_delivered || self.log_delivered {
             0
@@ -142,13 +157,37 @@ pub struct Mission {
     pub last_seen: Option<String>,
     /// The mission generator, when it came from a marker line.
     pub generator: Option<String>,
+    /// The game's contract name, from a marker line.
+    pub contract: Option<String>,
+    /// The cargo, read off the contract name (inferred).
+    pub commodity: Option<String>,
+    /// Pickup objectives seen (markers and state lines): id -> completed.
+    pub pickups: BTreeMap<String, bool>,
+    /// Marker lines listed this mission's drop-offs, so `parcels` holds
+    /// every stop, including ones with no delivery line.
+    pub stops_known: bool,
     pub parcels: BTreeMap<String, Parcel>,
 }
 
 impl Mission {
+    /// Every stop delivered. A stop with no amount counts only when the
+    /// markers listed the stops: without them, one stop known done says
+    /// nothing about stops the log has not named.
     fn fully_delivered(&self) -> bool {
-        let mut need = self.parcels.values().filter(|p| p.scu_need > 0).peekable();
-        need.peek().is_some() && need.all(|p| p.remaining() == 0)
+        let stops = || {
+            self.parcels
+                .values()
+                .filter(|p| self.stops_known || p.scu_need > 0)
+        };
+        stops().next().is_some() && stops().all(Parcel::done)
+    }
+
+    /// Pickup objectives completed, and seen.
+    pub fn pickups_done(&self) -> (usize, usize) {
+        (
+            self.pickups.values().filter(|d| **d).count(),
+            self.pickups.len(),
+        )
     }
 
     /// The log's outcome, else a hand mark, else completed when every
@@ -169,9 +208,9 @@ impl Mission {
             || self.parcels.values().any(|p| p.hand_delivered)
     }
 
-    /// False for a mission known only from a marker line.
+    /// False for a mission known only from marker lines.
     pub fn details_known(&self) -> bool {
-        self.title.is_some() || !self.parcels.is_empty()
+        self.title.is_some() || self.parcels.values().any(|p| p.scu_need > 0)
     }
 
     /// Title parts: rank, contract type, direction.
@@ -264,9 +303,10 @@ pub struct Board {
 
 /// Version 2 adds hand marks, removed contracts, last-seen times, the
 /// tracked objective and diagnostics; version 3 adds stops completed by the
-/// game's objective-state line and the tracked parcel. Older files load
-/// with defaults.
-pub const BOARD_VERSION: u32 = 3;
+/// game's objective-state line and the tracked parcel; version 4 adds the
+/// contract name, cargo and stops from marker lines, and pickups. Older
+/// files load with defaults.
+pub const BOARD_VERSION: u32 = 4;
 
 fn later(a: &mut Option<String>, t: Option<&str>) {
     if let Some(t) = t {
@@ -341,6 +381,7 @@ impl Board {
                 };
                 let generator = l.str_field("generator");
                 let hauling = gc_parse::mission_type(generator) == "Hauling";
+                let mut changed = false;
                 if live
                     && hauling
                     && !self.missions.contains_key(&id)
@@ -348,9 +389,13 @@ impl Board {
                 {
                     let m = self.mission(&id, ts);
                     m.generator = generator.map(str::to_string);
-                    return true;
+                    changed = true;
                 }
-                return self.stamp(&id, ts, live);
+                changed |= self.stamp(&id, ts, live);
+                if hauling {
+                    changed |= self.marker_details(&id, &l.raw);
+                }
+                return changed;
             }
             "mission:start" | "mission:objective:state" | "mission:objective:marker" => {
                 return match lower(l.str_field("missionId")) {
@@ -377,6 +422,40 @@ impl Board {
                 }
             }
         }
+    }
+
+    /// The contract name, cargo and one pickup or drop-off of a known, open
+    /// hauling mission, from its marker line.
+    fn marker_details(&mut self, id: &str, raw: &str) -> bool {
+        let Some(m) = self.missions.get_mut(id).filter(|m| m.ended.is_none()) else {
+            return false;
+        };
+        let Some(k) = parse::marker(raw) else {
+            return false;
+        };
+        let before = m.clone();
+        if m.commodity.is_none() {
+            m.commodity = parse::commodity_of_contract(&k.contract);
+        }
+        if m.contract.is_none() {
+            m.contract = Some(k.contract);
+        }
+        match k.side {
+            parse::Side::Pickup => {
+                m.pickups.entry(k.key).or_insert(false);
+            }
+            parse::Side::Dropoff => {
+                m.stops_known = true;
+                let commodity = m.commodity.clone().unwrap_or_default();
+                m.parcels.entry(k.key.clone()).or_insert_with(|| Parcel {
+                    guid: parse::guid_of(&k.key),
+                    drop_key: k.key,
+                    commodity,
+                    ..Parcel::default()
+                });
+            }
+        }
+        before != *m
     }
 
     /// A line named a known mission: it is alive in this session.
@@ -596,7 +675,12 @@ impl Board {
                 }
                 changed || !same
             }
-            // Pickups and other states only show the mission is alive.
+            (Side::Pickup, state) => {
+                let done = m.pickups.entry(o.key).or_insert(false);
+                *done |= state == State::Completed;
+                before.as_ref() != Some(m)
+            }
+            // Other states only show the mission is alive.
             _ => before.as_ref() != Some(m),
         }
     }

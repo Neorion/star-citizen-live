@@ -4,6 +4,44 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-16 Cargo board: every contract shows its cargo, stops and
+  pickups, from marker lines.** Neo ran the build against a live session
+  with six Red Wind contracts and sent the game's contract screens: the
+  board had amounts and places for one contract only, and two contracts he
+  had loaded sat under "Accepted". What his live log showed (verified by
+  reading it; nothing from it is in the repo):
+  - The game wrote "Deliver x/y SCU" lines for the first contract accepted
+    and for none of the other five. Why is not known (inferred: only for
+    the contract the game tracks). So amounts and drop-off places are in
+    the log for some contracts only.
+  - Every contract got marker lines at accept
+    (`CLocalMissionPhaseMarker::CreateMarker`) naming its contract (for
+    example `..._RuinToStation_Waste_CargoHauling_SingleToMulti2`) and one
+    line per pickup and drop-off objective. The board now reads these from
+    the raw line: the cargo is the word before `CargoHauling` in the
+    contract name (inferred from the name; other name shapes give none),
+    and each drop-off objective becomes a stop with no amount or place.
+    Ten stops for the six contracts, matching the game's screens.
+  - With the stops listed by markers, a contract with no delivery lines
+    still completes stop by stop from the objective-state line, and is done
+    when every listed stop is.
+  - Pickups: the objective-state line reported all seven Ruin Station
+    pickups as completed. "Carrying" now means a pickup objective is
+    completed; before it meant "has delivery lines", which is true from
+    accept. A contract with delivery lines and no pickup is "Accepted".
+    The pickup count is the objectives seen (markers and state lines); a
+    one-pickup, two-drop contract has two pickup objectives but only one
+    pickup marker, so the total can grow from 1 to 2 as they complete.
+  - Cards show cargo, "Picked up n of m", "n of m stops delivered", and say
+    when amounts and places are not in the log. The old note "The cargo
+    shows once you pick it up in game" was wrong and is replaced.
+  - Board format 4; older files load. A board saved before this fills in
+    from Resync, which re-reads the markers for contracts already on it.
+  - Still not in the log for those contracts: SCU amounts, pickup and
+    drop-off place names. The marker lines carry a position; no licensed
+    place table exists to turn it into a station. The contract screen has
+    all of it, which is what phase 3 (screenshot reading) is for.
+
 - **2026-12-16 Cargo board checked against real logs; stops now complete
   from the game's objective-state line.** Neo gave read access to his game
   folder on SNOWFLAKE and said "Write the fixes". `check_logs` ran over

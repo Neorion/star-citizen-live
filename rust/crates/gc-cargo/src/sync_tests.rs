@@ -487,8 +487,8 @@ fn key(guid: &str) -> String {
 #[test]
 fn the_game_completing_a_stop_marks_it_delivered() {
     let mut b = live(&hauling());
-    // The delivery line came at accept and never counts up.
-    assert_eq!(route::cards(&b)[0].stage, route::Stage::Carrying);
+    // The delivery line came at accept: nothing is on board yet.
+    assert_eq!(route::cards(&b)[0].stage, route::Stage::Accepted);
     assert!(b.apply(&upsert(
         "2026-06-28T18:20:00.000Z",
         M1,
@@ -693,4 +693,144 @@ fn a_saved_board_from_before_loads_with_no_stop_marked_done() {
     assert!(!p.log_delivered);
     assert_eq!(p.remaining(), 7);
     assert_eq!(b.tracked.unwrap().drop_key, None);
+}
+
+// Marker lines and pickups (2026-12-16, from Neo's live session: six Red
+// Wind contracts, delivery lines for the first only, seven pickups done).
+
+const WASTE2: &str =
+    "RedWind_Pyro_SupplyGrade_Solar_CFP_RuinToStation_Waste_CargoHauling_SingleToMulti2";
+
+fn stop_marker(t: &str, mission: &str, contract: &str, objective: &str) -> ParsedLine {
+    let l = gc_parse::parse_line(&format!(
+        "<{t}> [Notice] <CLocalMissionPhaseMarker::CreateMarker> Creating objective marker: missionId [{mission}], generator name [RedWind_Hauling], contract [{contract}], contractDefinitionId[{G2}], objectiveId [{objective}], markerEntityId [1], zoneHostId [2], position [x: 1.0, y: 2.0, z: 3.0] [Team_MissionFeatures][Missions]"
+    ))
+    .expect("parses");
+    assert_eq!(l.kind, "mission:marker");
+    l
+}
+
+/// A contract the game writes no delivery lines for: markers and accept.
+fn untracked() -> Vec<ParsedLine> {
+    let t = "2026-06-28T18:01:00.000Z";
+    vec![
+        start(T0),
+        stop_marker(t, M1, WASTE2, &format!("dropoff_{G1}_0")),
+        stop_marker(t, M1, WASTE2, &format!("dropoff_{G1}_1")),
+        stop_marker(t, M1, WASTE2, &format!("pickup_{G1}_0")),
+        accept(t, M1, "Member | Stellar Medium Haul | from Ruin Station"),
+    ]
+}
+
+fn card(b: &Board, mission: &str) -> route::Card {
+    route::cards(b)
+        .into_iter()
+        .find(|c| c.mission_id == mission)
+        .unwrap()
+}
+
+#[test]
+fn a_contract_with_no_delivery_lines_shows_its_cargo_and_stops() {
+    let b = live(&untracked());
+    let m = &b.missions[M1];
+    assert_eq!(m.commodity.as_deref(), Some("Waste"));
+    assert_eq!(m.contract.as_deref(), Some(WASTE2));
+    assert!(m.details_known());
+    let c = card(&b, M1);
+    assert_eq!(c.stage, route::Stage::Accepted);
+    assert_eq!(c.commodity.as_deref(), Some("Waste"));
+    assert_eq!((c.stops_done, c.stops_total), (0, 2));
+    assert_eq!((c.pickups_done, c.pickups_total), (0, 1));
+    assert_eq!(c.scu_total, 0);
+    // Reading the markers again changes nothing.
+    let mut again = b.clone();
+    for l in untracked().iter().skip(1) {
+        assert!(!again.apply(l));
+    }
+    assert_eq!(again, b);
+}
+
+#[test]
+fn a_completed_pickup_moves_a_contract_to_carrying() {
+    let mut b = live(&untracked());
+    // One pickup objective per drop-off: the second has no marker.
+    for n in 0..2 {
+        assert!(b.apply(&upsert(
+            "2026-06-28T18:10:00.000Z",
+            M1,
+            &format!("pickup_{G1}_{n}"),
+            "COMPLETED"
+        )));
+    }
+    let c = card(&b, M1);
+    assert_eq!(c.stage, route::Stage::Carrying);
+    assert_eq!((c.pickups_done, c.pickups_total), (2, 2));
+    // In progress never undoes a completed pickup.
+    b.apply(&upsert(
+        "2026-06-28T18:11:00.000Z",
+        M1,
+        &format!("pickup_{G1}_0"),
+        "INPROGRESS",
+    ));
+    assert_eq!(card(&b, M1).pickups_done, 2);
+    // A contract with delivery lines but no pickup is not carrying.
+    let fresh = live(&hauling());
+    assert_eq!(card(&fresh, M1).stage, route::Stage::Accepted);
+}
+
+#[test]
+fn a_contract_with_no_delivery_lines_finishes_stop_by_stop() {
+    let mut b = live(&untracked());
+    b.apply(&upsert(
+        "2026-06-28T18:10:00.000Z",
+        M1,
+        &format!("pickup_{G1}_0"),
+        "COMPLETED",
+    ));
+    b.apply(&upsert(
+        "2026-06-28T18:20:00.000Z",
+        M1,
+        &format!("dropoff_{G1}_0"),
+        "COMPLETED",
+    ));
+    let c = card(&b, M1);
+    assert_eq!(c.stage, route::Stage::PartlyDelivered);
+    assert_eq!((c.stops_done, c.stops_total), (1, 2));
+    assert_eq!(b.missions[M1].outcome(), None);
+    b.apply(&upsert(
+        "2026-06-28T18:30:00.000Z",
+        M1,
+        &format!("dropoff_{G1}_1"),
+        "COMPLETED",
+    ));
+    assert_eq!(b.missions[M1].outcome(), Some(Outcome::Completed));
+    assert_eq!(card(&b, M1).stage, route::Stage::Done);
+}
+
+#[test]
+fn a_delivery_line_fills_in_a_stop_the_markers_listed() {
+    let mut b = live(&untracked());
+    b.apply(&deliver(
+        "2026-06-28T18:02:00.000Z",
+        M1,
+        G1,
+        0,
+        75,
+        "Waste",
+        FD,
+    ));
+    let m = &b.missions[M1];
+    assert_eq!(m.parcels.len(), 2);
+    let p = &m.parcels[&key(G1)];
+    assert_eq!((p.scu_need, p.station.as_deref()), (75, Some(FD)));
+    // The other stop still has no amount; the contract is not done when
+    // only the counted stop is.
+    b.apply(&upsert(
+        "2026-06-28T18:20:00.000Z",
+        M1,
+        &key(G1),
+        "COMPLETED",
+    ));
+    assert_eq!(b.missions[M1].outcome(), None);
+    assert_eq!(card(&b, M1).stage, route::Stage::PartlyDelivered);
 }

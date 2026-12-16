@@ -216,7 +216,7 @@ pub fn build(board: &Board, ship_scu: Option<u32>) -> Route {
     let awaiting_known = r.awaiting.saturating_sub(r.details_unknown);
     if awaiting_known > 0 {
         r.notes.push(format!(
-            "{} contract(s) accepted with no cargo line yet. The cargo shows once you pick it up in game.",
+            "{} contract(s) have no amounts or drop-off places in the log: the game writes those for some contracts only. Their cards show the cargo and the number of stops; the places are in your contract manager.",
             awaiting_known
         ));
     }
@@ -246,9 +246,9 @@ pub fn build(board: &Board, ship_scu: Option<u32>) -> Route {
 /// Where a contract is, from the log alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Stage {
-    /// Accepted, no cargo line yet.
+    /// Accepted, no pickup completed yet.
     Accepted,
-    /// Cargo picked up, nothing delivered yet.
+    /// A pickup objective completed, nothing delivered yet.
     Carrying,
     /// Some cargo delivered.
     PartlyDelivered,
@@ -286,6 +286,14 @@ pub struct Card {
     pub dropoffs: Vec<String>,
     pub scu_done: u32,
     pub scu_total: u32,
+    /// The cargo, from a delivery line or (inferred) the contract name.
+    pub commodity: Option<String>,
+    /// Stops delivered, and stops known (0 when the log lists none).
+    pub stops_done: usize,
+    pub stops_total: usize,
+    /// Pickup objectives completed, and seen.
+    pub pickups_done: usize,
+    pub pickups_total: usize,
     pub outcome: Option<Outcome>,
     pub carried_over: bool,
     /// The outcome or a delivery was set by hand.
@@ -322,15 +330,25 @@ pub fn cards(board: &Board) -> Vec<Card> {
             let outcome = m.outcome();
             let done: u32 = m.parcels.values().map(|p| p.scu_have.min(p.scu_need)).sum();
             let total: u32 = m.parcels.values().map(|p| p.scu_need).sum();
+            let stops_done = m.parcels.values().filter(|p| p.done()).count();
+            let (pickups_done, pickups_total) = m.pickups_done();
+            // Delivery lines come at accept, so they say nothing about
+            // what is on board: only a completed pickup means carrying.
             let stage = if outcome.is_some() {
                 Stage::Done
-            } else if m.parcels.is_empty() {
-                Stage::Accepted
-            } else if done == 0 {
+            } else if done > 0 || stops_done > 0 {
+                Stage::PartlyDelivered
+            } else if pickups_done > 0 {
                 Stage::Carrying
             } else {
-                Stage::PartlyDelivered
+                Stage::Accepted
             };
+            let commodity = m
+                .parcels
+                .values()
+                .map(|p| p.commodity.clone())
+                .find(|c| !c.is_empty())
+                .or_else(|| m.commodity.clone());
             let mut drops: Vec<(usize, String)> = m
                 .parcels
                 .values()
@@ -359,6 +377,11 @@ pub fn cards(board: &Board) -> Vec<Card> {
                 dropoffs: drops.into_iter().map(|d| d.1).collect(),
                 scu_done: done,
                 scu_total: total,
+                commodity,
+                stops_done,
+                stops_total: m.parcels.len(),
+                pickups_done,
+                pickups_total,
                 outcome,
                 carried_over: board.carried_over(m),
                 set_by_you: m.set_by_hand(),

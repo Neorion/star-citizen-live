@@ -59,6 +59,10 @@ static OBJECTIVE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("objective pattern")
 });
+static MARKER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"contract \[([^\]]+)\].*?objectiveId \[((pickup|dropoff)_[0-9a-fA-F-]+(?:_\d+)+)\]")
+        .expect("marker pattern")
+});
 static DIRECTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\|\s*(from|to)\s+(.+?)\s*$").expect("direction pattern"));
 static GUID: LazyLock<Regex> = LazyLock::new(|| {
@@ -125,6 +129,50 @@ pub struct Objective {
     pub key: String,
     pub side: Side,
     pub state: State,
+}
+
+/// What a mission marker line (`CLocalMissionPhaseMarker::CreateMarker`)
+/// says beyond the mission id and generator the base parser reads: the
+/// game's contract name and one pickup or drop-off objective of it. Every
+/// hauling contract gets these lines at accept, whether or not the game
+/// writes its delivery lines (verified on Neo's live log, 2026-12-16: six
+/// contracts, delivery lines for one).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Marker {
+    /// e.g. `RedWind_Pyro_..._RuinToStation_Waste_CargoHauling_SingleToMulti2`.
+    pub contract: String,
+    pub key: String,
+    pub side: Side,
+}
+
+/// Reads the contract name and objective id off a marker line.
+pub fn marker(raw: &str) -> Option<Marker> {
+    let m = MARKER.captures(raw)?;
+    Some(Marker {
+        contract: m[1].to_string(),
+        key: m[2].to_ascii_lowercase(),
+        side: if &m[3] == "pickup" {
+            Side::Pickup
+        } else {
+            Side::Dropoff
+        },
+    })
+}
+
+/// The cargo a contract name gives away: the word before `CargoHauling`
+/// (`..._Waste_CargoHauling_...`). Inferred from the name; `None` for
+/// names in another shape.
+pub fn commodity_of_contract(contract: &str) -> Option<String> {
+    let mut prev = None;
+    for part in contract.split('_') {
+        if part.eq_ignore_ascii_case("CargoHauling") {
+            return prev
+                .filter(|p: &&str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphabetic()))
+                .map(|p| p.to_string());
+        }
+        prev = Some(part);
+    }
+    None
 }
 
 /// One hauling line.
@@ -385,6 +433,26 @@ mod tests {
         assert!(looks_like_cargo("<t> [Notice] <SHUDEvent_OnNotification> Added notification \"New Objective: Haul 7 SCU of Iron somewhere\" [8]"));
         assert!(looks_like_cargo(&upsert("dropoff_", "COMPLETED")));
         assert_eq!(line(&upsert("dropoff_", "COMPLETED")), None);
+    }
+
+    #[test]
+    fn reads_the_contract_and_objective_off_a_marker_line() {
+        let raw = format!("<2026-12-16T19:35:35.000Z> [Notice] <CLocalMissionPhaseMarker::CreateMarker> Creating objective marker: missionId [{M1}], generator name [RedWind_Hauling], contract [RedWind_Pyro_SupplyGrade_Solar_CFP_RuinToStation_Waste_CargoHauling_SingleToMulti2], contractDefinitionId[{G1}], objectiveId [dropoff_{G1}_1], markerEntityId [1], zoneHostId [2], position [x: 1.0, y: 2.0, z: 3.0] [Team_MissionFeatures][Missions]");
+        let m = marker(&raw).unwrap();
+        assert_eq!(m.key, format!("dropoff_{G1}_1"));
+        assert_eq!(m.side, Side::Dropoff);
+        assert_eq!(commodity_of_contract(&m.contract).as_deref(), Some("Waste"));
+        assert_eq!(
+            marker(&raw.replace("dropoff_", "pickup_")).unwrap().side,
+            Side::Pickup
+        );
+        // Names in another shape give no cargo; lines without ids no marker.
+        assert_eq!(
+            commodity_of_contract("HaulCargo_SingleToMulti3_RefinedOre_Quartz_Stanton"),
+            None
+        );
+        assert_eq!(commodity_of_contract("CargoHauling_X"), None);
+        assert_eq!(marker("contract [x]"), None);
     }
 
     #[test]

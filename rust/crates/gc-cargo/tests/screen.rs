@@ -118,13 +118,19 @@ fn a_saved_ship_hold_flags_extra_loads() {
 fn plan_view_shows_contracts_by_status_and_is_remembered() {
     let board = CargoHandle::in_memory();
     board.apply_lines(&lines());
-    let mut h = harness(board);
+    let mut h = harness(board.clone());
     assert_eq!(h.state().screen.view(), View::Fly);
     h.get_by_label("Plan").click();
     h.run();
     assert_eq!(h.state().screen.view(), View::Plan);
     assert_eq!(h.state().env.prefs.str(PREF_VIEW), Some("plan"));
+    // Accepted until the game says the cargo is picked up.
+    assert!(has(&h, "Accepted (1)"));
+    assert!(has(&h, "Carrying (0)"));
+    board.apply_lines(&[p(&format!("<2026-06-28T18:04:00.000Z> [Notice] <ObjectiveUpserted> Received ObjectiveUpserted push message for: mission_id {M1} - objective_id pickup_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0 - state MISSION_OBJECTIVE_STATE_COMPLETED - created 0 - flags=ShowInLog| [Team_GameServices][Missions]"))]);
+    h.run();
     assert!(has(&h, "Carrying (1)"));
+    assert!(has(&h, "Picked up 1 of 1"));
     assert!(has(&h, "Done (1)"));
     assert!(has(&h, "Accepted (0)"));
     assert!(has(&h, "0 / 7 SCU delivered"));
