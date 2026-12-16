@@ -92,6 +92,8 @@ pub struct Health {
     pub heard_live: bool,
     /// A Resync is running.
     pub resyncing: bool,
+    /// Log files read and to read in the running Resync, once known.
+    pub resync_files: Option<(usize, usize)>,
 }
 
 impl Health {
@@ -116,6 +118,7 @@ struct State {
     started: Instant,
     last_live: Option<Instant>,
     resyncing: bool,
+    resync_files: Option<(usize, usize)>,
     repaint: Option<Repaint>,
 }
 
@@ -212,6 +215,7 @@ impl CargoHandle {
                 started: Instant::now(),
                 last_live: None,
                 resyncing: false,
+                resync_files: None,
                 repaint: None,
             })),
         }
@@ -310,6 +314,7 @@ impl CargoHandle {
             quiet: now.saturating_duration_since(since),
             heard_live: st.last_live.is_some(),
             resyncing: st.resyncing,
+            resync_files: st.resync_files.filter(|_| st.resyncing),
         }
     }
 
@@ -477,6 +482,7 @@ impl LineObserver for CargoObserver {
     fn on_replay_start(&mut self) {
         let mut st = self.h.lock();
         st.resyncing = true;
+        st.resync_files = None;
         st.version += 1;
         st.wake();
     }
@@ -484,6 +490,21 @@ impl LineObserver for CargoObserver {
     fn on_replay_end(&mut self) {
         let mut st = self.h.lock();
         st.resyncing = false;
+        st.resync_files = None;
+        st.version += 1;
+        st.wake();
+    }
+
+    /// The board only moves forward and only for contracts it knows, so it
+    /// does not matter which file comes first: take today's log first and
+    /// be right for this game launch within seconds.
+    fn replay_live_first(&self) -> bool {
+        true
+    }
+
+    fn on_replay_progress(&mut self, done: usize, total: usize) {
+        let mut st = self.h.lock();
+        st.resync_files = Some((done, total));
         st.version += 1;
         st.wake();
     }

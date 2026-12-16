@@ -834,3 +834,104 @@ fn a_delivery_line_fills_in_a_stop_the_markers_listed() {
     assert_eq!(b.missions[M1].outcome(), None);
     assert_eq!(card(&b, M1).stage, route::Stage::PartlyDelivered);
 }
+
+// Resync reads today's log before the old ones (2026-12-16).
+
+#[test]
+fn a_resync_ends_the_same_whichever_file_is_read_first() {
+    // Two open contracts: one from an earlier launch, one from today.
+    let mut board = live(&hauling());
+    board.apply(&start("2026-06-29T18:00:00.000Z"));
+    for l in untracked().iter().skip(1) {
+        board.apply(&stop_marker_for(l, M2));
+    }
+    let old = [
+        start(T0),
+        deliver("2026-06-28T19:00:00.000Z", M1, G1, 3, 7, "Iron", FD),
+        upsert(
+            "2026-06-28T19:05:00.000Z",
+            M1,
+            &format!("pickup_{G1}_0"),
+            "COMPLETED",
+        ),
+        // A contract the board never had stays off it.
+        accept(
+            "2026-06-28T19:06:00.000Z",
+            M3,
+            "Junior | Small Haul | from X",
+        ),
+    ];
+    let today = [
+        start("2026-06-29T18:00:00.000Z"),
+        deliver("2026-06-29T18:10:00.000Z", M1, G1, 5, 7, "Iron", FD),
+        upsert(
+            "2026-06-29T18:20:00.000Z",
+            M2,
+            &format!("pickup_{G1}_0"),
+            "COMPLETED",
+        ),
+        upsert(
+            "2026-06-29T18:30:00.000Z",
+            M2,
+            &format!("dropoff_{G1}_0"),
+            "COMPLETED",
+        ),
+        upsert("2026-06-29T18:40:00.000Z", M1, &key(G1), "COMPLETED"),
+        end("2026-06-29T18:41:00.000Z", M1, "Complete"),
+    ];
+    let run = |files: [&[ParsedLine]; 2]| {
+        let mut b = board.clone();
+        for l in files.into_iter().flatten() {
+            b.apply_from(l, Source::Archive);
+        }
+        b
+    };
+    let old_first = run([&old, &today]);
+    let today_first = run([&today, &old]);
+    // Open contracts match in every detail, and every contract in how it
+    // ended. A finished contract ignores lines read after its end line, so
+    // its leftover detail (here an old pickup) may differ; nothing shows it.
+    let open = |b: &Board| -> Vec<_> {
+        let open = b.missions.values().filter(|m| m.outcome().is_none());
+        open.cloned().collect()
+    };
+    let ends = |b: &Board| -> Vec<_> {
+        let all = b.missions.values();
+        all.map(|m| (m.mission_id.clone(), m.outcome())).collect()
+    };
+    assert_eq!(open(&today_first), open(&old_first));
+    assert_eq!(ends(&today_first), ends(&old_first));
+    assert_eq!(today_first.diagnostics, old_first.diagnostics);
+    assert_eq!(old_first.missions[M1].outcome(), Some(Outcome::Completed));
+    assert_eq!(card(&old_first, M2).stage, route::Stage::PartlyDelivered);
+    assert!(!old_first.missions.contains_key(M3));
+    // Today's log alone already gives today's picture.
+    let mut quick = board.clone();
+    for l in &today {
+        quick.apply_from(l, Source::Archive);
+    }
+    assert_eq!(card(&quick, M2), card(&old_first, M2));
+}
+
+/// The same marker or accept line, for another mission.
+fn stop_marker_for(l: &ParsedLine, mission: &str) -> ParsedLine {
+    gc_parse::parse_line(&l.raw.replace(M1, mission)).expect("parses")
+}
+
+#[test]
+fn the_observer_reports_resync_progress() {
+    use gc_core::LineObserver;
+    let h = handle();
+    let mut o = h.observer();
+    assert!(o.replay_live_first());
+    let now = Instant::now();
+    assert_eq!(h.health(now).resync_files, None);
+    o.on_replay_start();
+    assert!(h.health(now).resyncing);
+    assert_eq!(h.health(now).resync_files, None);
+    o.on_replay_progress(3, 10);
+    assert_eq!(h.health(now).resync_files, Some((3, 10)));
+    o.on_replay_end();
+    assert!(!h.health(now).resyncing);
+    assert_eq!(h.health(now).resync_files, None);
+}

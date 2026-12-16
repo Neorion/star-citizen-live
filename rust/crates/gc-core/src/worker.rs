@@ -1157,7 +1157,10 @@ fn find_rotated(dir: &Path, prev: &LiveIdent, consumed: u64) -> Option<PathBuf> 
 
 /// Feed one observer every known log file again (see [`crate::Core::replay`]).
 /// Archive files first (oldest first, as discovery lists them), then the
-/// live log up to its last complete line. Stops early on shutdown.
+/// live log up to its last complete line; the live log comes first for an
+/// observer that asks ([`crate::LineObserver::replay_live_first`]). Tells
+/// the observer how many files are read as it goes. Stops early on
+/// shutdown.
 pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::Found) {
     let mut files: Vec<(PathBuf, String, LogRole)> = sh
         .lock_files()
@@ -1179,12 +1182,20 @@ pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::Found) {
             false
         }
     };
-    if off(obs.call(|g| g.on_replay_start())) {
+    let mut live_first = false;
+    if off(obs.call(|g| {
+        g.on_replay_start();
+        live_first = g.replay_live_first();
+    })) {
         return;
     }
+    if live_first && files.last().is_some_and(|f| f.2 == LogRole::Live) {
+        files.rotate_right(1);
+    }
+    let total = files.len();
     let batch = sh.tuning.batch_lines.max(1);
-    for (path, key, role) in files {
-        if sh.stopping() {
+    for (done, (path, key, role)) in files.into_iter().enumerate() {
+        if sh.stopping() || off(obs.call(|g| g.on_replay_progress(done, total))) {
             break;
         }
         let Ok(reader) = ArchiveReader::open(&path, role, 0) else {
@@ -1220,6 +1231,9 @@ pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::Found) {
                 break;
             }
         }
+    }
+    if !sh.stopping() {
+        obs.call(|g| g.on_replay_progress(total, total));
     }
     off(obs.call(|g| g.on_replay_end()));
 }

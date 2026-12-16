@@ -429,7 +429,8 @@ impl Core {
         Arc::new(CoreApi::new(Arc::clone(&self.shared)))
     }
 
-    /// Re-read every known log file (archive and live, oldest first) on a
+    /// Re-read every known log file (archive oldest first, then live; live
+    /// first for an observer that asks) on a
     /// background thread and feed only the observer named `name`. The
     /// store is not touched. Returns false if no such observer exists or a
     /// replay for it is already running.

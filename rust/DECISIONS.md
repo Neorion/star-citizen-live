@@ -4,6 +4,25 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-16 Cargo Resync reads today's log first and shows progress.**
+  Neo's Resync took about three minutes to fix a board that only needed
+  today's log, because a replay read all 1,649 old files first. Now:
+  - A module can ask a replay for the live log first
+    (`LineObserver::replay_live_first`, default off). Only the cargo board
+    asks. Other modules keep archive first, then live.
+  - A replay tells its module how many files are read
+    (`on_replay_progress`). The Cargo tab shows "reading today's log
+    first", then "Older logs: n of m files" with a bar.
+  - Why the order is safe for the board: in a replay every line only
+    updates contracts already on the board, and progress only moves
+    forward. A test replays the same two files in both orders: open
+    contracts come out identical, and every contract ends the same way.
+    One difference is by design and not shown anywhere: a finished
+    contract ignores lines read after its end line, so detail from an older
+    file may be missing on it.
+  - Not measured on Neo's machine yet: how fast the board is right after
+    pressing Resync (expected: seconds).
+
 - **2026-12-16 Cargo board: every contract shows its cargo, stops and
   pickups, from marker lines.** Neo ran the build against a live session
   with six Red Wind contracts and sent the game's contract screens: the

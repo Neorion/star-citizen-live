@@ -176,7 +176,25 @@ impl CargoScreen {
     fn banner(&self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let Some(h) = self.health else { return };
         if h.resyncing {
-            sub(ui, "Resync running: re-reading the game logs.");
+            match h.resync_files {
+                Some((done, total)) if total > 0 => {
+                    let what = if done == 0 {
+                        "Resync running: reading today's log first.".to_string()
+                    } else {
+                        format!(
+                            "Resync running: today's log is read, the board is up to date for this \
+                             launch. Older logs: {done} of {total} files."
+                        )
+                    };
+                    sub(ui, what);
+                    ui.add(
+                        egui::ProgressBar::new(done as f32 / total as f32)
+                            .desired_width(320.0)
+                            .show_percentage(),
+                    );
+                }
+                _ => sub(ui, "Resync running: re-reading the game logs."),
+            }
             return;
         }
         if !h.log_quiet() {

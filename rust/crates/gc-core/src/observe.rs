@@ -42,6 +42,16 @@ pub trait LineObserver: Send {
     fn on_lines(&mut self, batch: &ObservedBatch<'_>);
     fn on_replay_start(&mut self) {}
     fn on_replay_end(&mut self) {}
+    /// True to have a replay read the live `Game.log` before the archive
+    /// files instead of after them. Only for a module whose result does not
+    /// depend on the order lines arrive in: it is then right for the
+    /// current game launch within seconds, not after the whole archive.
+    fn replay_live_first(&self) -> bool {
+        false
+    }
+    /// During a replay: `done` of `total` log files are read. Called once
+    /// with `done` 0 right after `on_replay_start`, then after each file.
+    fn on_replay_progress(&mut self, _done: usize, _total: usize) {}
 }
 
 pub type SharedObserver = Arc<Mutex<dyn LineObserver>>;

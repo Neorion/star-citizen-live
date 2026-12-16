@@ -18,6 +18,10 @@ struct Tally {
     replay_runs: usize,
     replay_done: usize,
     live_lines: usize,
+    /// Whether each replayed batch was live, without repeats.
+    replay_order: Vec<bool>,
+    progress: Vec<(usize, usize)>,
+    live_first: bool,
 }
 
 struct Counter(Arc<Mutex<Tally>>);
@@ -29,6 +33,9 @@ impl LineObserver for Counter {
     fn on_lines(&mut self, b: &ObservedBatch<'_>) {
         let mut t = self.0.lock().unwrap();
         if b.replay {
+            if t.replay_order.last() != Some(&b.live) {
+                t.replay_order.push(b.live);
+            }
             t.replayed += b.lines.len();
         } else {
             t.stored += b.lines.len();
@@ -41,6 +48,14 @@ impl LineObserver for Counter {
         let mut t = self.0.lock().unwrap();
         t.replay_runs += 1;
         t.replayed = 0;
+        t.replay_order.clear();
+        t.progress.clear();
+    }
+    fn replay_live_first(&self) -> bool {
+        self.0.lock().unwrap().live_first
+    }
+    fn on_replay_progress(&mut self, done: usize, total: usize) {
+        self.0.lock().unwrap().progress.push((done, total));
     }
     fn on_replay_end(&mut self) {
         self.0.lock().unwrap().replay_done += 1;
@@ -119,6 +134,22 @@ fn observers_get_each_line_once_and_replay_feeds_them_again() {
         "a replay sees the same lines as the store"
     );
     assert_eq!(t.stored, stored, "a replay does not go through the store");
+    assert_eq!(t.replay_order, [false, true], "archive, then live");
+    assert_eq!(t.progress, [(0, 2), (1, 2), (2, 2)]);
+    drop(t);
+
+    // An observer that asks gets the live log first, and the same lines.
+    tally.lock().unwrap().live_first = true;
+    assert!(core.replay("counter"));
+    wait_for("live-first replay to finish", || {
+        tally.lock().unwrap().replay_done == 2
+    });
+    let mut t = tally.lock().unwrap();
+    assert_eq!(t.replay_order, [true, false], "live, then archive");
+    assert_eq!(t.replayed, stored);
+    assert_eq!(t.progress, [(0, 2), (1, 2), (2, 2)]);
+    t.live_first = false;
+    t.replay_done = 1;
     drop(t);
 
     // The replayer handle: start, refuse a second start, wait for the end.

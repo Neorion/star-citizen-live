@@ -210,6 +210,25 @@ fn the_toolbar_resync_asks_for_a_replay() {
 }
 
 #[test]
+fn a_running_resync_shows_how_far_it_is() {
+    use gc_core::LineObserver;
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    let mut o = board.observer();
+    let mut h = harness(board);
+    o.on_replay_start();
+    o.on_replay_progress(0, 40);
+    h.run();
+    assert!(has(&h, "reading today's log first"));
+    o.on_replay_progress(10, 40);
+    h.run();
+    assert!(has(&h, "Older logs: 10 of 40 files"));
+    o.on_replay_end();
+    h.run();
+    assert!(!has(&h, "Resync running"));
+}
+
+#[test]
 fn mark_done_by_hand_then_undo() {
     let board = CargoHandle::in_memory();
     board.apply_lines(&lines());
