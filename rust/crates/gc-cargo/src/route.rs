@@ -7,6 +7,7 @@
 //! grouping, not a shortest path.
 
 use crate::board::{self, AmountFrom, Board, Outcome};
+use crate::known::PlaceBook;
 use crate::places;
 
 /// One drop-off leg.
@@ -28,6 +29,8 @@ pub struct Leg {
     pub drop_key: String,
     /// Known only from a marker line: no title or cargo in the log yet.
     pub details_unknown: bool,
+    /// `scu` was typed in by the player, not read from the log.
+    pub typed: bool,
 }
 
 /// One pickup and its drop-offs.
@@ -59,6 +62,8 @@ pub struct Route {
     pub missions: usize,
     pub dropoffs: usize,
     pub total_scu: u32,
+    /// The part of `total_scu` typed in by the player.
+    pub typed_scu: u32,
     pub carried_over: usize,
     pub awaiting: usize,
     /// Contracts known only from a marker line.
@@ -74,6 +79,12 @@ impl Route {
 /// Builds the route. `ship_scu`: the hold size, to flag pickups that need
 /// more than one load.
 pub fn build(board: &Board, ship_scu: Option<u32>) -> Route {
+    build_named(board, ship_scu, None)
+}
+
+/// [`build`], naming drop-offs the log does not name from the places
+/// learned on this PC, or by their "Unnamed stop" label.
+pub fn build_named(board: &Board, ship_scu: Option<u32>, book: Option<&PlaceBook>) -> Route {
     let mut r = Route::default();
     let mut hubs: Vec<Hub> = Vec::new();
     for m in board.missions.values() {
@@ -121,11 +132,12 @@ pub fn build(board: &Board, ship_scu: Option<u32>) -> Route {
             carried_over: carried,
             drop_key: String::new(),
             details_unknown: !m.details_known(),
+            typed: false,
         };
         if !m.details_known() {
             r.details_unknown += 1;
         }
-        let open: Vec<_> = m.parcels.values().filter(|p| p.remaining() > 0).collect();
+        let open: Vec<_> = m.parcels.values().filter(|p| p.to_move() > 0).collect();
         if open.is_empty() {
             r.awaiting += 1;
             let dropoff = m.title_dropoff.clone();
@@ -138,18 +150,32 @@ pub fn build(board: &Board, ship_scu: Option<u32>) -> Route {
             continue;
         }
         for p in open {
-            let dropoff = p.station.clone().or_else(|| m.title_dropoff.clone());
+            let learned = || Some(book?.name(p.pos.as_ref()?)?.0.to_string());
+            let label = || book?.label(p.pos.as_ref()?);
+            let dropoff = p
+                .station
+                .clone()
+                .or_else(learned)
+                .or_else(|| m.title_dropoff.clone())
+                .or_else(label);
             let body = p
                 .body
                 .clone()
                 .or_else(|| dropoff.as_deref().and_then(places::body_of_station));
-            hub.collect_scu += p.remaining();
+            let typed = p.scu_need == 0;
+            hub.collect_scu += p.to_move();
+            if typed {
+                r.typed_scu += p.to_move();
+            }
             hub.legs.push(Leg {
                 dropoff,
                 body,
                 drop_key: p.drop_key.clone(),
-                commodity: Some(p.commodity.clone()),
-                scu: Some(p.remaining()),
+                commodity: Some(p.commodity.clone())
+                    .filter(|c| !c.is_empty())
+                    .or_else(|| m.commodity.clone()),
+                scu: Some(p.to_move()),
+                typed,
                 ..base.clone()
             });
         }
@@ -515,6 +541,7 @@ pub fn stops_tracked(r: &Route, tracked: Option<&str>) -> Vec<Stop> {
         for l in &h.legs {
             let Some(place) = &l.dropoff else { continue };
             let item = match (l.scu, &l.commodity) {
+                (Some(s), Some(c)) if l.typed => format!("{s} SCU {c} (typed in)"),
                 (Some(s), Some(c)) => format!("{s} SCU {c}"),
                 _ => format!("{} (cargo not loaded yet)", l.contract_type),
             };

@@ -4,6 +4,35 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-17 Cargo: name a place by hand, typed-in SCU in the Fly view,
+  and a tracking fix (H8, H9).** Neo chose "small fixes first".
+  - **Name a place by hand (H8).** In By location, a place the log has
+    not named has "Name this place" (then "Rename"). The name is kept in
+    `cargo/places.json` with the learned ones, marked "named by you", and
+    is used for every contract that stops at that position, in all three
+    views. Undo takes it back; saving an empty name returns the place to
+    its "Unnamed stop" letter. A name from a delivery line replaces a hand
+    name (it keeps the player's spelling when they agree), and a place a
+    delivery line has named cannot be renamed. A contract title never
+    changes a hand name.
+  - **Typed-in SCU counts in the route (H9).** A stop with a typed
+    amount is now a leg of the suggested route and a stop in the Fly view,
+    under its learned name, hand name or "Unnamed stop" label, marked
+    "(typed in)". It counts in "SCU to move" (the tile says "part typed
+    in"), in the hold bar and in the "more than your hold" note. "Mark
+    delivered here" works on such a stop. Still true: the hold bar counts
+    every amount on the route whether or not it is picked up yet
+    (inferred, as before).
+  - **Fix: "tracked in game" for stops with no amount.** The board only
+    marked the tracked stop when the log gave it an amount, so the stops
+    with no delivery lines, the ones that most need telling apart, never
+    showed it. The 2026-12-16 report said they would; that was wrong. Now
+    any stop not yet done is marked, in By location and on the Fly card.
+  - Proof: 3 new unit tests and 2 new screen tests; the tracking test
+    failed before the fix. `cargo test -p gc-cargo`: 67 unit and 20
+    screen tests pass, clippy and fmt clean (verified on Neo's PC). Not
+    verified: the screen in a real session.
+
 - **2026-12-16 Cargo board by location, and typed-in SCU (H2 and H4).**
   Neo's words: "flip the board view to destination so I know how much I
   need to drop off/pickup by location." Built in `gc-cargo`; `gc-parse` is

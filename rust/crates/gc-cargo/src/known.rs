@@ -40,6 +40,8 @@ pub enum NameFrom {
     Delivery,
     /// A contract title (inferred).
     Title,
+    /// Typed in by the player ("named by you").
+    Hand,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,7 +122,8 @@ impl PlaceBook {
         // "Checkmate".
         let long_of = |long: &str, short: &str| {
             long.len() > short.len()
-                && long.starts_with(short)
+                && long.is_char_boundary(short.len())
+                && long[..short.len()].eq_ignore_ascii_case(short)
                 && long[short.len()..].starts_with(' ')
         };
         match self.find_mut(&pos) {
@@ -129,10 +132,15 @@ impl PlaceBook {
                 let (name, from) = match (k.from, from) {
                     (None, _) => (name, from),
                     // A delivery line confirms a title's name, or corrects it.
-                    (Some(NameFrom::Title), NameFrom::Delivery) if long_of(name, &held) => {
+                    // It does the same for a name typed in by the player.
+                    (Some(NameFrom::Title | NameFrom::Hand), NameFrom::Delivery)
+                        if long_of(name, &held) || held.eq_ignore_ascii_case(name) =>
+                    {
                         (held.as_str(), from)
                     }
-                    (Some(NameFrom::Title), NameFrom::Delivery) => (name, from),
+                    (Some(NameFrom::Title | NameFrom::Hand), NameFrom::Delivery) => (name, from),
+                    // A title never changes a name the player typed.
+                    (Some(NameFrom::Hand), _) => return false,
                     (Some(f), _) if long_of(&held, name) => (name, f),
                     _ => return false,
                 };
@@ -153,6 +161,43 @@ impl PlaceBook {
                 true
             }
         }
+    }
+
+    /// Names the place at `pos` by hand, or with `None` (or an empty name)
+    /// takes a hand name away again. False when a delivery line already
+    /// named the place, or nothing changes.
+    pub fn name_by_hand(&mut self, pos: Pos, name: Option<&str>) -> bool {
+        let name = name.map(str::trim).filter(|n| !n.is_empty());
+        match (self.find_mut(&pos), name) {
+            (Some(k), _) if k.from == Some(NameFrom::Delivery) => false,
+            (Some(k), Some(n)) => {
+                let same = k.name.as_deref() == Some(n) && k.from == Some(NameFrom::Hand);
+                k.name = Some(n.to_string());
+                k.from = Some(NameFrom::Hand);
+                !same
+            }
+            (Some(k), None) if k.from == Some(NameFrom::Hand) => {
+                k.name = None;
+                k.from = None;
+                true
+            }
+            (Some(_), None) | (None, None) => false,
+            (None, Some(n)) => {
+                self.places.push(Known {
+                    pos,
+                    name: Some(n.to_string()),
+                    from: Some(NameFrom::Hand),
+                    tag: None,
+                });
+                true
+            }
+        }
+    }
+
+    /// Puts back what the table held for `pos` (undo).
+    pub fn put_back(&mut self, pos: Pos, was: Option<Known>) {
+        self.places.retain(|k| !same_place(&k.pos, &pos));
+        self.places.extend(was);
     }
 
     /// Gives an unnamed place its label number; true when the table changed.

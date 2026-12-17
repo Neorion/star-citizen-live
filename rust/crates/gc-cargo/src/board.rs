@@ -160,6 +160,18 @@ impl Parcel {
         }
     }
 
+    /// SCU still to move for the route and the hold: what is left of the
+    /// log's amount, else the amount typed in while the stop is not done.
+    pub fn to_move(&self) -> u32 {
+        if self.scu_need > 0 {
+            self.remaining()
+        } else if self.done() {
+            0
+        } else {
+            self.scu_typed.unwrap_or(0)
+        }
+    }
+
     pub fn remaining(&self) -> u32 {
         if self.hand_delivered || self.log_delivered {
             0
@@ -728,14 +740,28 @@ impl Board {
             }
             (Side::Dropoff, State::InProgress) => {
                 let changed = before.as_ref() != Some(&*m);
-                let open = m.parcels.get(&o.key).filter(|p| p.remaining() > 0);
+                // Any stop not yet done, with or without an amount in the log.
+                let open = m.parcels.get(&o.key).filter(|p| !p.done());
                 let Some(p) = open.filter(|_| live) else {
                     return changed;
                 };
-                let place = p.station.clone().or_else(|| m.title_dropoff.clone());
-                let to = place.as_deref().unwrap_or(&p.destination);
+                let one_stop = m.parcels.len() == 1;
+                let place = p.station.clone().or_else(|| {
+                    m.title_dropoff
+                        .clone()
+                        .filter(|_| p.scu_need > 0 || one_stop)
+                });
+                let to = place
+                    .as_deref()
+                    .or(Some(p.destination.as_str()).filter(|d| !d.is_empty()))
+                    .unwrap_or("a stop the log does not name");
+                let what = if p.commodity.is_empty() {
+                    "cargo"
+                } else {
+                    p.commodity.as_str()
+                };
                 let t = Tracked {
-                    text: format!("Deliver {} to {to}", p.commodity),
+                    text: format!("Deliver {what} to {to}"),
                     at: ts.map(str::to_string),
                     place,
                     mission_id: Some(o.mission_id),

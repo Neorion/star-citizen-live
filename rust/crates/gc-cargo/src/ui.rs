@@ -25,6 +25,7 @@
 
 use crate::board::AmountFrom;
 use crate::location::{self, NameSource, Place, Row};
+use crate::parse::Pos;
 use crate::route::{self, Card, Hub, Leg, Position, Route, Stage, Stop, StopKind};
 use crate::{CargoHandle, Health, Manual, OBSERVER};
 use egui::{Color32, Layout, Margin, RichText, Ui};
@@ -82,7 +83,18 @@ pub struct CargoScreen {
     stop_labels: HashMap<(String, String), String>,
     /// The stop whose SCU is being typed in.
     scu_edit: Option<ScuEdit>,
+    /// The place whose name is being typed in.
+    name_edit: Option<NameEdit>,
 }
+
+/// The open "name this place" field.
+struct NameEdit {
+    pos: Pos,
+    text: String,
+}
+
+/// The longest place name that can be typed in.
+const MAX_PLACE_NAME: usize = 60;
 
 /// The open "type in SCU" field.
 struct ScuEdit {
@@ -102,6 +114,8 @@ enum Click {
     Restore(String),
     /// Mission id, drop-off id, the amount typed in (`None` clears it).
     Scu(String, String, Option<u32>),
+    /// A place's position and the name typed in (`None` clears it).
+    Name(Pos, Option<String>),
 }
 
 impl CargoScreen {
@@ -126,6 +140,7 @@ impl CargoScreen {
             names_learned: 0,
             stop_labels: HashMap::new(),
             scu_edit: None,
+            name_edit: None,
         }
     }
 
@@ -163,18 +178,24 @@ impl CargoScreen {
         if self.built_for != Some((v, self.ship_scu)) {
             let board = self.h.board();
             let hold = (self.ship_scu > 0).then_some(self.ship_scu);
-            self.route = route::build(&board, hold);
+            let book = self.h.places();
+            self.route = route::build_named(&board, hold, Some(&book));
             self.cards = route::cards(&board);
             self.tracked = board.tracked.as_ref().map(|t| t.text.clone());
             let place = board.tracked.as_ref().and_then(|t| t.place.clone());
             self.stops = route::stops_tracked(&self.route, place.as_deref());
+            // A tracked stop the log does not name is found by its ids.
+            if let Some(t) = &board.tracked {
+                for s in &mut self.stops {
+                    s.tracked |= s.parcels.iter().any(|(m, k)| t.is_parcel(m, k));
+                }
+            }
             self.removed = board
                 .removed
                 .values()
                 .map(|m| (m.mission_id.clone(), m.contract_type()))
                 .collect();
             self.undo = self.h.undo_label();
-            let book = self.h.places();
             self.places = location::by_place(&board, &book);
             self.stop_labels = location::stop_labels(&self.places);
             self.names_learned = book.named();
@@ -216,6 +237,13 @@ impl CargoScreen {
                     "Saved {n} SCU, typed in. An amount from the game log replaces it; Undo takes it back."
                 ),
                 (true, None) => "Typed-in amount cleared.".to_string(),
+                (false, _) => "Nothing changed.".to_string(),
+            },
+            Click::Name(pos, name) => match (self.h.name_place(pos, name.as_deref()), name) {
+                (true, Some(n)) => format!(
+                    "Named \"{n}\", by you. A name from a delivery line in the game log replaces it; Undo takes it back."
+                ),
+                (true, None) => "Name cleared.".to_string(),
                 (false, _) => "Nothing changed.".to_string(),
             },
         };
@@ -386,7 +414,11 @@ impl CargoScreen {
             stat_tile(
                 ui,
                 &r.total_scu.to_string(),
-                "SCU to move",
+                if r.typed_scu > 0 {
+                    "SCU to move (part typed in)"
+                } else {
+                    "SCU to move"
+                },
                 Some(theme::ACCENT),
             );
         });
@@ -463,7 +495,7 @@ impl CargoScreen {
         }
         for (i, p) in self.places.iter().enumerate() {
             ui.push_id(("place", i), |ui| {
-                if let Some(c) = place_panel(ui, p, &mut self.scu_edit) {
+                if let Some(c) = place_panel(ui, p, &mut self.scu_edit, &mut self.name_edit) {
                     click = Some(c);
                 }
             });
@@ -475,7 +507,12 @@ impl CargoScreen {
 }
 
 /// One place: its name, then what to pick up and what to drop off.
-fn place_panel(ui: &mut Ui, p: &Place, edit: &mut Option<ScuEdit>) -> Option<Click> {
+fn place_panel(
+    ui: &mut Ui,
+    p: &Place,
+    edit: &mut Option<ScuEdit>,
+    name_edit: &mut Option<NameEdit>,
+) -> Option<Click> {
     let mut click = None;
     panel_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -488,8 +525,19 @@ fn place_panel(ui: &mut Ui, p: &Place, edit: &mut Option<ScuEdit>) -> Option<Cli
             title.color(theme::MUTED)
         };
         ui.label(title).on_hover_text(p.source.label());
+        // A place the log has not named can be named by hand.
+        let by_hand = matches!(p.source, NameSource::Unnamed | NameSource::Hand);
+        if let Some(pos) = p.pos.filter(|_| by_hand) {
+            ui.horizontal_wrapped(|ui| {
+                let held = (p.source == NameSource::Hand).then_some(p.label.as_str());
+                if let Some(c) = name_control(ui, name_edit, pos, held) {
+                    click = Some(c);
+                }
+            });
+        }
         match p.source {
             NameSource::Delivery => {}
+            NameSource::Hand => sub(ui, "named by you"),
             NameSource::Title => sub(ui, "name from a contract title (inferred)"),
             NameSource::Unnamed => sub(ui, "no name in the log for this place yet"),
             NameSource::NotInLog => sub(
@@ -553,6 +601,55 @@ fn place_row(ui: &mut Ui, r: &Row, edit: &mut Option<ScuEdit>) -> Option<Click> 
         }
     });
     click
+}
+
+/// "Name this place": a button, then a field with Save and Cancel. Saving
+/// an empty field takes a hand name away.
+fn name_control(
+    ui: &mut Ui,
+    edit: &mut Option<NameEdit>,
+    pos: Pos,
+    held: Option<&str>,
+) -> Option<Click> {
+    let Some(e) = edit.as_mut().filter(|e| e.pos == pos) else {
+        let label = if held.is_some() {
+            "Rename"
+        } else {
+            "Name this place"
+        };
+        let b = ghost_button(ui, label).on_hover_text(
+            "The log has no name for this place. Type the station's name from your contract \
+             manager; it shows as \"named by you\" for every contract that stops here, and a \
+             name from a delivery line in the log replaces it.",
+        );
+        if b.clicked() {
+            *edit = Some(NameEdit {
+                pos,
+                text: held.unwrap_or_default().to_string(),
+            });
+        }
+        return None;
+    };
+    let label = ui.label("Place name").id;
+    let field = ui
+        .add(
+            egui::TextEdit::singleline(&mut e.text)
+                .desired_width(220.0)
+                .char_limit(MAX_PLACE_NAME),
+        )
+        .labelled_by(label);
+    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let save = secondary_button(ui, "Save name").clicked() || enter;
+    let cancel = ghost_button(ui, "Cancel").clicked();
+    if save {
+        let name = Some(e.text.trim().to_string()).filter(|n| !n.is_empty());
+        *edit = None;
+        return Some(Click::Name(pos, name));
+    }
+    if cancel {
+        *edit = None;
+    }
+    None
 }
 
 /// "Type in SCU" for one stop: a button, then a small field with Save and
@@ -645,6 +742,9 @@ fn leg_row(ui: &mut Ui, n: usize, l: &Leg) {
         "drop-off not in log yet",
     );
     let text = match (l.scu, &l.commodity) {
+        (Some(scu), Some(c)) if l.typed => {
+            format!("{n}. Drop {scu} SCU {c} at {to} (typed in)")
+        }
         (Some(scu), Some(c)) => format!("{n}. Drop {scu} SCU {c} at {to}"),
         _ => format!("{n}. {to}: cargo not picked up yet"),
     };

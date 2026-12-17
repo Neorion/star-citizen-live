@@ -22,6 +22,8 @@ use crate::places;
 pub enum NameSource {
     /// A delivery line in the log named it.
     Delivery,
+    /// The player typed the name in.
+    Hand,
     /// A contract title named it (inferred).
     Title,
     /// The log never named this position.
@@ -34,6 +36,9 @@ impl NameSource {
     pub fn label(self) -> &'static str {
         match self {
             NameSource::Delivery => "Name from a delivery line in your game log.",
+            NameSource::Hand => {
+                "Named by you. A name from a delivery line in your game log replaces it."
+            }
             NameSource::Title => "Name from a contract title in your game log (inferred).",
             NameSource::Unnamed => {
                 "The log has no name for this place. It is told apart by its map marker's \
@@ -173,6 +178,7 @@ fn spot(book: &PlaceBook, pos: Option<Pos>, own: Option<(String, NameSource)>) -
         let from = match f {
             NameFrom::Delivery => NameSource::Delivery,
             NameFrom::Title => NameSource::Title,
+            NameFrom::Hand => NameSource::Hand,
         };
         (n.to_string(), from)
     });

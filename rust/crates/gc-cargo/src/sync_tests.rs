@@ -1383,3 +1383,137 @@ fn a_typed_in_amount_is_kept_apart_and_the_log_replaces_it() {
         "60 SCU (from the log)"
     );
 }
+
+// Naming a place by hand, typed-in SCU in the route, and tracking a stop
+// the log gives no amount for (H8, H9, 2026-12-17).
+
+#[test]
+fn a_place_can_be_named_by_hand_and_a_delivery_line_replaces_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = CargoHandle::open(dir.path());
+    h.apply_lines(&two_contracts());
+    let spot = [100, 0, 0];
+    assert!(h.name_place(spot, Some("  My drop  ")));
+    assert!(!h.name_place(spot, Some("My drop")), "no change, no edit");
+    let places = by_place(&h);
+    let p = at(&places, "My drop");
+    assert_eq!(p.source, NameSource::Hand);
+    // Every contract stopping there is under the name.
+    assert_eq!(p.dropoffs.len(), 2);
+    assert_eq!(h.places().name(&spot), Some(("My drop", NameFrom::Hand)));
+    // Saved with the learned places; a contract title never changes it.
+    drop(h);
+    let h = CargoHandle::open(dir.path());
+    let mut book = h.places();
+    assert_eq!(book.name(&spot), Some(("My drop", NameFrom::Hand)));
+    assert!(!book.learn(spot, "Elsewhere", NameFrom::Title));
+    assert!(!book.learn(spot, "My", NameFrom::Title));
+    // Rename, undo, clear: cleared, it is "Unnamed stop A" again.
+    assert!(h.name_place(spot, Some("Checkmate")));
+    assert_eq!(at(&by_place(&h), "Checkmate").body.as_deref(), Some("Pyro"));
+    assert_eq!(h.undo(), Some("place name"));
+    assert_eq!(h.places().name(&spot), Some(("My drop", NameFrom::Hand)));
+    assert!(h.name_place(spot, None));
+    assert!(!h.name_place(spot, Some(" ")));
+    assert_eq!(h.places().name(&spot), None);
+    assert_eq!(at(&by_place(&h), "Unnamed stop A").pos, Some(spot));
+    // The log names the place: its name replaces a hand name, and the
+    // place can no longer be renamed.
+    assert!(h.name_place(spot, Some("My drop")));
+    h.apply_lines(&[
+        start("2026-06-29T18:00:00.000Z"),
+        marker_at(M1, &key(G1), NEAR, 7),
+        deliver("2026-06-29T18:02:00.000Z", M1, G1, 0, 60, "Waste", FD),
+    ]);
+    assert_eq!(h.places().name(&spot), Some((FD, NameFrom::Delivery)));
+    assert!(!h.name_place(spot, Some("My drop")));
+    // A hand name the log agrees with keeps its spelling.
+    let mut book = PlaceBook::default();
+    assert!(book.name_by_hand([1, 1, 1], Some("checkmate")));
+    assert!(book.learn(
+        [1, 1, 1],
+        "Checkmate at the L4 Lagrange of Pyro II",
+        NameFrom::Delivery
+    ));
+    assert_eq!(
+        book.name(&[1, 1, 1]),
+        Some(("checkmate", NameFrom::Delivery))
+    );
+}
+
+#[test]
+fn a_typed_in_amount_counts_in_the_route_the_hold_and_the_stops() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&two_contracts());
+    let route = |h: &CargoHandle| route::build_named(&h.board(), Some(50), Some(&h.places()));
+    // No amounts yet: nothing to move, and the only stop is the pickup.
+    let r = route(&h);
+    assert_eq!((r.total_scu, r.typed_scu, r.awaiting), (0, 0, 2));
+    assert_eq!(route::stops(&r).len(), 1);
+    let k0 = format!("dropoff_{G1}_0");
+    assert!(h.set_scu(M1, &k0, Some(75)));
+    let r = route(&h);
+    assert_eq!((r.total_scu, r.typed_scu, r.awaiting), (75, 75, 1));
+    assert_eq!(route::carrying_scu(&r), 75);
+    assert!(r
+        .notes
+        .iter()
+        .any(|n| n.contains("75 SCU, more than your 50 SCU hold")));
+    let leg = &r.hubs[0].legs.iter().find(|l| l.typed).unwrap();
+    assert_eq!(leg.dropoff.as_deref(), Some("Unnamed stop A"));
+    assert_eq!(
+        (leg.scu, leg.commodity.as_deref()),
+        (Some(75), Some("Waste"))
+    );
+    // The stop is in the Fly view's list under its label, marked typed in.
+    let stops = route::stops(&r);
+    let s = stops
+        .iter()
+        .find(|s| s.kind == route::StopKind::Dropoff)
+        .unwrap();
+    assert_eq!(s.place, "Unnamed stop A");
+    assert_eq!(s.items, ["75 SCU Waste (typed in)"]);
+    assert_eq!(s.parcels, [(M1.to_string(), k0.clone())]);
+    // A hand name carries over to the route.
+    h.name_place([100, 0, 0], Some("Checkmate"));
+    assert_eq!(route::stops(&route(&h)).last().unwrap().place, "Checkmate");
+    // The plain route (no place table) leaves the stop unnamed.
+    let plain = route::build(&h.board(), None);
+    assert_eq!(plain.total_scu, 75);
+    assert_eq!(
+        plain.hubs[0].legs.iter().find(|l| l.typed).unwrap().dropoff,
+        None
+    );
+    // Marked delivered by hand, or completed by the game, it is no longer
+    // cargo to move.
+    assert_eq!(h.mark_delivered(&s.parcels), 1);
+    assert_eq!(route(&h).total_scu, 0);
+    assert_eq!(h.undo(), Some("mark delivered"));
+    assert_eq!(route(&h).total_scu, 75);
+    h.apply_lines(&[upsert("2026-06-28T18:20:00.000Z", M1, &k0, "COMPLETED")]);
+    assert_eq!(route(&h).total_scu, 0);
+}
+
+#[test]
+fn the_game_tracking_a_stop_with_no_amount_marks_it() {
+    // Failed before 2026-12-17: only stops with an amount were tracked.
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&two_contracts());
+    let k1 = format!("dropoff_{G1}_1");
+    h.apply_lines(&[upsert("2026-06-28T18:10:00.000Z", M1, &k1, "INPROGRESS")]);
+    let t = h.board().tracked.unwrap();
+    assert_eq!(
+        (t.mission_id.as_deref(), t.drop_key.as_deref(), t.place),
+        (Some(M1), Some(k1.as_str()), None)
+    );
+    assert_eq!(t.text, "Deliver Waste to a stop the log does not name");
+    let places = by_place(&h);
+    assert!(at(&places, "Unnamed stop B").dropoffs[0].tracked);
+    assert!(at(&places, "Unnamed stop A")
+        .dropoffs
+        .iter()
+        .all(|r| !r.tracked));
+    // Done: no longer tracked.
+    h.apply_lines(&[upsert("2026-06-28T18:20:00.000Z", M1, &k1, "COMPLETED")]);
+    assert_eq!(h.board().tracked, None);
+}

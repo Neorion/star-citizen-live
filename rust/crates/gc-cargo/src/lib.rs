@@ -84,6 +84,10 @@ enum Edit {
         key: String,
         prev: Option<u32>,
     },
+    Named {
+        pos: parse::Pos,
+        was: Option<known::Known>,
+    },
 }
 
 impl Edit {
@@ -95,6 +99,7 @@ impl Edit {
             Edit::Took { removed: false, .. } => "clear",
             Edit::Restored { .. } => "restore",
             Edit::Scu { .. } => "typed SCU",
+            Edit::Named { .. } => "place name",
         }
     }
 }
@@ -461,7 +466,7 @@ impl CargoHandle {
                 .get_mut(id)
                 .and_then(|m| m.parcels.get_mut(key))
             {
-                if !p.hand_delivered && p.remaining() > 0 {
+                if !p.hand_delivered && !p.done() {
                     p.hand_delivered = true;
                     done.push((id.clone(), key.clone()));
                 }
@@ -498,6 +503,21 @@ impl CargoHandle {
             key: key.to_string(),
             prev,
         });
+        st.changed();
+        true
+    }
+
+    /// Names the place at `pos` by hand; `None` or an empty name takes a
+    /// hand name away. False when a delivery line already named it, or
+    /// nothing changes.
+    pub fn name_place(&self, pos: parse::Pos, name: Option<&str>) -> bool {
+        let mut st = self.lock();
+        let was = st.book.find(&pos).cloned();
+        if !st.book.name_by_hand(pos, name) {
+            return false;
+        }
+        st.push(Edit::Named { pos, was });
+        st.save_book();
         st.changed();
         true
     }
@@ -544,6 +564,7 @@ impl CargoHandle {
     /// Undoes the last hand edit; returns what it undid.
     pub fn undo(&self) -> Option<&'static str> {
         let mut st = self.lock();
+        let st = &mut *st;
         let e = st.undo.pop()?;
         let label = e.label();
         let b = &mut st.board;
@@ -586,6 +607,10 @@ impl CargoHandle {
                 {
                     p.scu_typed = prev;
                 }
+            }
+            Edit::Named { pos, was } => {
+                st.book.put_back(pos, was);
+                st.save_book();
             }
         }
         st.changed();

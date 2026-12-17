@@ -445,8 +445,8 @@ hand) is not yet decided; ask Neo before building.
 Neo flew six Red Wind hauling contracts with the Rust app open. What the
 log gave and did not give is in `DECISIONS.md` (two 2026-12-16 entries).
 These came out of that session; all are Neo's requests unless marked.
-Sizes as in the candidates list below (inferred). H1 to H4 are done; the
-rest are not started.
+Sizes as in the candidates list below (inferred). H1 to H4, H8 and H9 are done;
+the rest are not started.
 
 | # | Item | Notes | Size |
 |---|---|---|---|
@@ -458,11 +458,16 @@ rest are not started.
 | H6 | One shared optimized route (cargo planner Phase 2) | Neo's words: "the route optimization to have an option to run the optimization from whatever view I am in." Agreed shape: one "Optimize route" control in the top bar; every view shows the same result (Fly: next stop; Plan: order numbers; by location: visit order). Pickup before drop-off, hold size respected. Needs distances: from H3's positions if they hold up, else a licensed table (see the reuse list); Pyro to Stanton goes through the jump gate | M to L |
 | H7 | Time one live update | Not measured: how long from a drop-off in game to the stop ticking over on the board. From the code, about a second (file-change notice, 0.7 s fallback poll); the game's own write delay is unknown | S |
 
-| H8 | Name a place by hand (agent's proposal, not started) | An "Unnamed stop" keeps its label until a delivery line names it. Let Neo type the name once ("named by you"); it would be kept in `cargo/places.json` like the learned ones, and a log name would replace it | S |
-| H9 | Typed-in SCU in the Fly view and route (agent's proposal, not started) | The hold bar, "SCU to move" and the suggested route count log amounts only | S |
+| H8 | **Built 2026-12-17.** Name a place by hand (agent's proposal, Neo's yes 2026-12-17) | Built: "Name this place" in By location, "named by you", undoable (DECISIONS). Original note: An "Unnamed stop" keeps its label until a delivery line names it. Let Neo type the name once ("named by you"); it would be kept in `cargo/places.json` like the learned ones, and a log name would replace it | S |
+| H9 | **Built 2026-12-17.** Typed-in SCU in the Fly view and route (agent's proposal, Neo's yes 2026-12-17) | Built, with a fix so "tracked in game" also marks stops that have no amount (DECISIONS). Original note: The hold bar, "SCU to move" and the suggested route count log amounts only | S |
 
-Suggested order: H1, H3, H2 and H4 are done; next H5; H6; H8 and H9 are
-small and can go with either.
+Suggested order: H1 to H4, H8 and H9 are done; next H5, then H6.
+
+For H5, Neo's screenshots are Medal captures in `H:\Medal\Screenshots\Star
+Citizen` (380 PNG files on 2026-12-17, about 8 MB each, 14 from the
+2026-12-16 session; a mix of everything he captures, so the reader must
+first pick out the contract screens). Read-only, and nothing from them
+goes in the repo.
 
 ### Feature candidates (research 2026-12-12, not requested yet)
 

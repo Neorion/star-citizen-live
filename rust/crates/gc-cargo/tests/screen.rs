@@ -435,3 +435,67 @@ fn cancel_leaves_the_amount_alone() {
         .values()
         .all(|m| m.parcels.values().all(|p| p.scu_typed.is_none())));
 }
+
+// Naming a place by hand, and typed-in SCU in the Fly view (H8, H9).
+
+#[test]
+fn name_an_unnamed_place_then_undo() {
+    use egui::accesskit::Role;
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let mut h = harness_with(board.clone(), places_prefs());
+    // One button per place the log has not named; none on Ruin Station.
+    assert_eq!(h.query_all_by_label("Name this place").count(), 2);
+    h.query_all_by_label("Name this place")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    h.get_by_role(Role::TextInput).focus();
+    h.run();
+    h.get_by_role(Role::TextInput).type_text("Checkmate");
+    h.run();
+    h.get_by_label("Save name").click();
+    h.run();
+    assert!(has(&h, "Checkmate (Pyro)"));
+    assert!(has(&h, "named by you"));
+    assert!(has(&h, "Named \"Checkmate\", by you"));
+    assert!(has(&h, "Rename"));
+    assert!(!has(&h, "Unnamed stop A"));
+    assert_eq!(board.places().named(), 2);
+    // The Plan card uses the same name.
+    h.get_by_label("Plan").click();
+    h.run();
+    assert!(has(&h, "Checkmate: SCU not in the log"));
+    h.get_by_label("Undo place name").click();
+    h.run();
+    assert!(has(&h, "Unnamed stop A: SCU not in the log"));
+    assert_eq!(board.places().named(), 1);
+}
+
+#[test]
+fn a_typed_in_amount_shows_in_the_fly_view() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    board.set_scu(
+        M1,
+        "dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0",
+        Some(75),
+    );
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_SHIP_SCU, serde_json::json!(100));
+    let mut h = harness_with(board.clone(), prefs);
+    assert_eq!(h.state().screen.view(), View::Fly);
+    assert!(has(&h, "Drop 75 SCU Waste at Unnamed stop A (typed in)"));
+    assert!(has(&h, "Hold: about 75 / 100 SCU"));
+    assert_eq!(h.state().screen.route().total_scu, 75);
+    // The game tracks that stop: the Fly card says so and leads with it.
+    board.apply_lines(&[p(&format!("<2026-06-28T18:10:00.000Z> [Notice] <ObjectiveUpserted> Received ObjectiveUpserted push message for: mission_id {M1} - objective_id dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0 - state MISSION_OBJECTIVE_STATE_INPROGRESS - created 0 - flags=ShowInLog| [Team_GameServices][Missions]"))]);
+    h.run();
+    assert!(has(&h, "Next: drop off"));
+    assert!(has(&h, "tracked in game"));
+    assert!(has(&h, "Drop: 75 SCU Waste (typed in)"));
+    h.get_by_label("Plan").click();
+    h.run();
+    assert!(has(&h, "SCU to move (part typed in)"));
+}
