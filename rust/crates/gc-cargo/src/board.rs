@@ -251,6 +251,10 @@ pub struct Mission {
     /// Stops read from a contract screenshot that cannot be told apart
     /// yet (see [`crate::shot`]).
     pub shot_loose: Vec<crate::shot::ShotStop>,
+    /// File name (not a path) of the picture of this contract's panel,
+    /// cut from the screenshot it was filled in from. The picture is in
+    /// the `shots` folder beside the saved board.
+    pub shot_image: Option<String>,
 }
 
 impl Mission {
@@ -390,9 +394,10 @@ pub struct Board {
 /// game's objective-state line and the tracked parcel; version 4 adds the
 /// contract name, cargo and stops from marker lines, and pickups; version 5
 /// adds each stop's marker position and the amount typed in by the player;
-/// version 6 adds amounts and loose stops from contract screenshots.
+/// version 6 adds amounts and loose stops from contract screenshots;
+/// version 7 adds the name of the picture of the contract's panel.
 /// Older files load with defaults (a Resync fills in the positions).
-pub const BOARD_VERSION: u32 = 6;
+pub const BOARD_VERSION: u32 = 7;
 
 fn later(a: &mut Option<String>, t: Option<&str>) {
     if let Some(t) = t {

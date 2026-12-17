@@ -2152,6 +2152,7 @@ dependencies = [
  "gc-parse",
  "gc-screen",
  "gc-ui-kit",
+ "image",
  "regex",
  "serde",
  "serde_json",
