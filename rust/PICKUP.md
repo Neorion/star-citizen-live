@@ -76,6 +76,13 @@ Last CI results (verified, re-checked 2026-12-02 by the next agent):
 - `c11ab59` (after the passport sync, Node 26.13.0): every job passed on
   Windows, Linux and macOS, including the MSI install test, which ran the
   bundled Node 26.13.0 and the sidecar (verified, run 47008581836).
+- **The macOS test job is switched off (2026-12-16, Neo: "leave the mac
+  work out of the app for now").** `rust.yml` tests on Windows and Linux
+  only; add `macos-latest` back to the test matrix to restore it. The last
+  macOS run (`51cf1e4`, run 49978360204) failed one test,
+  `voice::runtime::tests::ticks_while_joined_but_wakes_the_ui_only_on_change`
+  in `gc-app`; not investigated, by Neo's choice. Do not work on macOS
+  unless he asks. The notes below are from before the switch-off.
 - macOS is often **cancelled** because GitHub has no macOS runner free
   ("job was not acquired by Runner"), not because of a code failure. A
   macOS test run is parked in the backlog (O3) by Neo's choice. Agents cannot re-run a job from
