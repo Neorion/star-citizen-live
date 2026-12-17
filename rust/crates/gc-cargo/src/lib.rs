@@ -14,7 +14,8 @@
 //!   `data_dir/cargo/places.json`.
 //! - [`shot`] and [`reader`]: amounts and place names read from
 //!   screenshots of the contract screen in a folder the player chose, on
-//!   this PC, for contracts already on the board.
+//!   this PC, for contracts already on the board. A picture of the
+//!   contract's panel is kept in `data_dir/cargo/shots`.
 //! - [`CargoScreen`]: the Cargo tab.
 //!
 //! The live `Game.log` adds contracts; old logs and a Resync
@@ -52,6 +53,9 @@ pub const OBSERVER: &str = "cargo";
 pub const FOLDER: &str = "cargo";
 /// The saved board.
 pub const FILE_NAME: &str = "board.json";
+/// Folder beside the saved board for the pictures of contract panels cut
+/// from screenshots, one `<contract id>.jpg` per contract filled in.
+pub const SHOTS_FOLDER: &str = "shots";
 /// Tab order: after Mining (55), the other hauling-and-trade tool.
 pub const CARGO_TAB_ORDER: i32 = 57;
 /// Open contracts and no live log line for this long: say so.
@@ -266,11 +270,52 @@ fn save<T: serde::Serialize>(file: &Path, board: &T) -> std::io::Result<()> {
     std::fs::rename(&tmp, file)
 }
 
+/// The picture's file name for contract `id`, when the id is safe to use
+/// as one (ids are GUIDs: letters, digits and dashes).
+fn picture_name(id: &str) -> Option<String> {
+    let safe = !id.is_empty()
+        && id.len() <= 64
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    safe.then(|| format!("{id}.jpg"))
+}
+
+/// Deletes the pictures in `dir` (the `shots` folder) that no contract on
+/// the board refers to, open, finished or removed. Only `.jpg` files
+/// directly in that folder are touched.
+fn sweep_pictures(dir: &Path, board: &Board) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let kept: Vec<&str> = board
+        .missions
+        .values()
+        .chain(board.removed.values())
+        .filter_map(|m| m.shot_image.as_deref())
+        .collect();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let jpg = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("jpg"));
+        let name = entry.file_name();
+        let is_file = entry.file_type().is_ok_and(|t| t.is_file());
+        if is_file && jpg && !kept.iter().any(|k| name.to_str() == Some(*k)) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 impl CargoHandle {
     /// Opens (or starts) `dir/board.json`.
     pub fn open(dir: &Path) -> CargoHandle {
         let file = dir.join(FILE_NAME);
         let (board, error) = load(&file);
+        // Pictures no contract refers to any more go. Not when the board
+        // could not be read: its pictures stay with `board.json.bad`.
+        if error.is_none() {
+            sweep_pictures(&dir.join(SHOTS_FOLDER), &board);
+        }
         let book_file = dir.join(known::FILE_NAME);
         // An unreadable table is started again: the logs rebuild it.
         let book = std::fs::read(&book_file)
@@ -548,29 +593,81 @@ impl CargoHandle {
         shot::find(&st.board, &st.book, s)
     }
 
+    /// Where several contract screenshots belong on the board, matched
+    /// together so each helps to place the others
+    /// ([`shot::find_all`]). Same order as `shots`.
+    pub fn find_shots(&self, shots: &[shot::Shot]) -> Vec<shot::Found> {
+        let st = self.lock();
+        shot::find_all(&st.board, &st.book, shots)
+    }
+
     /// Fills the open contract `id` from a screenshot of it: amounts the
     /// log does not give, and place names. False when the screenshot does
     /// not fit that contract or adds nothing.
+    ///
+    /// When the screenshot's contract panel was found and the board is
+    /// saved to disk, a picture of the panel is saved beside it
+    /// (`shots/<id>.jpg`) and kept with the contract. A picture that
+    /// cannot be made or saved is left out without a word: the fill
+    /// stands. Undo takes the picture off the contract again; the file is
+    /// cleared away the next time the board is opened.
     pub fn fill_from_shot(&self, id: &str, s: &shot::Shot) -> bool {
-        let mut st = self.lock();
-        let st = &mut *st;
-        let Some(m) = st.board.missions.get_mut(id) else {
-            return false;
+        let folder = {
+            let mut st = self.lock();
+            let st = &mut *st;
+            let Some(m) = st.board.missions.get_mut(id) else {
+                return false;
+            };
+            let Some(fit) = shot::fit(m, &st.book, s) else {
+                return false;
+            };
+            let (was, book) = (m.clone(), st.book.clone());
+            if !shot::fill(m, &mut st.book, &fit, s) {
+                return false;
+            }
+            st.push(Edit::Shot {
+                was: Box::new(was),
+                book: Box::new(book),
+            });
+            st.save_book();
+            st.changed();
+            st.file
+                .as_deref()
+                .and_then(Path::parent)
+                .map(|d| d.join(SHOTS_FOLDER))
         };
-        let Some(fit) = shot::fit(m, &st.book, s) else {
-            return false;
-        };
-        let (was, book) = (m.clone(), st.book.clone());
-        if !shot::fill(m, &mut st.book, &fit, s) {
-            return false;
+        // Reading and cutting a screenshot can take a second: the board
+        // is not held meanwhile.
+        if let (Some(folder), Some(panel), Some(name)) = (folder, &s.panel, picture_name(id)) {
+            let saved = std::fs::create_dir_all(&folder).is_ok()
+                && reader::crop_panel(&panel.file, panel.rect, &folder.join(&name)).is_ok();
+            if saved {
+                let mut st = self.lock();
+                if let Some(m) = st.board.missions.get_mut(id) {
+                    m.shot_image = Some(name);
+                    st.changed();
+                }
+            }
         }
-        st.push(Edit::Shot {
-            was: Box::new(was),
-            book: Box::new(book),
-        });
-        st.save_book();
-        st.changed();
         true
+    }
+
+    /// The picture of contract `id`'s panel, when it has one and the file
+    /// is there.
+    pub fn shot_image_path(&self, id: &str) -> Option<PathBuf> {
+        let st = self.lock();
+        let m = st
+            .board
+            .missions
+            .get(id)
+            .or_else(|| st.board.removed.get(id))?;
+        let name = m.shot_image.as_deref()?;
+        // A file name only, never a path out of the folder.
+        if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name) {
+            return None;
+        }
+        let path = st.file.as_deref()?.parent()?.join(SHOTS_FOLDER).join(name);
+        path.is_file().then_some(path)
     }
 
     /// The screenshots already dealt with.

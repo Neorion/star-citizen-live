@@ -5,9 +5,12 @@
 //! contracts; the contract screen always shows them. This module takes the
 //! text lines a text reader found on a screenshot ([`crate::reader`]) and:
 //!
-//! - [`read`] picks out an accepted contract's screen and its stops;
+//! - [`read`] picks out a contract's screen (accepted, or an offer) and
+//!   its stops;
 //! - [`merge`] folds screenshots of the same contract into one;
-//! - [`find`] matches it to a contract already on the board;
+//! - [`find`] matches it to a contract already on the board, and
+//!   [`find_all`] matches several at once, each helping to place the
+//!   others;
 //! - [`fill`] writes the amounts and place names in, marked "from
 //!   screenshot".
 //!
@@ -16,13 +19,43 @@
 //! screenshots. An amount from the log always wins over a screenshot's.
 //! A stop that cannot be told apart yet is kept with the contract
 //! ([`Mission::shot_loose`]) and placed by [`settle`] once it can.
+//!
+//! What tells look-alike contracts apart (second slice, 2026-12-17):
+//!
+//! - A contract filled from one screenshot is not a candidate for a
+//!   screenshot that says something else (another amount, another place).
+//! - One place name means one position (verified on Neo's logs,
+//!   2026-12-16), so a screenshot stop named for a place the table has
+//!   elsewhere cannot be a stop at another position.
+//! - A screenshot of an offer taken just before accepting belongs to the
+//!   contract accepted first after it, within [`OFFER_WINDOW_MS`].
+//! - Screenshots that are certain (one candidate) are filled in on a
+//!   scratch copy, and the others matched again against that
+//!   ([`find_all`]).
+//!
+//! The log records neither which contract is tracked nor the payout, so
+//! those are not used.
 
 use crate::board::{log_ms, Board, Mission, Parcel};
 use crate::known::{is_placeholder, NameFrom, PlaceBook};
+use crate::parse::same_place;
 use crate::places;
+use crate::reader::Rect;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::sync::LazyLock;
+
+/// An offer's screenshot fits a contract accepted at most this long after
+/// it was taken.
+pub const OFFER_WINDOW_MS: f64 = 120_000.0;
+/// A screenshot's file time can be a moment later than the moment it
+/// shows: an accept up to this long before the file time still counts as
+/// after it.
+pub const OFFER_SLACK_MS: f64 = 5_000.0;
+/// Added to the score of an offer's fit: the time ties it to one accept,
+/// which beats anything names and amounts can say.
+pub const OFFER_SCORE: u32 = 100;
 
 /// One "Deliver 0/95 SCU of Waste to Endgame ..." objective on the screen.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,7 +66,16 @@ pub struct ShotStop {
     pub place: String,
 }
 
-/// One accepted contract as a screenshot shows it.
+/// Where the contract panel is on a screenshot: the file and the
+/// rectangle to cut out ([`crate::reader::panel_rect`]). Kept in memory
+/// only, never saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Panel {
+    pub file: PathBuf,
+    pub rect: Rect,
+}
+
+/// One contract as a screenshot shows it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shot {
     /// "Collect Waste from Ruin Station".
@@ -46,6 +88,12 @@ pub struct Shot {
     /// Those screenshots' keys in the already-read list
     /// ([`crate::reader::Seen`]).
     pub sources: Vec<String>,
+    /// The screen showed an offer (no Abandon button), not an accepted
+    /// contract: it is matched by when it was taken (see [`fit`]).
+    pub offer: bool,
+    /// The newest screenshot of it whose contract panel could be found,
+    /// for the picture kept with the contract.
+    pub panel: Option<Panel>,
 }
 
 /// What a screenshot's text turned out to be.
@@ -53,10 +101,13 @@ pub struct Shot {
 pub enum Read {
     /// Not the contract screen.
     Other,
-    /// The contract screen, but of an offer (no Abandon button).
+    /// The contract screen of an offer (no Abandon button) whose
+    /// objectives could not all be read.
     Offer,
     /// An accepted contract whose objectives could not all be read.
     Unclear,
+    /// A contract whose objectives were read: accepted, or an offer
+    /// ([`Shot::offer`]).
     Contract(Shot),
 }
 
@@ -113,14 +164,12 @@ pub fn read(lines: &[String]) -> Read {
     if !has("PRIMARY OBJECTIVES") || !has("CONTRACTED BY") {
         return Read::Other;
     }
-    if !lines
+    let offer = !lines
         .iter()
-        .any(|l| l.trim().eq_ignore_ascii_case("ABANDON"))
-    {
-        return Read::Offer;
-    }
+        .any(|l| l.trim().eq_ignore_ascii_case("ABANDON"));
     let mut shot = Shot {
         files: 1,
+        offer,
         ..Shot::default()
     };
     let mut unclear = false;
@@ -163,7 +212,11 @@ pub fn read(lines: &[String]) -> Read {
         i = j;
     }
     if unclear || shot.stops.is_empty() {
-        Read::Unclear
+        if offer {
+            Read::Offer
+        } else {
+            Read::Unclear
+        }
     } else {
         Read::Contract(shot)
     }
@@ -203,13 +256,37 @@ fn fingerprint(s: &Shot) -> (String, Vec<(u32, String, String)>) {
 
 /// Folds screenshots of the same contract (same pickup, and the same
 /// cargo, amount and place at every stop) into one.
+///
+/// An offer's screenshot is never folded with an accepted contract's:
+/// the two are matched by different rules, and kept apart each is
+/// matched on its own (they land on the same contract, and the second
+/// then has nothing to add). Offers fold with each other only when taken
+/// within [`OFFER_WINDOW_MS`]: the same offer looked at twice, not a
+/// look-alike offered later.
 pub fn merge(shots: Vec<Shot>) -> Vec<Shot> {
+    let near = |a: Option<f64>, b: Option<f64>| match (a, b) {
+        (Some(a), Some(b)) => (a - b).abs() <= OFFER_WINDOW_MS,
+        _ => true,
+    };
     let mut out: Vec<Shot> = Vec::new();
     for s in shots {
-        match out.iter_mut().find(|o| fingerprint(o) == fingerprint(&s)) {
+        let same = |o: &&mut Shot| {
+            o.offer == s.offer
+                && fingerprint(o) == fingerprint(&s)
+                && (!s.offer || near(o.taken_ms, s.taken_ms))
+        };
+        match out.iter_mut().find(same) {
             Some(o) => {
                 o.files += s.files;
                 o.sources.extend(s.sources);
+                // The newest screenshot's picture, when it has one.
+                let newer = match (o.taken_ms, s.taken_ms) {
+                    (Some(a), Some(b)) => b > a,
+                    (a, _) => a.is_none(),
+                };
+                if s.panel.is_some() && (newer || o.panel.is_none()) {
+                    o.panel = s.panel;
+                }
                 o.taken_ms = match (o.taken_ms, s.taken_ms) {
                     (Some(a), Some(b)) => Some(a.max(b)),
                     (a, b) => a.or(b),
@@ -229,7 +306,9 @@ pub struct Fit {
     pub pairs: Vec<(String, usize)>,
     /// Screenshot stops that cannot be told apart yet.
     pub loose: Vec<usize>,
-    /// How much agrees (names and amounts the log also has).
+    /// How much agrees (names and amounts the log or an earlier
+    /// screenshot also has), plus [`OFFER_SCORE`] for an offer matched
+    /// by its time.
     pub score: u32,
     /// How many amounts and place names it would add.
     pub adds: usize,
@@ -251,12 +330,51 @@ fn names<'a>(p: &'a Parcel, book: &'a PlaceBook, hand: bool) -> Vec<&'a str> {
         .collect()
 }
 
-/// Pairs stops with screenshot stops: by name, then by a log amount only
-/// one screenshot stop has, then the last one left with the last one left.
-/// With `strict`, `None` when a stop the log names or sizes has no
-/// partner (the screenshot is of another contract). Without it (placing
-/// kept stops later), such a stop is passed over and a name the player
-/// typed counts too.
+/// The amount a stop is known to have: the log's, else one an earlier
+/// screenshot filled in. 0 when neither says.
+fn fixed(p: &Parcel) -> u32 {
+    if p.scu_need > 0 {
+        p.scu_need
+    } else if p.shot && p.scu_shot {
+        p.scu_typed.unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+/// True when the place table has `s`'s place name at a position that is
+/// not `p`'s (and not at `p`'s). One place name means one position, so
+/// `p` cannot be that stop. A name the player typed is not held against
+/// it: it may be a nickname.
+fn elsewhere(p: &Parcel, s: &ShotStop, book: &PlaceBook) -> bool {
+    let Some(pos) = p.pos else { return false };
+    if s.place.is_empty() {
+        return false;
+    }
+    let mut known = false;
+    for k in &book.places {
+        let Some(name) = k.name.as_deref() else {
+            continue;
+        };
+        if k.from == Some(NameFrom::Hand) || !same_name(name, &s.place) {
+            continue;
+        }
+        if same_place(&k.pos, &pos) {
+            return false;
+        }
+        known = true;
+    }
+    known
+}
+
+/// Pairs stops with screenshot stops: by name, then by a known amount
+/// only one screenshot stop has, then the last one left with the last one
+/// left. With `strict`, `None` when a stop that is named or sized (by the
+/// log or an earlier screenshot) has no partner, or when a screenshot
+/// stop is named for a place the table has at a position this contract
+/// does not go to (the screenshot is of another contract). Without it
+/// (placing kept stops later), such a stop is passed over and a name the
+/// player typed counts too.
 fn assign(
     parcels: &[&Parcel],
     stops: &[&ShotStop],
@@ -268,7 +386,8 @@ fn assign(
     let free = |pairs: &[(usize, usize)], s: usize| !pairs.iter().any(|(_, t)| *t == s);
     let cargo_ok =
         |p: &Parcel, s: &ShotStop| p.commodity.is_empty() || key(&p.commodity) == key(&s.commodity);
-    let amount_ok = |p: &Parcel, s: &ShotStop| p.scu_need == 0 || p.scu_need == s.scu;
+    let amount_ok = |p: &Parcel, s: &ShotStop| fixed(p) == 0 || fixed(p) == s.scu;
+    let apart = |p: &Parcel, s: &ShotStop| strict && elsewhere(p, s, book);
     for (pi, p) in parcels.iter().enumerate() {
         let known = names(p, book, !strict);
         if known.is_empty() {
@@ -287,11 +406,11 @@ fn assign(
             let mut it = (0..stops.len()).filter(|&si| {
                 free(&pairs, si) && stops[si].place.is_empty() && cargo_ok(p, stops[si])
             });
-            it.next().filter(|_| it.next().is_none() && p.scu_need > 0)
+            it.next().filter(|_| it.next().is_none() && fixed(p) > 0)
         };
         match hit {
             Some(si) => {
-                score += 2 + u32::from(p.scu_need > 0) * 2;
+                score += 2 + u32::from(fixed(p) > 0) * 2;
                 pairs.push((pi, si));
             }
             None => match blank().filter(|&si| amount_ok(p, stops[si])) {
@@ -306,11 +425,14 @@ fn assign(
     }
     let paired = |pairs: &[(usize, usize)], pi: usize| pairs.iter().any(|(q, _)| *q == pi);
     for (pi, p) in parcels.iter().enumerate() {
-        if paired(&pairs, pi) || p.scu_need == 0 {
+        if paired(&pairs, pi) || fixed(p) == 0 {
             continue;
         }
         let mut same = (0..stops.len()).filter(|&si| {
-            free(&pairs, si) && stops[si].scu == p.scu_need && cargo_ok(p, stops[si])
+            free(&pairs, si)
+                && stops[si].scu == fixed(p)
+                && cargo_ok(p, stops[si])
+                && !apart(p, stops[si])
         });
         let Some(first) = same.next() else {
             if strict {
@@ -329,10 +451,39 @@ fn assign(
     let open: Vec<usize> = (0..stops.len()).filter(|&si| free(&pairs, si)).collect();
     if let ([pi], [si]) = (left.as_slice(), open.as_slice()) {
         if cargo_ok(parcels[*pi], stops[*si]) {
+            if apart(parcels[*pi], stops[*si]) {
+                return None;
+            }
             pairs.push((*pi, *si));
+        }
+    } else if strict && left.len() >= open.len() {
+        // Every stop still open is one of the stops left: each needs one
+        // it could be.
+        let nowhere = |si: &usize| {
+            left.iter()
+                .all(|&pi| elsewhere(parcels[pi], stops[*si], book))
+        };
+        if open.iter().any(nowhere) {
+            return None;
         }
     }
     Some((pairs, score))
+}
+
+/// The same stop on two screenshots.
+fn same_stop(a: &ShotStop, b: &ShotStop) -> bool {
+    a.scu == b.scu
+        && key(&a.commodity) == key(&b.commodity)
+        && (key(&a.place) == key(&b.place) || same_name(&a.place, &b.place))
+}
+
+/// True when every stop kept from an earlier screenshot is on this one.
+fn kept_agree(kept: &[ShotStop], stops: &[ShotStop]) -> bool {
+    let mut used = vec![false; stops.len()];
+    kept.iter().all(|k| {
+        let hit = (0..stops.len()).find(|&i| !used[i] && same_stop(k, &stops[i]));
+        hit.inspect(|&i| used[i] = true).is_some()
+    })
 }
 
 /// What pairing `p` with `s` would add: an amount, a place name.
@@ -343,6 +494,13 @@ fn adds(p: &Parcel, s: &ShotStop, book: &PlaceBook) -> usize {
 }
 
 /// How `shot` fits the open contract `m`, or `None` when it cannot be it.
+///
+/// It cannot be it when the stop count, pickup or cargo differ, when a
+/// stop the log (or an earlier screenshot) named or sized is not on it,
+/// when it names a place the table has at a position the contract does
+/// not go to, or by its time: an accepted contract's screenshot is not
+/// taken before the accept; an offer's is taken before it, by at most
+/// [`OFFER_WINDOW_MS`].
 pub fn fit(m: &Mission, book: &PlaceBook, shot: &Shot) -> Option<Fit> {
     if m.outcome().is_some() {
         return None;
@@ -351,13 +509,29 @@ pub fn fit(m: &Mission, book: &PlaceBook, shot: &Shot) -> Option<Fit> {
     if n > shot.stops.len() || (m.stops_known && n != shot.stops.len()) {
         return None;
     }
-    // Taken before the contract was accepted: another contract's.
-    if let (Some(taken), Some(first)) = (shot.taken_ms, m.first_seen.as_deref().and_then(log_ms)) {
+    let first = m.first_seen.as_deref().and_then(log_ms);
+    let mut score = 0;
+    if shot.offer {
+        // An offer is looked at, then accepted: the contract's first log
+        // line comes after the screenshot, and soon.
+        let (Some(taken), Some(first)) = (shot.taken_ms, first) else {
+            return None;
+        };
+        if first + OFFER_SLACK_MS < taken || first > taken + OFFER_WINDOW_MS {
+            return None;
+        }
+        score += OFFER_SCORE;
+    } else if let (Some(taken), Some(first)) = (shot.taken_ms, first) {
+        // Taken before the contract was accepted: another contract's.
         if taken + 120_000.0 < first {
             return None;
         }
     }
-    let mut score = 0;
+    // Filled from a screenshot before: the stops kept from it must be on
+    // this one, or this is another contract's.
+    if !kept_agree(&m.shot_loose, &shot.stops) {
+        return None;
+    }
     if let (Some(a), Some(b)) = (m.pickup.as_deref(), shot.pickup.as_deref()) {
         if !same_name(a, b) {
             return None;
@@ -406,20 +580,134 @@ pub enum Found {
     Many(Vec<Fit>),
 }
 
-/// Matches `shot` to the open contracts on the board.
-pub fn find(board: &Board, book: &PlaceBook, shot: &Shot) -> Found {
+/// The contracts `shot` may be of, as far as it alone can tell: every
+/// open contract it fits, cut down to the best.
+fn candidates(board: &Board, book: &PlaceBook, shot: &Shot) -> Vec<Fit> {
     let mut fits: Vec<Fit> = board
         .missions
         .values()
         .filter_map(|m| fit(m, book, shot))
         .collect();
+    if shot.offer {
+        // The contract accepted first after the offer was looked at.
+        let first = |f: &Fit| {
+            let m = board.missions.get(&f.mission_id)?;
+            m.first_seen.as_deref().and_then(log_ms)
+        };
+        let earliest = fits.iter().filter_map(first).min_by(f64::total_cmp);
+        fits.retain(|f| first(f) == earliest);
+    }
+    // Identical contracts look the same on screen, so their screenshots
+    // are one draft. Each contract it would add nothing to accounts for
+    // one of its screenshots; while screenshots are left over, they are
+    // of the look-alikes still to fill.
+    let done = fits.iter().filter(|f| f.adds == 0).count();
+    if done < shot.files && done < fits.len() {
+        fits.retain(|f| f.adds > 0);
+    }
     let best = fits.iter().map(|f| f.score).max();
     fits.retain(|f| Some(f.score) == best);
-    match fits.len() {
-        0 => Found::None,
-        1 => Found::One(fits.remove(0)),
-        _ => Found::Many(fits),
+    fits
+}
+
+/// Matches `shot` to the open contracts on the board.
+pub fn find(board: &Board, book: &PlaceBook, shot: &Shot) -> Found {
+    find_all(board, book, std::slice::from_ref(shot))
+        .pop()
+        .unwrap_or(Found::None)
+}
+
+/// Matches several screenshots' contracts to the open contracts on the
+/// board at once; the answers are in the order of `shots`.
+///
+/// Each screenshot is first matched on its own. Then, one at a time
+/// (offers first), each one with exactly one candidate is filled in on a
+/// scratch copy of the board and the place table, and the others are
+/// matched again against that copy. So what a certain screenshot says (a
+/// stop's amount, the name of a place) tells the others apart exactly as
+/// it will once the player fills it in. Besides, a contract one
+/// screenshot is certain of is not a candidate for a screenshot of
+/// another contract.
+///
+/// It only ever narrows, and never to nothing: a screenshot keeps its
+/// candidates when the step would leave it none. Two different
+/// screenshots certain of the same contract are both left as they are,
+/// and neither is used to place the others (unless just one of them is an
+/// offer, which then counts). Screenshots nothing tells apart stay
+/// [`Found::Many`]: the player picks, and the next call places the rest.
+///
+/// The fits returned are against the real board, so `adds` and `pairs`
+/// say what a fill would do now. Where several contracts fit and every
+/// one has `adds == 0`, there is nothing left to fill in.
+pub fn find_all(board: &Board, book: &PlaceBook, shots: &[Shot]) -> Vec<Found> {
+    let prints: Vec<_> = shots.iter().map(fingerprint).collect();
+    let (mut b, mut k) = (board.clone(), book.clone());
+    let mut cands: Vec<Vec<Fit>> = shots.iter().map(|s| candidates(&b, &k, s)).collect();
+    let mut looked = vec![false; shots.len()];
+    // Contract id and the screenshot that is certain of it.
+    let mut claimed: Vec<(String, usize)> = Vec::new();
+    loop {
+        let only = |i: usize| match cands[i].as_slice() {
+            [f] => Some(f.mission_id.clone()),
+            _ => None,
+        };
+        let next = (0..shots.len())
+            .filter(|&i| !looked[i] && only(i).is_some())
+            .min_by_key(|&i| (!shots[i].offer, i));
+        let Some((i, id)) = next.and_then(|i| Some((i, only(i)?))) else {
+            break;
+        };
+        looked[i] = true;
+        // Another contract's screenshot certain of the same contract: in
+        // doubt, unless this one is an offer and that one is not.
+        let rival = (0..shots.len()).any(|j| {
+            j != i
+                && prints[j] != prints[i]
+                && only(j).as_deref() == Some(id.as_str())
+                && (shots[j].offer || !shots[i].offer)
+        });
+        if rival {
+            continue;
+        }
+        let fit = cands[i][0].clone();
+        if let Some(m) = b.missions.get_mut(&id) {
+            fill(m, &mut k, &fit, &shots[i]);
+        }
+        for m in b.missions.values_mut() {
+            settle(m, &mut k);
+        }
+        claimed.push((id, i));
+        for j in (0..shots.len()).filter(|&j| !looked[j]) {
+            let mut next = candidates(&b, &k, &shots[j]);
+            next.retain(|f| {
+                !claimed
+                    .iter()
+                    .any(|(id, by)| *id == f.mission_id && prints[*by] != prints[j])
+            });
+            if !next.is_empty() {
+                cands[j] = next;
+            }
+        }
     }
+    cands
+        .into_iter()
+        .zip(shots)
+        .map(|(fits, s)| {
+            // As the board is now, not as the scratch copy was.
+            let mut fits: Vec<Fit> = fits
+                .into_iter()
+                .map(|f| {
+                    let real = board.missions.get(&f.mission_id);
+                    real.and_then(|m| fit(m, book, s)).unwrap_or(f)
+                })
+                .collect();
+            match fits.len() {
+                0 => Found::None,
+                1 => Found::One(fits.remove(0)),
+                _ => Found::Many(fits),
+            }
+        })
+        .collect()
 }
 
 /// Writes one paired screenshot stop into its stop. True when it changed.

@@ -6,8 +6,11 @@
 //!   nothing to download, nothing leaves the PC. There is none on other
 //!   systems yet.
 //! - [`scan`]: reads the screenshots in a folder that are new since the
-//!   oldest open contract and returns the accepted contracts on them
-//!   ([`crate::shot`]).
+//!   oldest open contract and returns the contracts on them, accepted
+//!   ones and offers ([`crate::shot`]).
+//! - [`panel_rect`] and [`crop_panel`]: where the contract panel is on a
+//!   screenshot, from the positions of its own buttons and tabs, and a
+//!   picture of just that panel.
 //! - [`Seen`]: the screenshots already dealt with, so a second press of
 //!   the button does not offer them again. Saved as
 //!   `data_dir/cargo/shots.json`: file name, size and time only, never
@@ -15,9 +18,10 @@
 //!
 //! The folder is only read. A screenshot shows more than the contract
 //! (server, chat, other players' names); only the contract's objectives
-//! are kept.
+//! are kept, and a picture only of the contract panel itself, and only
+//! when its edges are certain.
 
-use crate::shot::{self, Read, Shot};
+use crate::shot::{self, Panel, Read, Shot};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Arc;
@@ -32,9 +36,54 @@ const SEEN_LIMIT: usize = 5000;
 /// The saved list's file name.
 pub const SEEN_FILE: &str = "shots.json";
 
+/// A picture of the contract panel is at most this wide, in pixels.
+pub const PANEL_MAX_WIDTH: u32 = 1600;
+
+/// One word on a screenshot and the box around it, in pixels from the
+/// top left of the image.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Word {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// What a text reader found on one image.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Page {
+    /// The text lines, top to bottom.
+    pub lines: Vec<String>,
+    /// Every word with its box. Empty when the reader gives no boxes.
+    pub words: Vec<Word>,
+    /// The image's size in pixels (0 when not known).
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A rectangle on an image, in pixels from the top left.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
 pub trait TextReader: Send + Sync {
     /// The text lines on the image at `file`, top to bottom.
     fn read(&self, file: &Path) -> Result<Vec<String>, String>;
+
+    /// The text lines with each word's box and the image's size. A reader
+    /// that gives no boxes returns the lines alone, and then no picture
+    /// of the contract panel can be cut out.
+    fn read_page(&self, file: &Path) -> Result<Page, String> {
+        Ok(Page {
+            lines: self.read(file)?,
+            ..Page::default()
+        })
+    }
 }
 
 /// The text reader this system has, if any.
@@ -51,7 +100,7 @@ pub fn system() -> Option<Arc<dyn TextReader>> {
 
 #[cfg(windows)]
 mod win {
-    use super::TextReader;
+    use super::{Page, TextReader, Word};
     use std::path::Path;
     use windows::core::HSTRING;
     use windows::Graphics::Imaging::BitmapDecoder;
@@ -63,7 +112,11 @@ mod win {
 
     impl TextReader for WindowsReader {
         fn read(&self, file: &Path) -> Result<Vec<String>, String> {
-            let run = || -> windows::core::Result<Vec<String>> {
+            self.read_page(file).map(|p| p.lines)
+        }
+
+        fn read_page(&self, file: &Path) -> Result<Page, String> {
+            let run = || -> windows::core::Result<Page> {
                 let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
                 let path = HSTRING::from(file.as_os_str());
                 let f = StorageFile::GetFileFromPathAsync(&path)?.join()?;
@@ -71,11 +124,25 @@ mod win {
                 let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
                 let bitmap = decoder.GetSoftwareBitmapAsync()?.join()?;
                 let found = engine.RecognizeAsync(&bitmap)?.join()?;
-                let mut lines = Vec::new();
+                let mut page = Page {
+                    width: decoder.PixelWidth()?,
+                    height: decoder.PixelHeight()?,
+                    ..Page::default()
+                };
                 for l in found.Lines()? {
-                    lines.push(l.Text()?.to_string());
+                    page.lines.push(l.Text()?.to_string());
+                    for w in l.Words()? {
+                        let r = w.BoundingRect()?;
+                        page.words.push(Word {
+                            text: w.Text()?.to_string(),
+                            x: r.X,
+                            y: r.Y,
+                            w: r.Width,
+                            h: r.Height,
+                        });
+                    }
                 }
-                Ok(lines)
+                Ok(page)
             };
             run().map_err(|e| {
                 let m = e.message();
@@ -87,6 +154,145 @@ mod win {
             })
         }
     }
+}
+
+/// True when `w` is exactly the button or tab text `what` (the game writes
+/// them in capitals), whatever punctuation the reader put around it.
+fn is_word(w: &Word, what: &str) -> bool {
+    w.text.trim_matches(|c: char| !c.is_alphanumeric()) == what
+}
+
+/// Where the contract panel is on a screenshot, from the words the game
+/// draws on it: the tab row (OFFERS, ACCEPTED, ...) at the top, the
+/// buttons (ABANDON, SHARE, TRACK or UNTRACK) at the bottom. A screenshot
+/// is as wide as the player's screen and shows chat and overlays beside
+/// the panel; this is the panel alone.
+///
+/// Measured on a 5120x1440 screenshot (2026-12-17): from three text
+/// heights left of the tab row and the Abandon button to three right of
+/// Track, and from two above the tabs to two below the buttons. An offer
+/// has no Abandon button: its accept button stands in, else the lowest of
+/// Share and Track.
+///
+/// `None` when the page has no word boxes or anything is off: no picture
+/// is better than a picture with chat in it.
+pub fn panel_rect(page: &Page) -> Option<Rect> {
+    if page.width == 0 || page.height == 0 {
+        return None;
+    }
+    let words = &page.words;
+    // The tab row: OFFERS with another tab to its right on the same line.
+    let offers = words.iter().find(|o| {
+        is_word(o, "OFFERS")
+            && o.h > 0.0
+            && words.iter().any(|w| {
+                ["ACCEPTED", "HISTORY", "BEACONS"]
+                    .iter()
+                    .any(|t| is_word(w, t))
+                    && w.x > o.x
+                    && (w.y - o.y).abs() <= o.h
+            })
+    })?;
+    let below = |w: &&Word| w.h > 0.0 && w.y > offers.y + offers.h;
+    let lowest = |names: &[&str]| {
+        words
+            .iter()
+            .filter(below)
+            .filter(|w| names.iter().any(|n| is_word(w, n)))
+            .max_by(|a, b| a.y.total_cmp(&b.y))
+    };
+    // The Abandon button sits under the start of the tab row.
+    let abandon = words
+        .iter()
+        .filter(below)
+        .filter(|w| is_word(w, "ABANDON") && (w.x - offers.x).abs() <= 10.0 * w.h)
+        .max_by(|a, b| a.y.total_cmp(&b.y));
+    let anchor = abandon
+        .or_else(|| lowest(&["ACCEPT"]))
+        .or_else(|| lowest(&["SHARE", "TRACK", "UNTRACK"]))?;
+    let h = anchor.h;
+    // The button row: the game's own button words level with the anchor.
+    let row: Vec<&Word> = words
+        .iter()
+        .filter(below)
+        .filter(|w| (w.y - anchor.y).abs() <= 2.0 * h)
+        .filter(|w| {
+            ["ABANDON", "ACCEPT", "OFFER", "SHARE", "TRACK", "UNTRACK"]
+                .iter()
+                .any(|n| is_word(w, n))
+        })
+        .collect();
+    let right_of = |names: &[&str]| {
+        row.iter()
+            .filter(|w| names.iter().any(|n| is_word(w, n)))
+            .map(|w| w.x + w.w)
+            .max_by(f32::total_cmp)
+    };
+    let right = match (right_of(&["TRACK", "UNTRACK"]), abandon) {
+        (Some(r), _) => r,
+        // An accepted contract always has the button: something is off.
+        (None, Some(_)) => return None,
+        (None, None) => right_of(&["ACCEPT", "OFFER", "SHARE"])?,
+    };
+    let left = row
+        .iter()
+        .filter(|w| (w.x - offers.x).abs() <= 10.0 * h)
+        .map(|w| w.x)
+        .fold(offers.x, f32::min);
+    let bottom = row
+        .iter()
+        .map(|w| w.y + w.h)
+        .fold(anchor.y + anchor.h, f32::max);
+    let (pw, ph) = (page.width as f32, page.height as f32);
+    let x0 = (left - 3.0 * h).floor().clamp(0.0, pw);
+    let x1 = (right + 3.0 * h).ceil().clamp(0.0, pw);
+    let y0 = (offers.y - 2.0 * h).floor().clamp(0.0, ph);
+    let y1 = (bottom + 2.0 * h).ceil().clamp(0.0, ph);
+    let (w, h) = (x1 - x0, y1 - y0);
+    if w <= 0.0 || h <= 0.0 || h < 0.4 * ph || !(1.1..=2.2).contains(&(w / h)) {
+        return None;
+    }
+    // The objectives are what the picture is for.
+    let inside = |o: &Word| o.x >= x0 && o.x + o.w <= x1 && o.y >= y0 && o.y + o.h <= y1;
+    if !words.iter().any(|o| is_word(o, "OBJECTIVES") && inside(o)) {
+        return None;
+    }
+    Some(Rect {
+        x: x0 as u32,
+        y: y0 as u32,
+        w: w as u32,
+        h: h as u32,
+    })
+}
+
+/// Cuts `rect` out of the image at `src` and saves it as a JPEG picture
+/// at `dst`, scaled down to [`PANEL_MAX_WIDTH`] when wider. `src` is only
+/// read; `dst` is the only file written (its folder must exist).
+pub fn crop_panel(src: &Path, rect: Rect, dst: &Path) -> Result<(), String> {
+    use image::codecs::jpeg::JpegEncoder;
+    use image::imageops::FilterType;
+    let img = image::ImageReader::open(src)
+        .and_then(|r| r.with_guessed_format())
+        .map_err(|e| format!("could not open the screenshot ({e})"))?
+        .decode()
+        .map_err(|e| format!("could not read the screenshot ({e})"))?;
+    let x = rect.x.min(img.width());
+    let y = rect.y.min(img.height());
+    let w = rect.w.min(img.width() - x);
+    let h = rect.h.min(img.height() - y);
+    if w == 0 || h == 0 {
+        return Err("the contract panel is not on the screenshot".into());
+    }
+    let mut cut = img.crop_imm(x, y, w, h);
+    if w > PANEL_MAX_WIDTH {
+        let nh = (u64::from(h) * u64::from(PANEL_MAX_WIDTH) / u64::from(w)).max(1) as u32;
+        cut = cut.resize_exact(PANEL_MAX_WIDTH, nh, FilterType::Lanczos3);
+    }
+    let mut bytes = Vec::new();
+    JpegEncoder::new_with_quality(&mut bytes, 85)
+        .encode_image(&cut.to_rgb8())
+        .map_err(|e| format!("could not make the picture ({e})"))?;
+    std::fs::write(dst, bytes).map_err(|e| format!("could not save the picture ({e})"))
 }
 
 /// The screenshots already dealt with.
@@ -126,11 +332,13 @@ pub struct Scan {
     pub read: usize,
     /// Screenshots skipped because they were dealt with before.
     pub skipped: usize,
-    /// Accepted contracts found, same-contract screenshots folded.
+    /// Contracts found, same-contract screenshots folded: accepted ones,
+    /// and offers ([`Shot::offer`]) whose objectives could be read.
     pub shots: Vec<Shot>,
-    /// Contract screens whose objectives could not be read.
+    /// Accepted contract screens whose objectives could not be read.
     pub unclear: usize,
-    /// Screenshots that turned out to be something else: mark them seen.
+    /// Screenshots that turned out to be something else (or an offer
+    /// that could not be read): mark them seen.
     pub others: Vec<String>,
     /// The folder or a file could not be read.
     pub error: Option<String>,
@@ -185,11 +393,12 @@ pub fn scan(folder: &Path, since_ms: Option<f64>, seen: &Seen, reader: &dyn Text
     let mut shots = Vec::new();
     for (ms, key, path) in files {
         out.read += 1;
-        match reader.read(&path) {
-            Ok(lines) => match shot::read(&lines) {
+        match reader.read_page(&path) {
+            Ok(page) => match shot::read(&page.lines) {
                 Read::Contract(mut s) => {
                     s.taken_ms = Some(ms);
                     s.sources = vec![key];
+                    s.panel = panel_rect(&page).map(|rect| Panel { file: path, rect });
                     shots.push(s);
                 }
                 Read::Unclear => out.unclear += 1,
