@@ -6,7 +6,7 @@
 //! Inferred, not optimal: the log has no distances, so this is a sensible
 //! grouping, not a shortest path.
 
-use crate::board::{self, AmountFrom, Board, Outcome};
+use crate::board::{self, not_log_note, AmountFrom, Board, Outcome};
 use crate::known::PlaceBook;
 use crate::places;
 
@@ -29,8 +29,10 @@ pub struct Leg {
     pub drop_key: String,
     /// Known only from a marker line: no title or cargo in the log yet.
     pub details_unknown: bool,
-    /// `scu` was typed in by the player, not read from the log.
+    /// `scu` is not from the log: typed in, or read from a screenshot.
     pub typed: bool,
+    /// `scu` was read from a screenshot.
+    pub shot: bool,
 }
 
 /// One pickup and its drop-offs.
@@ -62,8 +64,10 @@ pub struct Route {
     pub missions: usize,
     pub dropoffs: usize,
     pub total_scu: u32,
-    /// The part of `total_scu` typed in by the player.
+    /// The part of `total_scu` not from the log.
     pub typed_scu: u32,
+    /// The part of `typed_scu` read from screenshots.
+    pub shot_scu: u32,
     pub carried_over: usize,
     pub awaiting: usize,
     /// Contracts known only from a marker line.
@@ -133,6 +137,7 @@ pub fn build_named(board: &Board, ship_scu: Option<u32>, book: Option<&PlaceBook
             drop_key: String::new(),
             details_unknown: !m.details_known(),
             typed: false,
+            shot: false,
         };
         if !m.details_known() {
             r.details_unknown += 1;
@@ -164,8 +169,12 @@ pub fn build_named(board: &Board, ship_scu: Option<u32>, book: Option<&PlaceBook
                 .or_else(|| dropoff.as_deref().and_then(places::body_of_station));
             let typed = p.scu_need == 0;
             hub.collect_scu += p.to_move();
+            let shot = typed && p.scu_shot;
             if typed {
                 r.typed_scu += p.to_move();
+            }
+            if shot {
+                r.shot_scu += p.to_move();
             }
             hub.legs.push(Leg {
                 dropoff,
@@ -176,6 +185,7 @@ pub fn build_named(board: &Board, ship_scu: Option<u32>, book: Option<&PlaceBook
                     .or_else(|| m.commodity.clone()),
                 scu: Some(p.to_move()),
                 typed,
+                shot,
                 ..base.clone()
             });
         }
@@ -339,6 +349,9 @@ pub struct Card {
     pub stops: Vec<CardStop>,
     /// SCU typed in by the player for stops the log gives no amount for.
     pub scu_typed: u32,
+    /// Stops read from a screenshot that are not matched to a stop yet:
+    /// "93 SCU Waste to Megumi Refueling".
+    pub loose: Vec<String>,
 }
 
 /// One drop-off stop of a contract.
@@ -449,11 +462,16 @@ pub fn cards(board: &Board) -> Vec<Card> {
                         done: p.done(),
                     })
                     .collect(),
+                loose: m
+                    .shot_loose
+                    .iter()
+                    .map(|s| format!("{} SCU {} to {}", s.scu, s.commodity, s.place))
+                    .collect(),
                 scu_typed: m
                     .parcels
                     .values()
                     .filter_map(|p| p.amount())
-                    .filter(|a| a.1 == AmountFrom::Typed)
+                    .filter(|a| a.1 != AmountFrom::Log)
                     .map(|a| a.0)
                     .sum(),
             }
@@ -541,7 +559,9 @@ pub fn stops_tracked(r: &Route, tracked: Option<&str>) -> Vec<Stop> {
         for l in &h.legs {
             let Some(place) = &l.dropoff else { continue };
             let item = match (l.scu, &l.commodity) {
-                (Some(s), Some(c)) if l.typed => format!("{s} SCU {c} (typed in)"),
+                (Some(s), Some(c)) if l.typed => {
+                    format!("{s} SCU {c} ({})", not_log_note(1, u32::from(l.shot)))
+                }
                 (Some(s), Some(c)) => format!("{s} SCU {c}"),
                 _ => format!("{} (cargo not loaded yet)", l.contract_type),
             };

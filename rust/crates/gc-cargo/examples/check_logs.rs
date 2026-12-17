@@ -195,7 +195,7 @@ fn main() {
             match from {
                 NameFrom::Delivery => by_delivery += 1,
                 NameFrom::Title => by_title += 1,
-                NameFrom::Hand => {}
+                NameFrom::Hand | NameFrom::Shot => {}
             }
             let held = book.find(&pos).map(|k| k.pos);
             if from == NameFrom::Title && book.name(&pos).is_some_and(|(n, _)| n != name) {

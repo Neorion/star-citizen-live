@@ -4,6 +4,56 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-17 Cargo: contract details from screenshots, first slice
+  (H5).** Neo's yes after a trial on his own screenshot folder, with his
+  conditions: no duplicated contracts, no way to add a contract from a
+  screenshot in the first version, and the folder chosen in the app.
+  - **Why.** The game writes amounts and place names to its log only for
+    some contracts. Seen on Neo's logs of 16 and 17 December (two
+    sessions, so likely, not proven): it writes them when no contract is
+    tracked at the moment of accepting. The contract screen always shows
+    them.
+  - **Reader.** The text reader built into Windows (`Windows.Media.Ocr`,
+    through the `windows` crate the capture code already uses). Nothing
+    to download, nothing leaves the PC. Windows only; on other systems
+    the button is there and off. Trial on Neo's folder (383 screenshots,
+    5120x1440): none failed, about 0.4 s each, 24 contract screens
+    picked out, 49 stops read. Today's three were checked against the
+    screens and match; the 21 from June were not checked.
+  - **No duplicates, by design.** A screenshot never adds a contract:
+    the log decides which contracts exist. Screenshots of one contract
+    (same pickup, and the same cargo, total amount and place at every
+    stop) are one draft. A draft is matched to an open contract by stop
+    count, pickup, cargo, the names and amounts the log has, and the
+    time (not taken before the accept). One fit: "Fill in". Several
+    equal fits: the player picks. No fit: left off the board and counted
+    in the message. Offers (no Abandon button) are passed over.
+  - **What a fill does.** Amounts the log lacks, marked "from
+    screenshot" (an amount from the log replaces them, as with typed
+    ones); place names into the learned table as "name from your
+    contract screenshot" (a delivery line replaces them; a name typed by
+    the player stays). A stop that cannot be told apart yet is kept with
+    the contract and shown on its Plan card; naming the stop by hand, or
+    a later log line, places it. Undo takes a fill back.
+  - **Read once.** `cargo/shots.json` in the data folder lists the
+    screenshots dealt with (file name, size and time only). Only
+    screenshots taken since the oldest open contract are read, 80 at
+    most per press.
+  - **Privacy.** A screenshot shows more than the contract (server,
+    chat, other players' names). Only the objectives are kept. The
+    folder path is a preference in the app's data, not in the repo.
+  - **Left out on purpose.** Adding a contract from a screenshot (Neo:
+    "leave it out for the first one"), payouts, the contract id the
+    debug overlay shows, watching the folder, other systems.
+  - Proof: 5 new unit tests and 3 new screen tests (a stand-in reader,
+    so they run on Linux too). `cargo test -p gc-cargo`: 72 unit and 23
+    screen tests pass, clippy and fmt clean (verified on Neo's PC). The
+    real reader, run from the Rust code on his folder against the test
+    app's saved board (read-only): two contracts found on three
+    screenshots, each fitting exactly one open contract; the one the log
+    had no amounts for would gain three amounts and one place name
+    (verified). Not verified: the button in the running app.
+
 - **2026-12-17 Cargo: name a place by hand, typed-in SCU in the Fly view,
   and a tracking fix (H8, H9).** Neo chose "small fixes first".
   - **Name a place by hand (H8).** In By location, a place the log has

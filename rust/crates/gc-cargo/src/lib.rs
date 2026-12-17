@@ -12,6 +12,9 @@
 //!   and drop where), places told apart by marker position.
 //! - [`known`]: place names learned from the player's own logs, saved in
 //!   `data_dir/cargo/places.json`.
+//! - [`shot`] and [`reader`]: amounts and place names read from
+//!   screenshots of the contract screen in a folder the player chose, on
+//!   this PC, for contracts already on the board.
 //! - [`CargoScreen`]: the Cargo tab.
 //!
 //! The live `Game.log` adds contracts; old logs and a Resync
@@ -28,12 +31,14 @@ pub mod known;
 pub mod location;
 pub mod parse;
 pub mod places;
+pub mod reader;
 pub mod route;
+pub mod shot;
 mod ui;
 
 pub use board::{Board, Manual, Mission, Source};
 pub use known::PlaceBook;
-pub use ui::{CargoScreen, View, PREF_SHIP_SCU, PREF_VIEW};
+pub use ui::{CargoScreen, View, PREF_SHIP_SCU, PREF_SHOT_FOLDER, PREF_VIEW};
 
 use gc_core::{LineObserver, ObservedBatch, Observers};
 use gc_screen::Registry;
@@ -83,6 +88,13 @@ enum Edit {
         id: String,
         key: String,
         prev: Option<u32>,
+        prev_shot: bool,
+    },
+    /// A contract filled from a screenshot: the contract and the place
+    /// table as they were.
+    Shot {
+        was: Box<Mission>,
+        book: Box<known::PlaceBook>,
     },
     Named {
         pos: parse::Pos,
@@ -99,6 +111,7 @@ impl Edit {
             Edit::Took { removed: false, .. } => "clear",
             Edit::Restored { .. } => "restore",
             Edit::Scu { .. } => "typed SCU",
+            Edit::Shot { .. } => "screenshot fill",
             Edit::Named { .. } => "place name",
         }
     }
@@ -134,6 +147,9 @@ struct State {
     book: known::PlaceBook,
     book_file: Option<PathBuf>,
     learner: known::Learner,
+    /// Screenshots already dealt with.
+    seen: reader::Seen,
+    seen_file: Option<PathBuf>,
     position: Option<route::Position>,
     file: Option<PathBuf>,
     version: u64,
@@ -155,7 +171,12 @@ impl State {
     fn changed(&mut self) {
         self.version += 1;
         // A place on the board with no name gets its "Unnamed stop" label.
-        if self.label_unnamed() {
+        let mut book_changed = self.label_unnamed();
+        // A kept screenshot stop is placed once it can be told apart.
+        for m in self.board.missions.values_mut() {
+            book_changed |= shot::settle(m, &mut self.book);
+        }
+        if book_changed {
             self.save_book();
         }
         if let Some(file) = &self.file {
@@ -256,7 +277,17 @@ impl CargoHandle {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        Self::with(board, Some(file), error, book, Some(book_file))
+        let h = Self::with(board, Some(file), error, book, Some(book_file));
+        let seen_file = dir.join(reader::SEEN_FILE);
+        {
+            let mut st = h.lock();
+            st.seen = std::fs::read(&seen_file)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            st.seen_file = Some(seen_file);
+        }
+        h
     }
 
     /// A board kept in memory only (tests).
@@ -285,6 +316,8 @@ impl CargoHandle {
                 book,
                 book_file,
                 learner: known::Learner::default(),
+                seen: reader::Seen::default(),
+                seen_file: None,
                 position: None,
                 file,
                 version: 0,
@@ -498,13 +531,72 @@ impl CargoHandle {
             return false;
         }
         let prev = std::mem::replace(&mut p.scu_typed, scu);
+        let prev_shot = std::mem::replace(&mut p.scu_shot, false);
         st.push(Edit::Scu {
             id: id.to_string(),
             key: key.to_string(),
             prev,
+            prev_shot,
         });
         st.changed();
         true
+    }
+
+    /// Where a contract screenshot belongs on the board.
+    pub fn find_shot(&self, s: &shot::Shot) -> shot::Found {
+        let st = self.lock();
+        shot::find(&st.board, &st.book, s)
+    }
+
+    /// Fills the open contract `id` from a screenshot of it: amounts the
+    /// log does not give, and place names. False when the screenshot does
+    /// not fit that contract or adds nothing.
+    pub fn fill_from_shot(&self, id: &str, s: &shot::Shot) -> bool {
+        let mut st = self.lock();
+        let st = &mut *st;
+        let Some(m) = st.board.missions.get_mut(id) else {
+            return false;
+        };
+        let Some(fit) = shot::fit(m, &st.book, s) else {
+            return false;
+        };
+        let (was, book) = (m.clone(), st.book.clone());
+        if !shot::fill(m, &mut st.book, &fit, s) {
+            return false;
+        }
+        st.push(Edit::Shot {
+            was: Box::new(was),
+            book: Box::new(book),
+        });
+        st.save_book();
+        st.changed();
+        true
+    }
+
+    /// The screenshots already dealt with.
+    pub fn seen_shots(&self) -> reader::Seen {
+        self.lock().seen.clone()
+    }
+
+    /// Remembers screenshots as dealt with.
+    pub fn mark_shots_seen(&self, keys: &[String]) {
+        let mut st = self.lock();
+        if st.seen.add(keys) {
+            if let Some(file) = &st.seen_file {
+                let _ = save(file, &st.seen);
+            }
+        }
+    }
+
+    /// Log time (ms since 1970) of the oldest open contract's first line.
+    pub fn oldest_open_ms(&self) -> Option<f64> {
+        let st = self.lock();
+        st.board
+            .missions
+            .values()
+            .filter(|m| m.outcome().is_none())
+            .filter_map(|m| m.first_seen.as_deref().and_then(board::log_ms))
+            .min_by(f64::total_cmp)
     }
 
     /// Names the place at `pos` by hand; `None` or an empty name takes a
@@ -599,14 +691,28 @@ impl CargoHandle {
                     b.removed.insert(id, m);
                 }
             }
-            Edit::Scu { id, key, prev } => {
+            Edit::Scu {
+                id,
+                key,
+                prev,
+                prev_shot,
+            } => {
                 if let Some(p) = b
                     .missions
                     .get_mut(&id)
                     .and_then(|m| m.parcels.get_mut(&key))
                 {
                     p.scu_typed = prev;
+                    p.scu_shot = prev_shot;
                 }
+            }
+            Edit::Shot { was, book } => {
+                // Only while the contract is still on the board.
+                if let Some(m) = b.missions.get_mut(&was.mission_id) {
+                    *m = *was;
+                }
+                st.book = *book;
+                st.save_book();
             }
             Edit::Named { pos, was } => {
                 st.book.put_back(pos, was);

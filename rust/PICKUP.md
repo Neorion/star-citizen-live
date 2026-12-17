@@ -167,7 +167,7 @@ rust/
   crates/gc-screen       Screen trait, Registry, Action, Cx
   crates/gc-screens-*    local, identity, social, places, fleets, files
   crates/gc-insights     deaths, shards, quiet servers     crates/gc-ledger  ledger, mining
-  crates/gc-cargo        hauling board, board by location and suggested cargo route (Cargo tab)
+  crates/gc-cargo        hauling board, board by location, suggested cargo route, contract screenshot reading (Cargo tab)
                          examples/check_logs.rs: read-only check of its rules on real logs
   crates/gc-overlay      in-game overlay    crates/gc-capture screen capture
   crates/gc-ui-kit       design tokens and widgets (ArtCraft-style)
@@ -445,8 +445,8 @@ hand) is not yet decided; ask Neo before building.
 Neo flew six Red Wind hauling contracts with the Rust app open. What the
 log gave and did not give is in `DECISIONS.md` (two 2026-12-16 entries).
 These came out of that session; all are Neo's requests unless marked.
-Sizes as in the candidates list below (inferred). H1 to H4, H8 and H9 are done;
-the rest are not started.
+Sizes as in the candidates list below (inferred). H1 to H4, H8, H9 and the first
+slice of H5 are done; the rest are not started.
 
 | # | Item | Notes | Size |
 |---|---|---|---|
@@ -454,14 +454,19 @@ the rest are not started.
 | H2 | **Built 2026-12-16.** Board by location | Built: a third view "By location"; places keyed on marker position, names learned locally into `cargo/places.json` in the data folder (Full resync learns from every old log), "Unnamed stop A" where the log has no name; no distances (DECISIONS). Neo's words: "flip the board view to destination so I know how much I need to drop off/pickup by location." A third view beside Fly and Plan: each place, what to pick up and drop there, SCU totals. Blocked in part by data: for contracts with no delivery lines the log has no place names or amounts. H3, H4 and H5 fill that | M |
 | H3 | **Checked 2026-12-16: positions identify a place, `zoneHostId` does not, distances only within one zone (DECISIONS).** Place identity from marker positions (agent's proposal) | Every pickup and drop-off marker line carries a position. Same position, same place, so stops group by location with no name. Names can be learned on the player's own PC: "from X" or "to X" in a contract title names the pickup or drop-off marker's position, and a delivery line names its stop's. Local only. Check first on real logs: that positions repeat exactly for one place and share one frame (the line also has a `zoneHostId`) | M |
 | H4 | **Built 2026-12-16.** Type in the SCU on a card (agent's proposal) | Built: "Type in SCU" on drop-off stops with no log amount (By location and Plan), shown as "typed in", undoable, replaced by a later log amount (board format 5). Original note: For contracts whose amounts are not in the log; "set by you" label, as the other hand fixes | S |
-| H5 | Contract screenshot reading (cargo planner Phase 3) | Neo, 2026-12-16: "It should read the contract and add useful information not captured in the log", on the PC, not a cloud model (as his JavaScript version did with tesseract.js). Fills amounts, pickup and drop-off places and payout into a draft he confirms. Neo's six contract screenshots from this session are the first test set (kept off the repo) | L |
+| H5 | **First slice built 2026-12-17.** Contract screenshot reading (cargo planner Phase 3) | Built: "Read screenshots" on a folder chosen in the app, Windows' built-in reader, drafts the player confirms, fills amounts and place names on contracts already on the board, never adds one (DECISIONS). Left for later: payouts, the on-screen contract id, watching the folder, other systems, adding an unmatched contract (Neo: not in the first version). Original note: Neo, 2026-12-16: "It should read the contract and add useful information not captured in the log", on the PC, not a cloud model (as his JavaScript version did with tesseract.js). Fills amounts, pickup and drop-off places and payout into a draft he confirms. Neo's six contract screenshots from this session are the first test set (kept off the repo) | L |
 | H6 | One shared optimized route (cargo planner Phase 2) | Neo's words: "the route optimization to have an option to run the optimization from whatever view I am in." Agreed shape: one "Optimize route" control in the top bar; every view shows the same result (Fly: next stop; Plan: order numbers; by location: visit order). Pickup before drop-off, hold size respected. Needs distances: from H3's positions if they hold up, else a licensed table (see the reuse list); Pyro to Stanton goes through the jump gate | M to L |
 | H7 | Time one live update | Not measured: how long from a drop-off in game to the stop ticking over on the board. From the code, about a second (file-change notice, 0.7 s fallback poll); the game's own write delay is unknown | S |
 
 | H8 | **Built 2026-12-17.** Name a place by hand (agent's proposal, Neo's yes 2026-12-17) | Built: "Name this place" in By location, "named by you", undoable (DECISIONS). Original note: An "Unnamed stop" keeps its label until a delivery line names it. Let Neo type the name once ("named by you"); it would be kept in `cargo/places.json` like the learned ones, and a log name would replace it | S |
 | H9 | **Built 2026-12-17.** Typed-in SCU in the Fly view and route (agent's proposal, Neo's yes 2026-12-17) | Built, with a fix so "tracked in game" also marks stops that have no amount (DECISIONS). Original note: The hold bar, "SCU to move" and the suggested route count log amounts only | S |
 
-Suggested order: H1 to H4, H8 and H9 are done; next H5, then H6.
+Suggested order: H1 to H4, H8, H9 and the first slice of H5 are done.
+Next is Neo's call after he has used it: the rest of H5, or H6. Parked
+by Neo ("not yet", 2026-12-17): a tip in the Cargo tab to press Untrack
+before accepting a contract, which seems to make the game write the
+amounts to its log, and a tidy-up of a "Type in SCU" button that wraps
+onto its own row.
 
 For H5, Neo's screenshots are captures from the Medal app in a folder on
 his PC (ask him for the path; it is not kept in the repo): 380 PNG files

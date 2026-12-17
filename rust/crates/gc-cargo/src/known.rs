@@ -42,6 +42,8 @@ pub enum NameFrom {
     Title,
     /// Typed in by the player ("named by you").
     Hand,
+    /// Read from a screenshot of the contract screen.
+    Shot,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,12 +135,21 @@ impl PlaceBook {
                     (None, _) => (name, from),
                     // A delivery line confirms a title's name, or corrects it.
                     // It does the same for a name typed in by the player.
-                    (Some(NameFrom::Title | NameFrom::Hand), NameFrom::Delivery)
-                        if long_of(name, &held) || held.eq_ignore_ascii_case(name) =>
-                    {
+                    (
+                        Some(NameFrom::Title | NameFrom::Hand | NameFrom::Shot),
+                        NameFrom::Delivery,
+                    ) if long_of(name, &held) || held.eq_ignore_ascii_case(name) => {
                         (held.as_str(), from)
                     }
-                    (Some(NameFrom::Title | NameFrom::Hand), NameFrom::Delivery) => (name, from),
+                    (
+                        Some(NameFrom::Title | NameFrom::Hand | NameFrom::Shot),
+                        NameFrom::Delivery,
+                    ) => (name, from),
+                    // A screenshot's name beats a title's (inferred).
+                    (Some(NameFrom::Title), NameFrom::Shot) if long_of(name, &held) => {
+                        (held.as_str(), from)
+                    }
+                    (Some(NameFrom::Title), NameFrom::Shot) => (name, from),
                     // A title never changes a name the player typed.
                     (Some(NameFrom::Hand), _) => return false,
                     (Some(f), _) if long_of(&held, name) => (name, f),

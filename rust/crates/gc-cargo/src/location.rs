@@ -12,7 +12,7 @@
 //! No distances: positions are local to their zone, so places are listed,
 //! not ordered by how far apart they are.
 
-use crate::board::{AmountFrom, Board, Mission};
+use crate::board::{not_log_note, AmountFrom, Board, Mission};
 use crate::known::{NameFrom, PlaceBook};
 use crate::parse::{same_place, Pos};
 use crate::places;
@@ -24,6 +24,8 @@ pub enum NameSource {
     Delivery,
     /// The player typed the name in.
     Hand,
+    /// Read from a screenshot of the contract screen.
+    Shot,
     /// A contract title named it (inferred).
     Title,
     /// The log never named this position.
@@ -38,6 +40,9 @@ impl NameSource {
             NameSource::Delivery => "Name from a delivery line in your game log.",
             NameSource::Hand => {
                 "Named by you. A name from a delivery line in your game log replaces it."
+            }
+            NameSource::Shot => {
+                "Name read from your contract screenshot. A name from a delivery line in your game log replaces it."
             }
             NameSource::Title => "Name from a contract title in your game log (inferred).",
             NameSource::Unnamed => {
@@ -62,8 +67,11 @@ pub struct Row {
     pub commodity: Option<String>,
     /// SCU here, where known (a pickup: the sum of the contract's stops).
     pub scu: Option<u32>,
-    /// How much of `scu` was typed in by the player.
+    /// How much of `scu` is not from the log (typed in, or read from a
+    /// screenshot).
     pub scu_typed: u32,
+    /// How much of `scu_typed` was read from a screenshot.
+    pub scu_shot: u32,
     /// Stops of this row with no amount in the log or typed in.
     pub no_amount: usize,
     pub done: bool,
@@ -84,8 +92,14 @@ impl Row {
         };
         match self.scu {
             Some(s) if self.scu_typed == 0 => format!("{s} SCU (from the log){more}"),
-            Some(s) if self.scu_typed >= s => format!("{s} SCU (typed in){more}"),
-            Some(s) => format!("{s} SCU ({} typed in){more}", self.scu_typed),
+            Some(s) if self.scu_typed >= s => {
+                format!("{s} SCU ({}){more}", not_log_note(s, self.scu_shot))
+            }
+            Some(s) => format!(
+                "{s} SCU ({} {}){more}",
+                self.scu_typed,
+                not_log_note(self.scu_typed, self.scu_shot)
+            ),
             None => "SCU not in the log".to_string(),
         }
     }
@@ -97,8 +111,10 @@ pub struct Totals {
     /// Rows not done.
     pub open: usize,
     pub scu: u32,
-    /// The part of `scu` typed in by the player.
+    /// The part of `scu` not from the log.
     pub typed: u32,
+    /// The part of `typed` read from screenshots.
+    pub shot: u32,
     /// Open stops with no amount.
     pub no_amount: usize,
 }
@@ -110,6 +126,7 @@ impl Totals {
             t.open += 1;
             t.scu += r.scu.unwrap_or(0);
             t.typed += r.scu_typed;
+            t.shot += r.scu_shot;
             t.no_amount += r.no_amount;
         }
         t
@@ -126,7 +143,11 @@ impl Totals {
             (n, _) => format!("{n} SCU"),
         };
         if self.typed > 0 {
-            s.push_str(&format!(" ({} typed in)", self.typed));
+            s.push_str(&format!(
+                " ({} {})",
+                self.typed,
+                not_log_note(self.typed, self.shot)
+            ));
         }
         if self.no_amount > 0 {
             if !s.is_empty() {
@@ -179,6 +200,7 @@ fn spot(book: &PlaceBook, pos: Option<Pos>, own: Option<(String, NameSource)>) -
             NameFrom::Delivery => NameSource::Delivery,
             NameFrom::Title => NameSource::Title,
             NameFrom::Hand => NameSource::Hand,
+            NameFrom::Shot => NameSource::Shot,
         };
         (n.to_string(), from)
     });
@@ -268,7 +290,13 @@ fn pickup_rows(board: &Board, book: &PlaceBook, m: &Mission, places: &mut Vec<Pl
     let typed: u32 = amounts
         .iter()
         .flatten()
-        .filter(|a| a.1 == AmountFrom::Typed)
+        .filter(|a| a.1 != AmountFrom::Log)
+        .map(|a| a.0)
+        .sum();
+    let shot: u32 = amounts
+        .iter()
+        .flatten()
+        .filter(|a| a.1 == AmountFrom::Shot)
         .map(|a| a.0)
         .sum();
     let unknown = amounts.iter().filter(|a| a.is_none()).count();
@@ -297,6 +325,7 @@ fn pickup_rows(board: &Board, book: &PlaceBook, m: &Mission, places: &mut Vec<Pl
             // The log does not split a contract's cargo between pickups.
             scu: (single && scu > 0).then_some(scu),
             scu_typed: if single { typed } else { 0 },
+            scu_shot: if single { shot } else { 0 },
             no_amount: if single {
                 unknown.max(usize::from(amounts.is_empty()))
             } else {
@@ -339,8 +368,9 @@ pub fn by_place(board: &Board, book: &PlaceBook) -> Vec<Place> {
                     .filter(|c| !c.is_empty())
                     .or_else(|| m.commodity.clone()),
                 scu: amount.map(|a| a.0),
-                scu_typed: amount
-                    .filter(|a| a.1 == AmountFrom::Typed)
+                scu_typed: amount.filter(|a| a.1 != AmountFrom::Log).map_or(0, |a| a.0),
+                scu_shot: amount
+                    .filter(|a| a.1 == AmountFrom::Shot)
                     .map_or(0, |a| a.0),
                 no_amount: usize::from(amount.is_none()),
                 done: p.done(),

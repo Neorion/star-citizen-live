@@ -1354,7 +1354,7 @@ fn a_typed_in_amount_is_kept_apart_and_the_log_replaces_it() {
     // It is saved with the board.
     drop(h);
     let h = CargoHandle::open(dir.path());
-    assert_eq!(h.board().version, 5);
+    assert_eq!(h.board().version, 6);
     assert_eq!(h.board().missions[M1].parcels[&k0].scu_typed, Some(75));
     // Undo and clear.
     assert!(h.set_scu(M1, &k0, Some(80)));
@@ -1516,4 +1516,344 @@ fn the_game_tracking_a_stop_with_no_amount_marks_it() {
     // Done: no longer tracked.
     h.apply_lines(&[upsert("2026-06-28T18:20:00.000Z", M1, &k1, "COMPLETED")]);
     assert_eq!(h.board().tracked, None);
+}
+
+// Contract details from screenshots (cargo planner Phase 3, first slice,
+// 2026-12-17). The text lines are shaped like the Windows text reader's
+// output on a contract screen, slips included.
+
+use crate::board::AmountFrom;
+use crate::reader::{self, Seen, TextReader};
+use crate::shot::{self, Found, Read, Shot, ShotStop};
+
+const CHECKMATE: &str = "Checkmate at the L4 Lagrange of Pyro II";
+const STARLIGHT: &str = "Starlight Service Station at the L1 Lagrange of Pyro III";
+
+fn screen(objectives: &[&str], accepted: bool) -> Vec<String> {
+    let mut l = vec!["OFFERS", "ACCEPTED (2/10)", "Reward", "Contracted By"];
+    l.extend(["PRIMARY OBJECTIVES", "745.250", "DETAILS"]);
+    l.extend(objectives);
+    l.push(if accepted { "ABANDON" } else { "ACCEPT OFFER" });
+    l.into_iter().map(str::to_string).collect()
+}
+
+fn stop(scu: u32, place: &str) -> ShotStop {
+    ShotStop {
+        scu,
+        commodity: "Waste".into(),
+        place: place.into(),
+    }
+}
+
+fn shot_of(stops: &[(u32, &str)]) -> Shot {
+    Shot {
+        pickup: Some("Ruin Station".into()),
+        stops: stops.iter().map(|(n, p)| stop(*n, p)).collect(),
+        files: 1,
+        ..Shot::default()
+    }
+}
+
+#[test]
+fn a_contract_screen_is_read_wrapped_lines_and_slips_included() {
+    let lines = screen(
+        &[
+            "O Deliver 0/95 SCU of Waste to Endgame at the L3",
+            "Lagrange of Pyro VI.",
+            "o Collect Waste from Ruin Station.",
+            "O Deliver O/SB SCU of Waste to Rod's Fuel 'N Supplies at",
+            "the L4 Lagrange of Pyro V.",
+            "O Collect Waste from Ruin Station.",
+            "Deliver 23/93 SCU of Waste to Megumi Refueling at the LS",
+            "Lagrange of Pyro Ill.",
+            "o Collect Waste from Ruin Station.",
+        ],
+        true,
+    );
+    let Read::Contract(s) = shot::read(&lines) else {
+        panic!("not read as a contract: {:?}", shot::read(&lines));
+    };
+    assert_eq!(s.pickup.as_deref(), Some("Ruin Station"));
+    assert_eq!(
+        s.stops,
+        [
+            stop(95, "Endgame at the L3 Lagrange of Pyro VI"),
+            stop(58, "Rod's Fuel 'N Supplies at the L4 Lagrange of Pyro V"),
+            // The total counts, not the part delivered.
+            stop(93, "Megumi Refueling at the L5 Lagrange of Pyro III"),
+        ]
+    );
+    // An offer (no Abandon button), another screen, an unreadable amount.
+    let offer = screen(&["Deliver 0/5 SCU of Waste to Checkmate."], false);
+    assert_eq!(shot::read(&offer), Read::Offer);
+    let hud: Vec<String> = vec!["Deliver 0/5 SCU of Waste to Checkmate.".into()];
+    assert_eq!(shot::read(&hud), Read::Other);
+    let bad = screen(&["Deliver 0/?? SCU of Waste to Checkmate."], true);
+    assert_eq!(shot::read(&bad), Read::Unclear);
+    // The game's own blank: a placeholder is no name.
+    let blank = screen(&["Deliver 0/90 SCU of Waste to Destination1Address."], true);
+    let Read::Contract(b) = shot::read(&blank) else {
+        panic!()
+    };
+    assert_eq!(b.stops[0].scu, 90);
+    // Look-alike letters do not make two places.
+    assert!(shot::same_name(
+        "HDPC-CassilIo on Hurston",
+        "HDPC-Cassillo on Hurston"
+    ));
+    assert!(shot::same_name(
+        "Ruin Station",
+        "Ruin Station above Pyro VI"
+    ));
+    assert!(!shot::same_name("Ruin Station", "Rat's Nest"));
+}
+
+#[test]
+fn screenshots_of_one_contract_are_one_draft() {
+    let mut a = shot_of(&[(95, CHECKMATE), (58, STARLIGHT)]);
+    a.taken_ms = Some(1000.0);
+    a.sources = vec!["a".into()];
+    // Mid-haul, stops listed the other way round: the same contract.
+    let mut b = shot_of(&[(58, STARLIGHT), (95, CHECKMATE)]);
+    b.taken_ms = Some(5000.0);
+    b.sources = vec!["b".into()];
+    let other = shot_of(&[(95, CHECKMATE), (60, STARLIGHT)]);
+    let merged = shot::merge(vec![a, other.clone(), b]);
+    assert_eq!(merged.len(), 2);
+    assert_eq!((merged[0].files, merged[0].taken_ms), (2, Some(5000.0)));
+    assert_eq!(merged[0].sources, ["a", "b"]);
+    assert_eq!(merged[1], other);
+}
+
+#[test]
+fn a_screenshot_fills_a_contract_on_the_board_and_never_adds_one() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&two_contracts());
+    let before = h.board();
+    // Five stops: no contract on the board has five. Nothing is added.
+    let five = shot_of(&[
+        (1, "A place"),
+        (2, "B place"),
+        (3, "C place"),
+        (4, "D place"),
+        (5, "E place"),
+    ]);
+    assert_eq!(h.find_shot(&five), Found::None);
+    assert!(!h.fill_from_shot(M1, &five));
+    assert_eq!(h.board(), before);
+    // Taken before the contract was accepted: another contract's.
+    let mut early = shot_of(&[(75, CHECKMATE), (40, STARLIGHT)]);
+    early.taken_ms = crate::board::log_ms("2026-06-28T17:00:00.000Z");
+    assert_eq!(h.find_shot(&early), Found::None);
+    // Two stops: only the first contract has two. Neither stop has a name
+    // yet, so both are kept with the contract.
+    let two = shot_of(&[(75, CHECKMATE), (40, STARLIGHT)]);
+    let Found::One(fit) = h.find_shot(&two) else {
+        panic!("{:?}", h.find_shot(&two));
+    };
+    assert_eq!(
+        (fit.mission_id.as_str(), fit.pairs.len(), fit.adds),
+        (M1, 0, 2)
+    );
+    assert!(h.fill_from_shot(M1, &two));
+    assert_eq!(h.board().missions.len(), 2);
+    assert_eq!(card(&h.board(), M1).loose.len(), 2);
+    // The pickup has one place: the screen names it.
+    assert_eq!(
+        h.places().name(&[9000, 0, 0]),
+        Some(("Ruin Station", NameFrom::Shot))
+    );
+    // The same screenshot again adds nothing.
+    assert!(matches!(h.find_shot(&two), Found::One(f) if f.adds == 0));
+    assert!(!h.fill_from_shot(M1, &two));
+    // Naming one stop places both: that one by its name, the other as the
+    // one left.
+    assert!(h.name_place([100, 0, 0], Some("Checkmate")));
+    let b = h.board();
+    let m = &b.missions[M1];
+    assert!(m.shot_loose.is_empty());
+    let p0 = &m.parcels[&format!("dropoff_{G1}_0")];
+    let p1 = &m.parcels[&format!("dropoff_{G1}_1")];
+    assert_eq!(p0.amount(), Some((75, AmountFrom::Shot)));
+    assert_eq!(p1.amount(), Some((40, AmountFrom::Shot)));
+    let book = h.places();
+    assert_eq!(book.name(&[100, 0, 0]), Some(("Checkmate", NameFrom::Hand)));
+    assert_eq!(book.name(&[5000, 0, 0]), Some((STARLIGHT, NameFrom::Shot)));
+    let places = by_place(&h);
+    assert_eq!(at(&places, STARLIGHT).source, NameSource::Shot);
+    assert_eq!(
+        at(&places, STARLIGHT).dropoffs[0].amount_text(),
+        "40 SCU (from screenshot)"
+    );
+    let r = route::build_named(&h.board(), None, Some(&h.places()));
+    assert_eq!((r.total_scu, r.typed_scu, r.shot_scu), (115, 115, 115));
+    // The one-stop contract: a hand name may be a nickname, so the stop
+    // is taken as the only one left.
+    let one = shot_of(&[(60, CHECKMATE)]);
+    let Found::One(fit) = h.find_shot(&one) else {
+        panic!("{:?}", h.find_shot(&one));
+    };
+    assert_eq!((fit.mission_id.as_str(), fit.pairs.len()), (M2, 1));
+    assert!(h.fill_from_shot(M2, &one));
+    // Undo takes the fill back, names included.
+    assert_eq!(h.undo(), Some("screenshot fill"));
+    assert_eq!(
+        h.board().missions[M2]
+            .parcels
+            .values()
+            .next()
+            .unwrap()
+            .amount(),
+        None
+    );
+    // An amount from the log replaces a screenshot's; typing over one
+    // makes it "typed in".
+    h.apply_lines(&[deliver(
+        "2026-06-28T18:05:00.000Z",
+        M1,
+        G1,
+        0,
+        80,
+        "Waste",
+        "Checkmate",
+    )]);
+    let b = h.board();
+    let p0 = &b.missions[M1].parcels[&format!("dropoff_{G1}_0")];
+    assert_eq!(p0.amount(), Some((80, AmountFrom::Log)));
+    assert!(h.set_scu(M1, &format!("dropoff_{G1}_1"), Some(41)));
+    let b = h.board();
+    let p1 = &b.missions[M1].parcels[&format!("dropoff_{G1}_1")];
+    assert_eq!(p1.amount(), Some((41, AmountFrom::Typed)));
+    assert_eq!(h.undo(), Some("typed SCU"));
+    let b = h.board();
+    let p1 = &b.missions[M1].parcels[&format!("dropoff_{G1}_1")];
+    assert_eq!(p1.amount(), Some((40, AmountFrom::Shot)));
+}
+
+#[test]
+fn a_screenshot_is_matched_by_the_names_and_amounts_the_log_has() {
+    let h = CargoHandle::in_memory();
+    // Two one-stop contracts from the same pickup, at different places.
+    h.apply_lines(&[
+        start(T0),
+        marker_at(M1, &format!("dropoff_{G1}_0"), NEAR, 7),
+        marker_at(M1, &format!("pickup_{G1}_0"), RUIN, 7),
+        accept("2026-06-28T18:01:00.000Z", M1, HAUL),
+        marker_at(M2, &format!("dropoff_{G2}_0"), FAR, 7),
+        marker_at(M2, &format!("pickup_{G2}_0"), RUIN, 7),
+        accept("2026-06-28T18:01:00.000Z", M2, HAUL),
+    ]);
+    // Nothing tells them apart: the player picks.
+    let s = shot_of(&[(60, CHECKMATE)]);
+    let Found::Many(fits) = h.find_shot(&s) else {
+        panic!("{:?}", h.find_shot(&s));
+    };
+    assert_eq!(fits.len(), 2);
+    // The log names one contract's stop: the screenshot goes there.
+    h.apply_lines(&[deliver(
+        "2026-06-28T18:02:00.000Z",
+        M2,
+        G2,
+        0,
+        60,
+        "Waste",
+        "Checkmate",
+    )]);
+    assert!(matches!(h.find_shot(&s), Found::One(f) if f.mission_id == M2 && f.adds == 0));
+    // Another amount at that place is another contract: only the first fits.
+    let other = shot_of(&[(61, CHECKMATE)]);
+    assert!(matches!(h.find_shot(&other), Found::One(f) if f.mission_id == M1));
+    // A screenshot naming another place cannot be the named contract.
+    let third = shot_of(&[(60, STARLIGHT)]);
+    assert!(matches!(h.find_shot(&third), Found::One(f) if f.mission_id == M1));
+    assert!(h.fill_from_shot(M1, &third));
+    assert_eq!(
+        h.places().name(&[100, 0, 0]),
+        Some((STARLIGHT, NameFrom::Shot))
+    );
+    // A delivery line then names the place in the log's words.
+    h.apply_lines(&[deliver(
+        "2026-06-28T18:03:00.000Z",
+        M1,
+        G1,
+        0,
+        60,
+        "Waste",
+        "Starlight Service Station",
+    )]);
+    assert_eq!(
+        h.places().name(&[100, 0, 0]),
+        Some(("Starlight Service Station", NameFrom::Delivery))
+    );
+    // A finished contract takes nothing.
+    h.mark(M1, Some(Manual::Done));
+    assert_eq!(h.find_shot(&third), Found::None);
+}
+
+struct FakeReader;
+
+impl TextReader for FakeReader {
+    fn read(&self, file: &std::path::Path) -> Result<Vec<String>, String> {
+        let name = file.file_name().unwrap().to_string_lossy();
+        Ok(match name.as_ref() {
+            "a.png" | "b.PNG" => screen(&["Deliver 0/60 SCU of Waste to Checkmate."], true),
+            "offer.png" => screen(&["Deliver 0/60 SCU of Waste to Checkmate."], false),
+            "bad.jpg" => return Err("broken".into()),
+            _ => vec!["FPS 60".into()],
+        })
+    }
+}
+
+#[test]
+fn a_folder_is_read_once_and_only_its_new_screenshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = std::time::SystemTime::now();
+    let old = now - Duration::from_secs(3 * 60 * 60);
+    for (name, when) in [
+        ("a.png", now),
+        ("b.PNG", now),
+        ("offer.png", now),
+        ("flight.png", now),
+        ("bad.jpg", now),
+        ("notes.txt", now),
+        ("old.png", old),
+    ] {
+        let f = dir.path().join(name);
+        std::fs::write(&f, b"x").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+    }
+    let ms = |t: std::time::SystemTime| {
+        t.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64
+    };
+    let since = Some(ms(now) - 60.0 * 60.0 * 1000.0);
+    let mut seen = Seen::default();
+    let scan = reader::scan(dir.path(), since, &seen, &FakeReader);
+    // The text file and the old screenshot are not read.
+    assert_eq!((scan.read, scan.skipped, scan.unclear), (5, 0, 0));
+    assert_eq!(scan.shots.len(), 1, "two screenshots of one contract");
+    assert_eq!((scan.shots[0].files, scan.shots[0].sources.len()), (2, 2));
+    assert!(scan.shots[0].taken_ms.is_some());
+    assert_eq!(scan.others.len(), 2, "the offer and the flight screenshot");
+    assert!(scan.error.as_deref().unwrap().contains("broken"));
+    // The next press skips what was dealt with.
+    assert!(seen.add(&scan.others));
+    assert!(seen.add(&scan.shots[0].sources));
+    assert!(!seen.add(&scan.others));
+    let again = reader::scan(dir.path(), since, &seen, &FakeReader);
+    assert_eq!((again.read, again.skipped, again.shots.len()), (1, 4, 0));
+    // A missing folder says so.
+    let none = reader::scan(&dir.path().join("nope"), None, &seen, &FakeReader);
+    assert!(none.error.unwrap().contains("screenshot folder"));
+    // The list is kept with the board, by name, size and time only.
+    let h = CargoHandle::open(dir.path());
+    h.mark_shots_seen(&scan.others);
+    drop(h);
+    let kept = CargoHandle::open(dir.path()).seen_shots();
+    assert_eq!(kept.files.len(), 2);
+    assert!(kept.files.iter().all(|k| !k.contains(['/', '\\'])));
 }

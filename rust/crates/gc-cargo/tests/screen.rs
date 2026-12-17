@@ -3,11 +3,13 @@
 use egui::vec2;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
+use gc_cargo::reader::TextReader;
 use gc_cargo::route::Position;
-use gc_cargo::{CargoHandle, CargoScreen, View, PREF_SHIP_SCU, PREF_VIEW};
+use gc_cargo::{CargoHandle, CargoScreen, View, PREF_SHIP_SCU, PREF_SHOT_FOLDER, PREF_VIEW};
 use gc_model::ParsedLine;
 use gc_screen::testing::{FakeLocal, TestEnv};
 use gc_screen::{Prefs, Remote, Screen};
+use std::sync::Arc;
 
 const M1: &str = "11111111-1111-4111-8111-111111111111";
 const M2: &str = "22222222-2222-4222-8222-222222222222";
@@ -36,6 +38,16 @@ fn harness(h: CargoHandle) -> Harness<'static, St> {
 }
 
 fn harness_with(h: CargoHandle, prefs: Prefs) -> Harness<'static, St> {
+    harness_reading(h, prefs, None)
+}
+
+/// A harness whose screen reads screenshots with `reader` (none: as on a
+/// system with no text reader).
+fn harness_reading(
+    h: CargoHandle,
+    prefs: Prefs,
+    reader: Option<Arc<dyn TextReader>>,
+) -> Harness<'static, St> {
     let mut env = TestEnv::new(FakeLocal::new(), Remote::offline());
     env.prefs = prefs;
     let mut hn = Harness::builder()
@@ -51,7 +63,7 @@ fn harness_with(h: CargoHandle, prefs: Prefs) -> Harness<'static, St> {
                 s.screen.show(ui, &mut cx);
             },
             St {
-                screen: CargoScreen::new(h),
+                screen: CargoScreen::new(h).with_reader(reader),
                 env,
                 themed: false,
             },
@@ -498,4 +510,212 @@ fn a_typed_in_amount_shows_in_the_fly_view() {
     h.get_by_label("Plan").click();
     h.run();
     assert!(has(&h, "SCU to move (part typed in)"));
+}
+
+// Contract details from screenshots (cargo planner Phase 3, first slice).
+
+/// Stands in for the Windows text reader: the text by file name.
+struct FakeReader;
+
+impl TextReader for FakeReader {
+    fn read(&self, file: &std::path::Path) -> Result<Vec<String>, String> {
+        let name = file.file_name().unwrap().to_string_lossy().to_string();
+        let contract = |objectives: &[&str]| {
+            let mut l = vec!["Contracted By", "PRIMARY OBJECTIVES"];
+            l.extend(objectives);
+            l.push("ABANDON");
+            l.into_iter().map(str::to_string).collect()
+        };
+        Ok(match name.as_str() {
+            "two-1.png" | "two-2.png" => contract(&[
+                "O Deliver 0/75 SCU of Waste to Checkmate at the L4",
+                "Lagrange of Pyro Il.",
+                "o Collect Waste from Ruin Station.",
+                "O Deliver 0/40 SCU of Waste to Starlight Service Station.",
+            ]),
+            "one.png" => contract(&[
+                "Deliver 0/60 SCU of Waste to Checkmate at the L4 Lagrange of Pyro II.",
+                "o Collect Waste from Ruin Station.",
+            ]),
+            "five.png" => contract(&[
+                "Deliver 0/1 SCU of Waste to Orbituary.",
+                "Deliver 0/2 SCU of Waste to Endgame.",
+                "Deliver 0/3 SCU of Waste to Rat's Nest.",
+                "Deliver 0/4 SCU of Waste to Dudley and Daughters.",
+                "Deliver 0/5 SCU of Waste to Megumi Refueling.",
+            ]),
+            _ => vec!["FPS 60".to_string()],
+        })
+    }
+}
+
+fn shots(files: &[&str]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for f in files {
+        std::fs::write(dir.path().join(f), b"x").unwrap();
+    }
+    dir
+}
+
+fn folder_prefs(dir: &tempfile::TempDir) -> Prefs {
+    let mut prefs = plan_prefs();
+    prefs.set(
+        PREF_SHOT_FOLDER,
+        serde_json::json!(dir.path().to_string_lossy()),
+    );
+    prefs
+}
+
+/// Steps until the helper thread has read the folder.
+fn wait_read(h: &mut Harness<'static, St>) {
+    let t0 = std::time::Instant::now();
+    h.run();
+    while h.state().screen.reading_shots() {
+        assert!(
+            t0.elapsed().as_secs() < 20,
+            "the folder read never finished"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.step();
+    }
+    h.run();
+}
+
+#[test]
+fn choose_the_screenshot_folder_then_read_it() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let dir = shots(&["one.png", "flight.png"]);
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    let mut h = harness_reading(board.clone(), plan_prefs(), Some(reader));
+    assert_eq!(h.state().screen.shot_folder(), None);
+    // No folder yet: the button asks for one.
+    h.get_by_label("Read screenshots").click();
+    h.run();
+    let id = match h.state().env.actions.last() {
+        Some(gc_screen::Action::Pick {
+            id,
+            kind: gc_screen::PickKind::Folder,
+        }) => *id,
+        _ => panic!("no folder pick"),
+    };
+    // A pick for another screen is ignored; a cancelled one changes nothing.
+    let folder = dir.path().to_string_lossy().into_owned();
+    h.state_mut()
+        .screen
+        .on_shell(&gc_screen::ShellEvent::Picked {
+            id: 1,
+            paths: vec![folder.clone()],
+        });
+    h.run();
+    assert_eq!(h.state().screen.shot_folder(), None);
+    h.state_mut()
+        .screen
+        .on_shell(&gc_screen::ShellEvent::Picked {
+            id,
+            paths: vec![folder.clone()],
+        });
+    wait_read(&mut h);
+    // The folder is remembered, and was read straight away.
+    assert_eq!(h.state().screen.shot_folder(), Some(folder.as_str()));
+    assert_eq!(
+        h.state().env.prefs.str(PREF_SHOT_FOLDER),
+        Some(folder.as_str())
+    );
+    assert!(has(&h, "Read 2 screenshot(s)"));
+    assert!(has(&h, "From your screenshots"));
+    assert_eq!(h.state().screen.drafts(), 1);
+    // More > Choose screenshot folder asks again, without reading.
+    h.get_by_label("More").click();
+    h.run();
+    h.get_by_label("Choose screenshot folder").click();
+    h.run();
+    assert!(matches!(
+        h.state().env.actions.last(),
+        Some(gc_screen::Action::Pick { id: again, .. }) if *again != id
+    ));
+}
+
+#[test]
+fn fill_contracts_from_screenshots_without_adding_any() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let dir = shots(&[
+        "two-1.png",
+        "two-2.png",
+        "one.png",
+        "five.png",
+        "flight.png",
+    ]);
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    let mut h = harness_reading(board.clone(), folder_prefs(&dir), Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    // Five screenshots: two of one contract make one draft, one more
+    // draft, and the five-stop contract fits nothing on the board.
+    assert!(has(&h, "Read 5 screenshot(s)"));
+    assert!(has(&h, "2 contract(s) to fill in"));
+    assert!(has(&h, "1 contract(s) that match no open contract"));
+    assert!(has(&h, "on 2 screenshot(s)"));
+    assert!(has(
+        &h,
+        "60 SCU Waste to Checkmate at the L4 Lagrange of Pyro II"
+    ));
+    assert_eq!(board.board().missions.len(), 2);
+    // Fill both in.
+    while h.state().screen.drafts() > 0 {
+        h.query_all_by_label("Fill in").next().unwrap().click();
+        h.run();
+    }
+    assert!(has(&h, "Filled in from your screenshot"));
+    let b = board.board();
+    assert_eq!(b.missions.len(), 2, "no contract was added");
+    let amounts: Vec<u32> = b
+        .missions
+        .values()
+        .flat_map(|m| m.parcels.values())
+        .filter_map(|p| p.amount())
+        .map(|a| a.0)
+        .collect();
+    assert_eq!(amounts.iter().sum::<u32>(), 175, "{amounts:?}");
+    // Both contracts stop at the first place: the one-stop screenshot
+    // named it, which placed the other contract's two stops.
+    assert!(has(&h, "SCU, from screenshot"));
+    assert!(!has(&h, "SCU not in the log"));
+    assert!(has(&h, "SCU to move (part from screenshots)"));
+    // A second press offers nothing again; the unmatched one is re-read.
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert!(has(&h, "Read 1 screenshot(s)"));
+    assert!(has(&h, "4 skipped as already read"));
+    assert_eq!(h.state().screen.drafts(), 0);
+    // Undo takes the last fill back.
+    h.get_by_label("Undo screenshot fill").click();
+    h.run();
+    assert!(has(&h, "SCU not in the log"));
+}
+
+#[test]
+fn skip_a_draft_and_no_reader_on_this_system() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let dir = shots(&["one.png"]);
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    let mut h = harness_reading(board.clone(), folder_prefs(&dir), Some(reader));
+    let before = board.board();
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    h.get_by_label("Skip").click();
+    h.run();
+    assert!(has(&h, "Skipped"));
+    assert_eq!(board.board(), before);
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert!(has(&h, "1 skipped as already read"));
+    // With no text reader the button is there but off.
+    let mut h = harness_reading(board, folder_prefs(&dir), None);
+    h.get_by_label("Read screenshots").click();
+    h.run();
+    assert!(!h.state().screen.reading_shots());
+    assert!(!has(&h, "Read 1 screenshot(s)"));
 }

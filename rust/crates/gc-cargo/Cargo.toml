@@ -18,6 +18,17 @@ regex = "1.11"
 serde.workspace = true
 serde_json.workspace = true
 
+# The text reader built into Windows, for contract screenshots (`reader`).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage",
+    "Storage_Streams",
+] }
+
 [dev-dependencies]
 gc-screen = { path = "../gc-screen", features = ["testing"] }
 egui_kittest = "0.38"

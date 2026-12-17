@@ -129,6 +129,10 @@ pub struct Parcel {
     /// The amount typed in by the player, for a stop whose amount is not in
     /// the log. An amount from the log (`scu_need`) always wins over it.
     pub scu_typed: Option<u32>,
+    /// `scu_typed` was read from a contract screenshot, not typed.
+    pub scu_shot: bool,
+    /// A stop on a contract screenshot was matched to this stop.
+    pub shot: bool,
 }
 
 /// Where a stop's amount came from.
@@ -138,6 +142,32 @@ pub enum AmountFrom {
     Log,
     /// Typed in by the player.
     Typed,
+    /// Read from a screenshot of the contract screen, confirmed by the
+    /// player.
+    Shot,
+}
+
+/// How to describe `total` SCU that is not from the log, `shot` of it
+/// read from screenshots: "typed in", "from screenshot", or both.
+pub fn not_log_note(total: u32, shot: u32) -> &'static str {
+    if shot == 0 {
+        "typed in"
+    } else if shot >= total {
+        "from screenshot"
+    } else {
+        "typed in or from screenshot"
+    }
+}
+
+impl AmountFrom {
+    /// "typed in" or "from screenshot"; empty for the log.
+    pub fn note(self) -> &'static str {
+        match self {
+            AmountFrom::Log => "",
+            AmountFrom::Typed => "typed in",
+            AmountFrom::Shot => "from screenshot",
+        }
+    }
 }
 
 impl Parcel {
@@ -154,9 +184,12 @@ impl Parcel {
         if self.scu_need > 0 {
             Some((self.scu_need, AmountFrom::Log))
         } else {
-            self.scu_typed
-                .filter(|s| *s > 0)
-                .map(|s| (s, AmountFrom::Typed))
+            let from = if self.scu_shot {
+                AmountFrom::Shot
+            } else {
+                AmountFrom::Typed
+            };
+            self.scu_typed.filter(|s| *s > 0).map(|s| (s, from))
         }
     }
 
@@ -215,6 +248,9 @@ pub struct Mission {
     /// every stop, including ones with no delivery line.
     pub stops_known: bool,
     pub parcels: BTreeMap<String, Parcel>,
+    /// Stops read from a contract screenshot that cannot be told apart
+    /// yet (see [`crate::shot`]).
+    pub shot_loose: Vec<crate::shot::ShotStop>,
 }
 
 impl Mission {
@@ -353,9 +389,10 @@ pub struct Board {
 /// tracked objective and diagnostics; version 3 adds stops completed by the
 /// game's objective-state line and the tracked parcel; version 4 adds the
 /// contract name, cargo and stops from marker lines, and pickups; version 5
-/// adds each stop's marker position and the amount typed in by the player.
+/// adds each stop's marker position and the amount typed in by the player;
+/// version 6 adds amounts and loose stops from contract screenshots.
 /// Older files load with defaults (a Resync fills in the positions).
-pub const BOARD_VERSION: u32 = 5;
+pub const BOARD_VERSION: u32 = 6;
 
 fn later(a: &mut Option<String>, t: Option<&str>) {
     if let Some(t) = t {
@@ -679,6 +716,8 @@ impl Board {
         // The log's amount wins: a typed one is kept only while the log
         // gives none.
         let typed = old.and_then(|o| o.scu_typed).filter(|_| d.scu_need == 0);
+        let scu_shot = typed.is_some() && old.is_some_and(|o| o.scu_shot);
+        let shot = old.is_some_and(|o| o.shot);
         // A stop the game completed stays completed, whatever this line counts.
         let done = old.is_some_and(|o| o.log_delivered);
         let (station, body) = match (station, old) {
@@ -700,6 +739,8 @@ impl Board {
                 log_delivered: done,
                 pos,
                 scu_typed: typed,
+                scu_shot,
+                shot,
             },
         );
         before.as_ref() != Some(m)

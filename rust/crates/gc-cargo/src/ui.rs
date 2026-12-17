@@ -16,6 +16,13 @@
 //! location and Plan); it shows as "typed in" and an amount from the log
 //! replaces it.
 //!
+//! Where the log has no amounts or names, the player can also have the
+//! app read them off screenshots of the contract screen: "Read
+//! screenshots" reads a folder the player chooses (More > Choose
+//! screenshot folder), on this PC, and offers each contract found as a
+//! draft to fill in (see [`crate::shot`]). A screenshot never adds a
+//! contract.
+//!
 //! Keeping in step: a banner when the live log goes quiet with contracts
 //! open, a "check in game" tag on cards silent for 30 minutes (log time),
 //! and Resync, which re-reads the logs (`Action::Replay("cargo")`) to close
@@ -23,24 +30,32 @@
 //!
 //! The last view used is remembered.
 
-use crate::board::AmountFrom;
+use crate::board::{not_log_note, AmountFrom};
 use crate::location::{self, NameSource, Place, Row};
 use crate::parse::Pos;
+use crate::reader::{self, Scan, TextReader};
 use crate::route::{self, Card, Hub, Leg, Position, Route, Stage, Stop, StopKind};
+use crate::shot::{Fit, Found, Shot};
 use crate::{CargoHandle, Health, Manual, OBSERVER};
 use egui::{Color32, Layout, Margin, RichText, Ui};
-use gc_screen::{Action, Cx, Screen, ScreenClass};
+use gc_screen::{Action, Cx, PickKind, Screen, ScreenClass, ShellEvent};
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{
     empty_state, ghost_button, panel, panel_frame, secondary_button, stat_tile, tab_bar,
 };
 use serde_json::json;
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{mpsc, Arc};
 
 /// Preference: the ship's hold size in SCU (0 or missing: not set).
 pub const PREF_SHIP_SCU: &str = "cargo.shipScu";
 /// Preference: the last view, `fly`, `plan` or `places`.
 pub const PREF_VIEW: &str = "cargo.view";
+/// Preference: the folder the player's screenshots are saved in.
+pub const PREF_SHOT_FOLDER: &str = "cargo.shotFolder";
+/// Folder-picker request ids of this screen.
+const PICK_BASE: u64 = 0xca26_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -85,6 +100,26 @@ pub struct CargoScreen {
     scu_edit: Option<ScuEdit>,
     /// The place whose name is being typed in.
     name_edit: Option<NameEdit>,
+    /// Reads the text on a screenshot (none on this system: `None`).
+    reader: Option<Arc<dyn TextReader>>,
+    /// The folder the player's screenshots are in.
+    shot_folder: Option<String>,
+    /// A folder was just picked: save it at the next draw.
+    folder_picked: bool,
+    /// Read the folder once it is picked.
+    scan_after_pick: bool,
+    pick_id: Option<u64>,
+    pick_seq: u64,
+    /// A reading of the folder in progress.
+    scan_rx: Option<mpsc::Receiver<Scan>>,
+    /// Contracts found on screenshots, waiting for the player's yes.
+    drafts: Vec<Draft>,
+}
+
+/// A contract found on screenshots and where it fits on the board.
+struct Draft {
+    shot: Shot,
+    fits: Vec<Fit>,
 }
 
 /// The open "name this place" field.
@@ -116,6 +151,10 @@ enum Click {
     Scu(String, String, Option<u32>),
     /// A place's position and the name typed in (`None` clears it).
     Name(Pos, Option<String>),
+    /// Fill the contract with this id from draft number `.0`.
+    Fill(usize, String),
+    /// Drop draft number `.0`.
+    SkipDraft(usize),
 }
 
 impl CargoScreen {
@@ -141,7 +180,260 @@ impl CargoScreen {
             stop_labels: HashMap::new(),
             scu_edit: None,
             name_edit: None,
+            reader: reader::system(),
+            shot_folder: None,
+            folder_picked: false,
+            scan_after_pick: false,
+            pick_id: None,
+            pick_seq: 0,
+            scan_rx: None,
+            drafts: Vec::new(),
         }
+    }
+
+    /// Uses `reader` to read screenshots (tests; another reader later).
+    pub fn with_reader(mut self, reader: Option<Arc<dyn TextReader>>) -> Self {
+        self.reader = reader;
+        self
+    }
+
+    /// The screenshot folder in use.
+    pub fn shot_folder(&self) -> Option<&str> {
+        self.shot_folder.as_deref()
+    }
+
+    /// Contracts found on screenshots, waiting to be filled in.
+    pub fn drafts(&self) -> usize {
+        self.drafts.len()
+    }
+
+    /// True while the screenshot folder is being read.
+    pub fn reading_shots(&self) -> bool {
+        self.scan_rx.is_some()
+    }
+
+    fn pick_folder(&mut self, cx: &mut Cx<'_>, then_scan: bool) {
+        self.pick_seq += 1;
+        let id = PICK_BASE + self.pick_seq;
+        self.pick_id = Some(id);
+        self.scan_after_pick = then_scan;
+        cx.actions.push(Action::Pick {
+            id,
+            kind: PickKind::Folder,
+        });
+    }
+
+    /// Starts reading the folder on a helper thread.
+    fn start_scan(&mut self, ctx: &egui::Context) {
+        let (Some(reader), Some(folder)) = (self.reader.clone(), self.shot_folder.clone()) else {
+            return;
+        };
+        if self.scan_rx.is_some() {
+            return;
+        }
+        let Some(oldest) = self.h.oldest_open_ms() else {
+            self.message = Some(
+                "No open contracts to fill in. Screenshots only add details to contracts the                  game log has put on the board."
+                    .into(),
+            );
+            return;
+        };
+        let seen = self.h.seen_shots();
+        let since = Some(oldest - reader::SCAN_MARGIN_MS);
+        let (tx, rx) = mpsc::channel();
+        self.scan_rx = Some(rx);
+        self.message = Some("Reading screenshots taken since your oldest open contract.".into());
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("gc-cargo-shots".into())
+            .spawn(move || {
+                let scan = reader::scan(&PathBuf::from(folder), since, &seen, reader.as_ref());
+                let _ = tx.send(scan);
+                ctx.request_repaint();
+            });
+        if spawned.is_err() {
+            self.scan_rx = None;
+            self.message = Some("Could not start reading screenshots.".into());
+        }
+    }
+
+    /// Takes a finished reading: drafts for contracts that fit the board.
+    fn take_scan(&mut self) {
+        let Some(rx) = &self.scan_rx else { return };
+        let scan = match rx.try_recv() {
+            Ok(s) => s,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.scan_rx = None;
+                self.message = Some("Reading screenshots stopped early.".into());
+                return;
+            }
+        };
+        self.scan_rx = None;
+        self.h.mark_shots_seen(&scan.others);
+        let (mut unmatched, mut nothing_new) = (0, 0);
+        self.drafts.clear();
+        for shot in scan.shots {
+            match self.fits(&shot) {
+                None => unmatched += 1,
+                Some(fits) if fits.is_empty() => {
+                    nothing_new += 1;
+                    self.h.mark_shots_seen(&shot.sources);
+                }
+                Some(fits) => self.drafts.push(Draft { shot, fits }),
+            }
+        }
+        let mut parts = vec![format!("Read {} screenshot(s)", scan.read)];
+        let mut say = |n: usize, what: &str| {
+            if n > 0 {
+                parts.push(format!("{n} {what}"));
+            }
+        };
+        say(self.drafts.len(), "contract(s) to fill in, below");
+        say(nothing_new, "contract(s) with nothing new");
+        say(
+            unmatched,
+            "contract(s) that match no open contract (left off the board)",
+        );
+        say(scan.unclear, "contract screen(s) that could not be read");
+        say(scan.skipped, "skipped as already read");
+        let mut msg = parts.join("; ") + ".";
+        if let Some(e) = scan.error {
+            msg.push_str(&format!(" Problem: {e}."));
+        }
+        self.message = Some(msg);
+    }
+
+    /// Where a screenshot's contract fits: `None` for no open contract,
+    /// an empty list when it fits one and adds nothing.
+    fn fits(&self, shot: &Shot) -> Option<Vec<Fit>> {
+        match self.h.find_shot(shot) {
+            Found::None => None,
+            Found::One(f) if f.adds == 0 => Some(Vec::new()),
+            Found::One(f) => Some(vec![f]),
+            Found::Many(fs) => Some(fs),
+        }
+    }
+
+    /// After a fill: drafts that no longer fit, or add nothing, go.
+    fn recheck_drafts(&mut self) {
+        let drafts = std::mem::take(&mut self.drafts);
+        for mut d in drafts {
+            match self.fits(&d.shot) {
+                Some(fits) if !fits.is_empty() => {
+                    d.fits = fits;
+                    self.drafts.push(d);
+                }
+                Some(_) => self.h.mark_shots_seen(&d.shot.sources),
+                None => {}
+            }
+        }
+    }
+
+    /// "Stellar Medium Haul from Ruin Station (stops: A, B)".
+    fn contract_label(&self, id: &str) -> String {
+        let Some(c) = self.cards.iter().find(|c| c.mission_id == id) else {
+            return "a contract".to_string();
+        };
+        let mut s = c.contract_type.clone();
+        if let Some(p) = &c.pickup {
+            s.push_str(&format!(" from {p}"));
+        }
+        let stops: Vec<String> = c
+            .stops
+            .iter()
+            .enumerate()
+            .map(|(n, st)| {
+                self.stop_labels
+                    .get(&(c.mission_id.clone(), st.drop_key.clone()))
+                    .or(st.station.as_ref())
+                    .map_or_else(|| format!("Stop {}", n + 1), String::clone)
+            })
+            .collect();
+        if !stops.is_empty() {
+            s.push_str(&format!(" (stops: {})", stops.join(", ")));
+        }
+        s
+    }
+
+    /// The contracts found on screenshots, each with Fill in and Skip.
+    fn drafts_panel(&self, ui: &mut Ui) -> Option<Click> {
+        if self.drafts.is_empty() {
+            return None;
+        }
+        let mut click = None;
+        panel(ui, "From your screenshots", |ui| {
+            sub(
+                ui,
+                "Read on this PC from your screenshot folder. Check each against your contract                  manager, then fill it in: amounts and place names show as \"from screenshot\",                  an amount from the game log replaces them, and Undo takes a fill back.",
+            );
+            for (n, d) in self.drafts.iter().enumerate() {
+                ui.add_space(6.0);
+                ui.push_id(("draft", n), |ui| {
+                    let from = d
+                        .shot
+                        .pickup
+                        .as_deref()
+                        .map_or_else(String::new, |p| format!(" from {p}"));
+                    ui.label(
+                        RichText::new(format!(
+                            "Contract{from}, on {} screenshot(s)",
+                            d.shot.files
+                        ))
+                        .strong(),
+                    );
+                    let one = (d.fits.len() == 1).then(|| &d.fits[0]);
+                    for (si, s) in d.shot.stops.iter().enumerate() {
+                        let place = if s.place.is_empty() {
+                            "a place the screen does not name"
+                        } else {
+                            s.place.as_str()
+                        };
+                        let to = one.and_then(|f| {
+                            let key = &f.pairs.iter().find(|(_, t)| *t == si)?.0;
+                            self.stop_labels.get(&(f.mission_id.clone(), key.clone()))
+                        });
+                        let how = match (one, to) {
+                            (Some(_), Some(l)) if same_label(l, place) => String::new(),
+                            (Some(_), Some(l)) => format!(" (the stop now shown as {l})"),
+                            (Some(_), None) => {
+                                " (kept with the contract until the stop can be told apart)".into()
+                            }
+                            (None, _) => String::new(),
+                        };
+                        sub(ui, format!("{} SCU {} to {place}{how}", s.scu, s.commodity));
+                    }
+                    if d.fits.len() > 1 {
+                        sub(
+                            ui,
+                            "This fits more than one contract on the board equally well. Pick the                              one it belongs to, or skip it.",
+                        );
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        for f in &d.fits {
+                            let label = if d.fits.len() == 1 {
+                                "Fill in".to_string()
+                            } else {
+                                format!("Fill {}", self.contract_label(&f.mission_id))
+                            };
+                            let b = secondary_button(ui, &label)
+                                .on_hover_text(self.contract_label(&f.mission_id));
+                            if b.clicked() {
+                                click = Some(Click::Fill(n, f.mission_id.clone()));
+                            }
+                        }
+                        if ghost_button(ui, "Skip").clicked() {
+                            click = Some(Click::SkipDraft(n));
+                        }
+                    });
+                    if let Some(f) = one {
+                        sub(ui, format!("Fits: {}", self.contract_label(&f.mission_id)));
+                    }
+                });
+            }
+        });
+        ui.add_space(8.0);
+        click
     }
 
     /// The route on screen (for tests).
@@ -152,6 +444,21 @@ impl CargoScreen {
     /// The view on screen.
     pub fn view(&self) -> View {
         self.view
+    }
+
+    /// Saves a newly picked screenshot folder and takes a finished reading.
+    fn shots_tick(&mut self, ui: &Ui, cx: &mut Cx<'_>) {
+        if self.folder_picked {
+            self.folder_picked = false;
+            if let Some(f) = &self.shot_folder {
+                cx.prefs.set(PREF_SHOT_FOLDER, json!(f));
+                self.message = Some(format!("Screenshot folder set: {f}"));
+            }
+            if std::mem::take(&mut self.scan_after_pick) {
+                self.start_scan(ui.ctx());
+            }
+        }
+        self.take_scan();
     }
 
     fn refresh(&mut self, ui: &Ui, cx: &Cx<'_>) {
@@ -168,6 +475,11 @@ impl CargoScreen {
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|v| u32::try_from(v).ok())
                 .unwrap_or(0);
+            self.shot_folder = cx
+                .prefs
+                .str(PREF_SHOT_FOLDER)
+                .filter(|f| !f.is_empty())
+                .map(str::to_string);
             self.view = match cx.prefs.str(PREF_VIEW) {
                 Some("plan") => View::Plan,
                 Some("places") => View::Places,
@@ -246,6 +558,31 @@ impl CargoScreen {
                 (true, None) => "Name cleared.".to_string(),
                 (false, _) => "Nothing changed.".to_string(),
             },
+            Click::Fill(n, id) => {
+                if n >= self.drafts.len() {
+                    return;
+                }
+                let d = self.drafts.remove(n);
+                let filled = self.h.fill_from_shot(&id, &d.shot);
+                self.h.mark_shots_seen(&d.shot.sources);
+                self.recheck_drafts();
+                if filled {
+                    "Filled in from your screenshot. Undo takes it back; an amount from the game \
+                     log replaces a screenshot's."
+                        .to_string()
+                } else {
+                    "Nothing to fill in: the board already has it, or the contract changed."
+                        .to_string()
+                }
+            }
+            Click::SkipDraft(n) => {
+                if n >= self.drafts.len() {
+                    return;
+                }
+                let d = self.drafts.remove(n);
+                self.h.mark_shots_seen(&d.shot.sources);
+                "Skipped. Those screenshots will not be offered again.".to_string()
+            }
         };
         self.message = Some(msg);
     }
@@ -346,7 +683,55 @@ impl CargoScreen {
                     "Resync started: reading the logs since your oldest open contract.".into(),
                 );
             }
+            let reading = self.scan_rx.is_some();
+            let hover = match (&self.reader, &self.shot_folder) {
+                (None, _) => {
+                    "Reading screenshots uses the text reader built into Windows; it is not \
+                     available on this system yet."
+                        .to_string()
+                }
+                (_, None) => {
+                    "Choose the folder your screenshots are saved in. The app then reads \
+                     screenshots of your contract screen, on this PC, and offers the amounts and \
+                     place names the game log lacks."
+                        .to_string()
+                }
+                (_, Some(f)) => format!(
+                    "Reads new screenshots in {f} taken since your oldest open contract, on this \
+                     PC, and offers what it finds for contracts already on the board. Change the \
+                     folder under More."
+                ),
+            };
+            let label = if reading {
+                "Reading screenshots\u{2026}"
+            } else {
+                "Read screenshots"
+            };
+            let read = ui
+                .add_enabled(
+                    !reading && self.reader.is_some(),
+                    egui::Button::new(RichText::new(label).size(12.0)),
+                )
+                .on_hover_text(&hover)
+                .on_disabled_hover_text(hover);
+            if read.clicked() {
+                if self.shot_folder.is_some() {
+                    self.start_scan(ui.ctx());
+                } else {
+                    self.pick_folder(cx, true);
+                }
+            }
             ui.menu_button(RichText::new("More").size(12.0), |ui| {
+                let folder = ui.button("Choose screenshot folder").on_hover_text(
+                    match &self.shot_folder {
+                        Some(f) => format!("Now: {f}. The folder is only read."),
+                        None => "The folder your screenshot tool saves into. It is only read."
+                            .to_string(),
+                    },
+                );
+                if folder.clicked() {
+                    self.pick_folder(cx, false);
+                }
                 let full = ui.button("Full resync").on_hover_text(
                     "Re-read every saved game log. Slow; use it if the board still looks wrong after a Resync.",
                 );
@@ -414,7 +799,9 @@ impl CargoScreen {
             stat_tile(
                 ui,
                 &r.total_scu.to_string(),
-                if r.typed_scu > 0 {
+                if r.shot_scu > 0 {
+                    "SCU to move (part from screenshots)"
+                } else if r.typed_scu > 0 {
                     "SCU to move (part typed in)"
                 } else {
                     "SCU to move"
@@ -538,6 +925,7 @@ fn place_panel(
         match p.source {
             NameSource::Delivery => {}
             NameSource::Hand => sub(ui, "named by you"),
+            NameSource::Shot => sub(ui, "name from your contract screenshot"),
             NameSource::Title => sub(ui, "name from a contract title (inferred)"),
             NameSource::Unnamed => sub(ui, "no name in the log for this place yet"),
             NameSource::NotInLog => sub(
@@ -743,7 +1131,8 @@ fn leg_row(ui: &mut Ui, n: usize, l: &Leg) {
     );
     let text = match (l.scu, &l.commodity) {
         (Some(scu), Some(c)) if l.typed => {
-            format!("{n}. Drop {scu} SCU {c} at {to} (typed in)")
+            let how = not_log_note(1, u32::from(l.shot));
+            format!("{n}. Drop {scu} SCU {c} at {to} ({how})")
         }
         (Some(scu), Some(c)) => format!("{n}. Drop {scu} SCU {c} at {to}"),
         _ => format!("{n}. {to}: cargo not picked up yet"),
@@ -935,6 +1324,16 @@ fn column(
             } else if c.details_known && c.outcome.is_none() && c.scu_typed == 0 {
                 sub(ui, "Amounts and places not in the log: see contract manager");
             }
+            if c.outcome.is_none() && !c.loose.is_empty() {
+                sub(
+                    ui,
+                    "From your screenshot, not matched to a stop yet (name the stop in By \
+                     location and it is placed):",
+                );
+                for l in &c.loose {
+                    sub(ui, format!("  {l}"));
+                }
+            }
             // Stops the log gives no amount for: show or take a typed one.
             if c.outcome.is_none() {
                 for (n, s) in c.stops.iter().enumerate() {
@@ -948,7 +1347,9 @@ fn column(
                     ui.push_id(("scu", &c.mission_id, &s.drop_key), |ui| {
                         ui.horizontal_wrapped(|ui| {
                             match s.amount {
-                                Some((scu, _)) => sub(ui, format!("{name}: {scu} SCU, typed in")),
+                                Some((scu, from)) => {
+                                    sub(ui, format!("{name}: {scu} SCU, {}", from.note()));
+                                }
                                 None => sub(ui, format!("{name}: SCU not in the log")),
                             }
                             let typed = s.amount.map(|a| a.0);
@@ -1044,6 +1445,7 @@ impl Screen for CargoScreen {
 
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         self.refresh(ui, cx);
+        self.shots_tick(ui, cx);
         ui.label(RichText::new("Cargo").size(20.0).color(theme::INK_STRONG));
         sub(
             ui,
@@ -1076,14 +1478,41 @@ impl Screen for CargoScreen {
         let click = egui::ScrollArea::vertical()
             .id_salt("cargo-scroll")
             .auto_shrink([false, false])
-            .show(ui, |ui| match self.view {
-                View::Fly => self.fly(ui),
-                View::Plan => self.plan(ui),
-                View::Places => self.by_location(ui),
+            .show(ui, |ui| {
+                let draft = self.drafts_panel(ui);
+                let view = match self.view {
+                    View::Fly => self.fly(ui),
+                    View::Plan => self.plan(ui),
+                    View::Places => self.by_location(ui),
+                };
+                draft.or(view)
             })
             .inner;
         if let Some(c) = click {
             self.apply(c);
         }
     }
+
+    fn on_shell(&mut self, ev: &ShellEvent) {
+        let ShellEvent::Picked { id, paths } = ev else {
+            return;
+        };
+        if Some(*id) != self.pick_id {
+            return;
+        }
+        self.pick_id = None;
+        match paths.first() {
+            Some(dir) => {
+                self.shot_folder = Some(dir.clone());
+                self.folder_picked = true;
+            }
+            // Cancelled.
+            None => self.scan_after_pick = false,
+        }
+    }
+}
+
+/// A stop's label already says the screenshot's place.
+fn same_label(label: &str, place: &str) -> bool {
+    crate::shot::same_name(label, place)
 }
