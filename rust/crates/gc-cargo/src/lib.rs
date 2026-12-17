@@ -8,6 +8,10 @@
 //!   closed by `mission:end`, one session per game launch.
 //! - [`route`]: pickups with their drop-offs ordered by planet (a fixed
 //!   circuit; inferred, not shortest).
+//! - [`location`]: the same contracts grouped by place (what to pick up
+//!   and drop where), places told apart by marker position.
+//! - [`known`]: place names learned from the player's own logs, saved in
+//!   `data_dir/cargo/places.json`.
 //! - [`CargoScreen`]: the Cargo tab.
 //!
 //! The live `Game.log` adds contracts; old logs and a Resync
@@ -20,12 +24,15 @@
 //! handle, player id or path is kept.
 
 pub mod board;
+pub mod known;
+pub mod location;
 pub mod parse;
 pub mod places;
 pub mod route;
 mod ui;
 
 pub use board::{Board, Manual, Mission, Source};
+pub use known::PlaceBook;
 pub use ui::{CargoScreen, View, PREF_SHIP_SCU, PREF_VIEW};
 
 use gc_core::{LineObserver, ObservedBatch, Observers};
@@ -72,6 +79,11 @@ enum Edit {
     Restored {
         id: String,
     },
+    Scu {
+        id: String,
+        key: String,
+        prev: Option<u32>,
+    },
 }
 
 impl Edit {
@@ -82,6 +94,7 @@ impl Edit {
             Edit::Took { removed: true, .. } => "remove",
             Edit::Took { removed: false, .. } => "clear",
             Edit::Restored { .. } => "restore",
+            Edit::Scu { .. } => "typed SCU",
         }
     }
 }
@@ -112,6 +125,10 @@ type Repaint = Box<dyn Fn() + Send + Sync>;
 
 struct State {
     board: Board,
+    /// Place names learned on this PC, and labels for unnamed places.
+    book: known::PlaceBook,
+    book_file: Option<PathBuf>,
+    learner: known::Learner,
     position: Option<route::Position>,
     file: Option<PathBuf>,
     version: u64,
@@ -132,12 +149,40 @@ struct State {
 impl State {
     fn changed(&mut self) {
         self.version += 1;
+        // A place on the board with no name gets its "Unnamed stop" label.
+        if self.label_unnamed() {
+            self.save_book();
+        }
         if let Some(file) = &self.file {
             self.error = save(file, &self.board)
                 .err()
                 .map(|e| format!("could not save the cargo board ({e}); it is kept in memory and saved again on the next change"));
         }
         self.wake();
+    }
+
+    fn label_unnamed(&mut self) -> bool {
+        let mut changed = false;
+        for m in self
+            .board
+            .missions
+            .values()
+            .filter(|m| m.outcome().is_none())
+        {
+            let stops = m.parcels.values().filter_map(|p| p.pos);
+            for pos in stops.chain(m.pickup_pos.values().copied()) {
+                changed |= self.book.tag(pos);
+            }
+        }
+        changed
+    }
+
+    /// Saves the learned places. A failure is not shown: the table is
+    /// rebuilt from the logs, and the next change saves it again.
+    fn save_book(&mut self) {
+        if let Some(file) = &self.book_file {
+            let _ = save(file, &self.book);
+        }
     }
 
     fn wake(&self) {
@@ -185,7 +230,7 @@ fn load(file: &Path) -> (Board, Option<String>) {
     }
 }
 
-fn save(file: &Path, board: &Board) -> std::io::Result<()> {
+fn save<T: serde::Serialize>(file: &Path, board: &T) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -200,19 +245,41 @@ impl CargoHandle {
     pub fn open(dir: &Path) -> CargoHandle {
         let file = dir.join(FILE_NAME);
         let (board, error) = load(&file);
-        Self::with(board, Some(file), error)
+        let book_file = dir.join(known::FILE_NAME);
+        // An unreadable table is started again: the logs rebuild it.
+        let book = std::fs::read(&book_file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Self::with(board, Some(file), error, book, Some(book_file))
     }
 
     /// A board kept in memory only (tests).
     pub fn in_memory() -> CargoHandle {
-        Self::with(Board::default(), None, None)
+        Self::with(
+            Board::default(),
+            None,
+            None,
+            known::PlaceBook::default(),
+            None,
+        )
     }
 
-    fn with(mut board: Board, file: Option<PathBuf>, error: Option<String>) -> CargoHandle {
+    fn with(
+        mut board: Board,
+        file: Option<PathBuf>,
+        error: Option<String>,
+        mut book: known::PlaceBook,
+        book_file: Option<PathBuf>,
+    ) -> CargoHandle {
         board.version = board::BOARD_VERSION;
+        book.version = known::BOOK_VERSION;
         CargoHandle {
             inner: Arc::new(Mutex::new(State {
                 board,
+                book,
+                book_file,
+                learner: known::Learner::default(),
                 position: None,
                 file,
                 version: 0,
@@ -250,6 +317,11 @@ impl CargoHandle {
     /// A copy of the board.
     pub fn board(&self) -> Board {
         self.lock().board.clone()
+    }
+
+    /// A copy of the places learned on this PC.
+    pub fn places(&self) -> known::PlaceBook {
+        self.lock().book.clone()
     }
 
     /// Where the player is, from a live source (none yet: see
@@ -301,9 +373,21 @@ impl CargoHandle {
         let mut changed = false;
         for l in lines {
             changed |= st.board.apply_from(l, src);
+            st.learner.line(l);
+        }
+        // Names are learned from every log read, old ones included.
+        let mut learned = false;
+        for (pos, name, from) in st.learner.flush() {
+            learned |= st.book.learn(pos, &name, from);
+        }
+        if learned {
+            st.save_book();
         }
         if changed {
             st.changed();
+        } else if learned {
+            st.version += 1;
+            st.wake();
         }
         changed
     }
@@ -391,6 +475,33 @@ impl CargoHandle {
         n
     }
 
+    /// Sets (or with `None` or 0 clears) the amount typed in for a stop
+    /// whose amount is not in the log. False when the stop is unknown, the
+    /// log already gives its amount, or nothing changes.
+    pub fn set_scu(&self, id: &str, key: &str, scu: Option<u32>) -> bool {
+        let scu = scu.filter(|s| *s > 0);
+        let mut st = self.lock();
+        let Some(p) = st
+            .board
+            .missions
+            .get_mut(id)
+            .and_then(|m| m.parcels.get_mut(key))
+        else {
+            return false;
+        };
+        if p.scu_need > 0 || p.scu_typed == scu {
+            return false;
+        }
+        let prev = std::mem::replace(&mut p.scu_typed, scu);
+        st.push(Edit::Scu {
+            id: id.to_string(),
+            key: key.to_string(),
+            prev,
+        });
+        st.changed();
+        true
+    }
+
     /// Removes a contract; later log lines for it are ignored until it is
     /// restored.
     pub fn remove(&self, id: &str) -> bool {
@@ -465,6 +576,15 @@ impl CargoHandle {
             Edit::Restored { id } => {
                 if let Some(m) = b.missions.remove(&id) {
                     b.removed.insert(id, m);
+                }
+            }
+            Edit::Scu { id, key, prev } => {
+                if let Some(p) = b
+                    .missions
+                    .get_mut(&id)
+                    .and_then(|m| m.parcels.get_mut(&key))
+                {
+                    p.scu_typed = prev;
                 }
             }
         }

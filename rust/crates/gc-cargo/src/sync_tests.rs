@@ -3,7 +3,7 @@
 
 use crate::board::{Board, Manual, Outcome, Source};
 use crate::route;
-use crate::tests::{accept, deliver, dropoff, end, start, upsert, G1, G2, M1, M2, M3};
+use crate::tests::{accept, deliver, dropoff, end, start, upsert, G1, G2, G3, M1, M2, M3};
 use crate::{CargoHandle, QUIET_LOG};
 use gc_model::ParsedLine;
 use std::time::{Duration, Instant};
@@ -976,4 +976,410 @@ fn an_open_contract_with_no_time_makes_the_resync_read_everything() {
     b.missions.get_mut(M1).unwrap().first_seen = None;
     assert_eq!(b.oldest_open(), OldestOpen::Unknown);
     assert_eq!(Board::default().oldest_open(), OldestOpen::NoneOpen);
+}
+
+// Board by location and typed-in SCU (H2 and H4, 2026-12-16). Positions
+// are made up; the line shape is the game's.
+
+use crate::known::{letters, NameFrom, PlaceBook};
+use crate::location::{self, NameSource, Place};
+
+/// A hauling marker line at a position, under any `zoneHostId`.
+fn marker_at(mission: &str, objective: &str, at: [f64; 3], zone: u32) -> ParsedLine {
+    let l = gc_parse::parse_line(&format!(
+        "<2026-06-28T18:01:00.000Z> [Notice] <CLocalMissionPhaseMarker::CreateMarker> Creating objective marker: missionId [{mission}], generator name [RedWind_Hauling], contract [{WASTE2}], contractDefinitionId[{G3}], objectiveId [{objective}], markerEntityId [1], zoneHostId [{zone}], position [x: {:.6}, y: {:.6}, z: {:.6}] [Team_MissionFeatures][Missions]",
+        at[0], at[1], at[2]
+    ))
+    .expect("parses");
+    assert_eq!(l.kind, "mission:marker");
+    l
+}
+
+const RUIN: [f64; 3] = [9000.0, 0.0, 0.0];
+const NEAR: [f64; 3] = [100.0, 0.0, 0.0];
+const FAR: [f64; 3] = [5000.0, 0.0, 0.0];
+const HAUL: &str = "Member | Stellar Medium Haul | from Ruin Station";
+
+/// Two contracts from one pickup: both drop at one place, one also at a
+/// second. No delivery lines, so no amounts and no drop-off names.
+fn two_contracts() -> Vec<ParsedLine> {
+    vec![
+        start(T0),
+        marker_at(M1, &format!("dropoff_{G1}_0"), NEAR, 7),
+        marker_at(M1, &format!("dropoff_{G1}_1"), FAR, 7),
+        marker_at(M1, &format!("pickup_{G1}_0"), RUIN, 7),
+        accept("2026-06-28T18:01:00.000Z", M1, HAUL),
+        // The same place a little off, under another zone host id.
+        marker_at(M2, &format!("dropoff_{G2}_0"), [100.6, 0.4, -1.2], 99),
+        marker_at(M2, &format!("pickup_{G2}_0"), RUIN, 99),
+        accept("2026-06-28T18:01:00.000Z", M2, HAUL),
+    ]
+}
+
+fn at<'a>(places: &'a [Place], label: &str) -> &'a Place {
+    places
+        .iter()
+        .find(|p| p.label == label)
+        .unwrap_or_else(|| panic!("no place {label}: {:?}", labels(places)))
+}
+
+fn labels(places: &[Place]) -> Vec<&str> {
+    places.iter().map(|p| p.label.as_str()).collect()
+}
+
+fn by_place(h: &CargoHandle) -> Vec<Place> {
+    location::by_place(&h.board(), &h.places())
+}
+
+#[test]
+fn stops_at_one_position_are_one_place_whatever_the_zone_host_id() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&two_contracts());
+    let places = by_place(&h);
+    // The pickup is named by the titles; the drop-offs have no name.
+    assert_eq!(
+        labels(&places),
+        ["Ruin Station", "Unnamed stop A", "Unnamed stop B"]
+    );
+    let ruin = at(&places, "Ruin Station");
+    assert_eq!(ruin.source, NameSource::Title);
+    assert_eq!(ruin.body.as_deref(), Some("Pyro"));
+    assert_eq!((ruin.pickups.len(), ruin.dropoffs.len()), (2, 0));
+    assert_eq!(ruin.pickups[0].progress, Some((0, 1)));
+    let a = at(&places, "Unnamed stop A");
+    assert_eq!(a.source, NameSource::Unnamed);
+    let who: Vec<&str> = a.dropoffs.iter().map(|r| r.mission_id.as_str()).collect();
+    assert_eq!(who, [M1, M2]);
+    assert_eq!(a.dropoffs[0].commodity.as_deref(), Some("Waste"));
+    assert_eq!(
+        a.dropoff_totals().text(),
+        "2 stop(s) with no amount in the log"
+    );
+    assert_eq!(at(&places, "Unnamed stop B").dropoffs.len(), 1);
+    // A delivered stop is ticked and leaves the totals; a place with
+    // nothing left sinks to the end.
+    h.apply_lines(&[upsert(
+        "2026-06-28T18:20:00.000Z",
+        M1,
+        &format!("dropoff_{G1}_1"),
+        "COMPLETED",
+    )]);
+    let places = by_place(&h);
+    assert_eq!(labels(&places).last(), Some(&"Unnamed stop B"));
+    let b = at(&places, "Unnamed stop B");
+    assert!(b.dropoffs[0].done && !b.open());
+    assert_eq!(b.dropoff_totals().text(), "all done");
+    // A finished contract leaves the view.
+    h.apply_lines(&[end("2026-06-28T18:30:00.000Z", M2, "Complete")]);
+    assert_eq!(at(&by_place(&h), "Unnamed stop A").dropoffs.len(), 1);
+}
+
+#[test]
+fn an_unnamed_place_keeps_its_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = CargoHandle::open(dir.path());
+    h.apply_lines(&two_contracts());
+    assert_eq!(at(&by_place(&h), "Unnamed stop B").pos, Some([5000, 0, 0]));
+    drop(h);
+    // Next week, another contract to the second place only: still "B".
+    let h = CargoHandle::open(dir.path());
+    h.clear_carried_over();
+    h.apply_lines(&[
+        start("2026-07-05T18:00:00.000Z"),
+        marker_at(M3, &format!("dropoff_{G3}_0"), FAR, 3),
+    ]);
+    let places = by_place(&h);
+    let m3: Vec<&Place> = places
+        .iter()
+        .filter(|p| p.dropoffs.iter().any(|r| r.mission_id == M3))
+        .collect();
+    assert_eq!(m3.len(), 1);
+    assert_eq!(m3[0].label, "Unnamed stop B");
+    assert_eq!(
+        [
+            letters(0),
+            letters(25),
+            letters(26),
+            letters(27),
+            letters(701),
+            letters(702)
+        ],
+        ["A", "Z", "AA", "AB", "ZZ", "AAA"]
+    );
+}
+
+#[test]
+fn a_delivery_line_names_the_place_for_every_contract_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = CargoHandle::open(dir.path());
+    let spot = [-250_000.45, 310_000.06, -120_000.86];
+    h.apply_lines(&[
+        start(T0),
+        marker_at(M1, &key(G1), spot, 7),
+        deliver("2026-06-28T18:02:00.000Z", M1, G1, 0, 7, "Iron", FD),
+        // No delivery line for this one: the game writes them for some.
+        marker_at(M2, &key(G2), spot, 8),
+    ]);
+    let places = by_place(&h);
+    assert_eq!(labels(&places), [FD]);
+    let p = &places[0];
+    assert_eq!(p.source, NameSource::Delivery);
+    assert_eq!(p.body.as_deref(), Some("Hurston"));
+    assert_eq!(p.dropoffs.len(), 2);
+    assert_eq!(
+        p.dropoff_totals().text(),
+        "7 SCU + 1 stop(s) with no amount in the log"
+    );
+    assert_eq!(p.dropoffs[0].amount_text(), "7 SCU (from the log)");
+    assert_eq!(p.dropoffs[1].amount_text(), "SCU not in the log");
+    // The name is saved beside the board, with no mission id in it.
+    let saved = std::fs::read_to_string(dir.path().join(crate::known::FILE_NAME)).unwrap();
+    assert!(saved.contains(FD));
+    for id in [M1, M2, G1, G2] {
+        assert!(!saved.contains(id));
+    }
+    drop(h);
+    // A later launch: a contract there with no delivery line is named.
+    let h = CargoHandle::open(dir.path());
+    assert_eq!(h.places().named(), 1);
+    h.clear_carried_over();
+    h.apply_lines(&[
+        start("2026-07-05T18:00:00.000Z"),
+        marker_at(M3, &key(G3), spot, 55),
+    ]);
+    assert_eq!(labels(&by_place(&h)), [FD]);
+}
+
+#[test]
+fn the_marker_may_come_after_the_delivery_line() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&[
+        start(T0),
+        deliver("2026-06-28T18:02:00.000Z", M1, G1, 0, 7, "Iron", FD),
+    ]);
+    h.apply_lines(&[marker_at(M1, &key(G1), NEAR, 7)]);
+    assert_eq!(
+        h.places().name(&[100, 0, 0]),
+        Some((FD, NameFrom::Delivery))
+    );
+    // A new launch forgets the ids: a delivery line from before names
+    // nothing in it.
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&[
+        start(T0),
+        deliver("2026-06-28T18:02:00.000Z", M1, G1, 0, 7, "Iron", FD),
+        start("2026-06-29T18:00:00.000Z"),
+        marker_at(M1, &key(G1), NEAR, 7),
+    ]);
+    assert_eq!(h.places().named(), 0);
+}
+
+#[test]
+fn a_title_names_a_side_with_one_position_and_a_delivery_line_beats_it() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&[
+        start(T0),
+        marker_at(M1, &format!("pickup_{G1}_0"), RUIN, 7),
+        accept("2026-06-28T18:01:00.000Z", M1, HAUL),
+        // "to X" with two drop-off positions names neither.
+        accept(
+            "2026-06-28T18:01:00.000Z",
+            M2,
+            "Member | Small Haul | to Checkmate",
+        ),
+        marker_at(M2, &format!("dropoff_{G2}_0"), NEAR, 7),
+        marker_at(M2, &format!("dropoff_{G2}_1"), FAR, 7),
+    ]);
+    let book = h.places();
+    assert_eq!(
+        book.name(&[9000, 0, 0]),
+        Some(("Ruin Station", NameFrom::Title))
+    );
+    assert_eq!(book.named(), 1);
+    // A delivery line carries the marker's ids, so it confirms the title's
+    // name. The game uses a long and a short form for one place (both seen
+    // on Neo's logs): the short one is kept.
+    h.apply_lines(&[
+        marker_at(M3, &key(G3), RUIN, 7),
+        deliver(
+            "2026-06-28T18:05:00.000Z",
+            M3,
+            G3,
+            0,
+            4,
+            "Tin",
+            "Ruin Station above Pyro VI",
+        ),
+    ]);
+    let name = Some(("Ruin Station", NameFrom::Delivery));
+    assert_eq!(h.places().name(&[9000, 0, 0]), name);
+    // After that it stays: no other name, from either kind of line.
+    let mut book = h.places();
+    assert!(!book.learn([9001, 0, 0], "Elsewhere", NameFrom::Delivery));
+    assert!(!book.learn([9000, 0, 0], "Elsewhere", NameFrom::Title));
+    assert!(!book.learn(
+        [9000, 0, 0],
+        "Ruin Station above Pyro VI",
+        NameFrom::Delivery
+    ));
+    assert_eq!(book.name(&[9000, 0, 0]), name);
+    // A title's wrong name is corrected by a delivery line; a long form
+    // held first gives way to the short one.
+    let mut book = PlaceBook::default();
+    assert!(book.learn([5, 5, 5], "Wrong Place", NameFrom::Title));
+    assert!(book.learn(
+        [5, 5, 5],
+        "Megumi Refueling at the L5 Lagrange of Pyro VI",
+        NameFrom::Delivery
+    ));
+    assert!(book.learn([5, 5, 5], "Megumi Refueling", NameFrom::Title));
+    assert_eq!(
+        book.name(&[5, 5, 5]),
+        Some(("Megumi Refueling", NameFrom::Delivery))
+    );
+    let mut book = PlaceBook::default();
+    assert!(book.learn([1, 1, 1], "Checkmate", NameFrom::Title));
+    assert!(book.learn(
+        [1, 1, 1],
+        "Checkmate at the L4 Lagrange of Pyro II",
+        NameFrom::Delivery
+    ));
+    assert_eq!(
+        book.name(&[1, 1, 1]),
+        Some(("Checkmate", NameFrom::Delivery))
+    );
+    // A placeholder the game wrote where a name should be is not a name.
+    for junk in ["Destinationname", "~mission(Destination)", "@loc_x", " "] {
+        assert!(!book.learn([7, 7, 7], junk, NameFrom::Delivery), "{junk}");
+    }
+    assert_eq!(book.named(), 1);
+    assert_eq!(book.name(&[7, 7, 7]), None);
+}
+
+#[test]
+fn names_are_learned_from_old_logs_and_system_names_never() {
+    let h = CargoHandle::in_memory();
+    // An old log: nothing joins the board, the place name is kept.
+    let old = [
+        start(T0),
+        marker_at(M3, &key(G1), NEAR, 7),
+        deliver("2026-06-28T18:02:00.000Z", M3, G1, 0, 7, "Iron", FD),
+        marker_at(M3, &key(G2), FAR, 7),
+        deliver(
+            "2026-06-28T18:02:00.000Z",
+            M3,
+            G2,
+            0,
+            7,
+            "Iron",
+            "Pyro System",
+        ),
+    ];
+    assert!(!h.apply_from(&old, Source::Archive, Instant::now()));
+    assert!(h.board().missions.is_empty());
+    let book = h.places();
+    assert_eq!(book.name(&[100, 0, 0]), Some((FD, NameFrom::Delivery)));
+    assert_eq!(book.name(&[5000, 0, 0]), None);
+    assert_eq!(book.named(), 1);
+    assert!(!PlaceBook::default()
+        .clone()
+        .learn([1, 1, 1], "Stanton System", NameFrom::Title));
+}
+
+#[test]
+fn a_board_saved_before_positions_fills_them_in_from_a_resync() {
+    // Format 4: stops from markers, no position, no typed amount.
+    let k0 = format!("dropoff_{G1}_0");
+    let old = format!(
+        r#"{{"version":4,"session":1,"missions":{{"{M1}":{{"missionId":"{M1}","session":1,"commodity":"Waste","stopsKnown":true,"pickups":{{"pickup_{G1}_0":false}},"parcels":{{"{k0}":{{"dropKey":"{k0}","commodity":"Waste"}}}}}}}}}}"#
+    );
+    let mut b: Board = serde_json::from_str(&old).unwrap();
+    let p = &b.missions[M1].parcels[&k0];
+    assert_eq!((p.pos, p.scu_typed, p.amount()), (None, None, None));
+    let mut book = PlaceBook::default();
+    let places = location::by_place(&b, &book);
+    assert_eq!(labels(&places), ["Place not in the log"]);
+    assert_eq!(places[0].source, NameSource::NotInLog);
+    assert_eq!((places[0].pickups.len(), places[0].dropoffs.len()), (1, 1));
+    // Resync re-reads the markers of contracts on the board.
+    assert!(b.apply_from(&marker_at(M1, &k0, NEAR, 7), Source::Archive));
+    assert!(b.apply_from(
+        &marker_at(M1, &format!("pickup_{G1}_0"), RUIN, 7),
+        Source::Archive
+    ));
+    assert_eq!(b.missions[M1].parcels[&k0].pos, Some([100, 0, 0]));
+    assert!(book.tag([100, 0, 0]) && book.tag([9000, 0, 0]));
+    assert!(!book.tag([100, 0, 0]));
+    assert_eq!(
+        labels(&location::by_place(&b, &book)),
+        ["Unnamed stop A", "Unnamed stop B"]
+    );
+}
+
+#[test]
+fn a_typed_in_amount_is_kept_apart_and_the_log_replaces_it() {
+    use crate::board::AmountFrom;
+    let dir = tempfile::tempdir().unwrap();
+    let h = CargoHandle::open(dir.path());
+    h.apply_lines(&two_contracts());
+    let k0 = format!("dropoff_{G1}_0");
+    assert!(h.set_scu(M1, &k0, Some(75)));
+    assert!(!h.set_scu(M1, &k0, Some(75)), "no change, no edit");
+    assert!(!h.set_scu(M1, "dropoff_unknown_0", Some(5)));
+    let p = h.board().missions[M1].parcels[&k0].clone();
+    assert_eq!((p.scu_need, p.scu_typed), (0, Some(75)));
+    assert_eq!(p.amount(), Some((75, AmountFrom::Typed)));
+    // Typed amounts never count as progress or finish a contract.
+    assert_eq!((p.remaining(), p.done()), (0, false));
+    let c = card(&h.board(), M1);
+    assert_eq!(
+        (c.scu_typed, c.scu_total, c.stage),
+        (75, 0, route::Stage::Accepted)
+    );
+    assert_eq!(c.stops[0].amount, Some((75, AmountFrom::Typed)));
+    assert_eq!(c.stops[1].amount, None);
+    // By location: the drop-off place and the pickup both show it as typed.
+    let places = by_place(&h);
+    let a = at(&places, "Unnamed stop A");
+    assert_eq!(a.dropoffs[0].amount_text(), "75 SCU (typed in)");
+    assert_eq!(
+        a.dropoff_totals().text(),
+        "75 SCU (75 typed in) + 1 stop(s) with no amount in the log"
+    );
+    let ruin = at(&places, "Ruin Station");
+    assert_eq!(
+        ruin.pickups[0].amount_text(),
+        "75 SCU (typed in) + 1 stop(s) with no amount"
+    );
+    // It is saved with the board.
+    drop(h);
+    let h = CargoHandle::open(dir.path());
+    assert_eq!(h.board().version, 5);
+    assert_eq!(h.board().missions[M1].parcels[&k0].scu_typed, Some(75));
+    // Undo and clear.
+    assert!(h.set_scu(M1, &k0, Some(80)));
+    assert_eq!(h.undo(), Some("typed SCU"));
+    assert_eq!(h.board().missions[M1].parcels[&k0].scu_typed, Some(75));
+    assert!(h.set_scu(M1, &k0, Some(0)));
+    assert_eq!(h.board().missions[M1].parcels[&k0].scu_typed, None);
+    assert!(h.set_scu(M1, &k0, Some(75)));
+    // The log names the amount: it wins, and typing is refused after.
+    h.apply_lines(&[deliver(
+        "2026-06-28T18:02:00.000Z",
+        M1,
+        G1,
+        0,
+        60,
+        "Waste",
+        FD,
+    )]);
+    let p = h.board().missions[M1].parcels[&k0].clone();
+    assert_eq!(p.amount(), Some((60, AmountFrom::Log)));
+    assert_eq!((p.scu_typed, p.pos), (None, Some([100, 0, 0])));
+    assert!(!h.set_scu(M1, &k0, Some(75)));
+    let places = by_place(&h);
+    assert_eq!(
+        at(&places, FD).dropoffs[0].amount_text(),
+        "60 SCU (from the log)"
+    );
 }

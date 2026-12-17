@@ -41,9 +41,17 @@
 //!   mark; a hand mark beats log progress; a removed contract never comes
 //!   back from later lines (it can be restored).
 //!
+//! - Each stop keeps the position on its marker line. The same position
+//!   is the same place in every session (verified on Neo's logs), which is
+//!   how the board groups stops by location with no place name
+//!   ([`crate::location`]).
+//! - The player can type in the SCU of a stop whose amount is not in the
+//!   log. It is kept apart from the log's amount, shown as "typed in", and
+//!   dropped when a delivery line gives the real one.
+//!
 //! Applying a line twice changes nothing.
 
-use crate::parse::{self, Line};
+use crate::parse::{self, Line, Pos};
 use crate::places;
 use gc_model::ParsedLine;
 use serde::{Deserialize, Serialize};
@@ -116,6 +124,20 @@ pub struct Parcel {
     pub hand_delivered: bool,
     /// The game's objective-state line said this drop-off is completed.
     pub log_delivered: bool,
+    /// Where the stop is, from its marker line (see [`parse::Pos`]).
+    pub pos: Option<Pos>,
+    /// The amount typed in by the player, for a stop whose amount is not in
+    /// the log. An amount from the log (`scu_need`) always wins over it.
+    pub scu_typed: Option<u32>,
+}
+
+/// Where a stop's amount came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AmountFrom {
+    /// A delivery line in the game log.
+    Log,
+    /// Typed in by the player.
+    Typed,
 }
 
 impl Parcel {
@@ -124,6 +146,18 @@ impl Parcel {
         self.hand_delivered
             || self.log_delivered
             || (self.scu_need > 0 && self.scu_have >= self.scu_need)
+    }
+
+    /// The stop's amount in SCU and where it came from: the log's, else
+    /// the one typed in, else none.
+    pub fn amount(&self) -> Option<(u32, AmountFrom)> {
+        if self.scu_need > 0 {
+            Some((self.scu_need, AmountFrom::Log))
+        } else {
+            self.scu_typed
+                .filter(|s| *s > 0)
+                .map(|s| (s, AmountFrom::Typed))
+        }
     }
 
     pub fn remaining(&self) -> u32 {
@@ -163,6 +197,8 @@ pub struct Mission {
     pub commodity: Option<String>,
     /// Pickup objectives seen (markers and state lines): id -> completed.
     pub pickups: BTreeMap<String, bool>,
+    /// Pickup objective id -> where its marker is.
+    pub pickup_pos: BTreeMap<String, Pos>,
     /// Marker lines listed this mission's drop-offs, so `parcels` holds
     /// every stop, including ones with no delivery line.
     pub stops_known: bool,
@@ -263,7 +299,7 @@ pub struct Tracked {
 }
 
 impl Tracked {
-    fn is_parcel(&self, mission_id: &str, drop_key: &str) -> bool {
+    pub(crate) fn is_parcel(&self, mission_id: &str, drop_key: &str) -> bool {
         self.mission_id.as_deref() == Some(mission_id) && self.drop_key.as_deref() == Some(drop_key)
     }
 }
@@ -304,9 +340,10 @@ pub struct Board {
 /// Version 2 adds hand marks, removed contracts, last-seen times, the
 /// tracked objective and diagnostics; version 3 adds stops completed by the
 /// game's objective-state line and the tracked parcel; version 4 adds the
-/// contract name, cargo and stops from marker lines, and pickups. Older
-/// files load with defaults.
-pub const BOARD_VERSION: u32 = 4;
+/// contract name, cargo and stops from marker lines, and pickups; version 5
+/// adds each stop's marker position and the amount typed in by the player.
+/// Older files load with defaults (a Resync fills in the positions).
+pub const BOARD_VERSION: u32 = 5;
 
 fn later(a: &mut Option<String>, t: Option<&str>) {
     if let Some(t) = t {
@@ -468,17 +505,23 @@ impl Board {
         }
         match k.side {
             parse::Side::Pickup => {
+                if let Some(pos) = k.pos {
+                    m.pickup_pos.entry(k.key.clone()).or_insert(pos);
+                }
                 m.pickups.entry(k.key).or_insert(false);
             }
             parse::Side::Dropoff => {
                 m.stops_known = true;
                 let commodity = m.commodity.clone().unwrap_or_default();
-                m.parcels.entry(k.key.clone()).or_insert_with(|| Parcel {
+                let p = m.parcels.entry(k.key.clone()).or_insert_with(|| Parcel {
                     guid: parse::guid_of(&k.key),
                     drop_key: k.key,
                     commodity,
                     ..Parcel::default()
                 });
+                if p.pos.is_none() {
+                    p.pos = k.pos;
+                }
             }
         }
         before != *m
@@ -620,6 +663,10 @@ impl Board {
             return changed;
         }
         let hand = old.is_some_and(|o| o.hand_delivered);
+        let pos = old.and_then(|o| o.pos);
+        // The log's amount wins: a typed one is kept only while the log
+        // gives none.
+        let typed = old.and_then(|o| o.scu_typed).filter(|_| d.scu_need == 0);
         // A stop the game completed stays completed, whatever this line counts.
         let done = old.is_some_and(|o| o.log_delivered);
         let (station, body) = match (station, old) {
@@ -639,6 +686,8 @@ impl Board {
                 body,
                 hand_delivered: hand,
                 log_delivered: done,
+                pos,
+                scu_typed: typed,
             },
         );
         before.as_ref() != Some(m)

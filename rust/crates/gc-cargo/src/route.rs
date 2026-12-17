@@ -6,7 +6,7 @@
 //! Inferred, not optimal: the log has no distances, so this is a sensible
 //! grouping, not a shortest path.
 
-use crate::board::{self, Board, Outcome};
+use crate::board::{self, AmountFrom, Board, Outcome};
 use crate::places;
 
 /// One drop-off leg.
@@ -309,6 +309,21 @@ pub struct Card {
     pub quiet_minutes: Option<i64>,
     /// Open parcels: (mission id, drop key), for Mark delivered.
     pub open_parcels: Vec<(String, String)>,
+    /// Every stop, in drop-off id order.
+    pub stops: Vec<CardStop>,
+    /// SCU typed in by the player for stops the log gives no amount for.
+    pub scu_typed: u32,
+}
+
+/// One drop-off stop of a contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardStop {
+    pub drop_key: String,
+    /// The station, when the log named it.
+    pub station: Option<String>,
+    /// The amount and whether the log or the player gave it.
+    pub amount: Option<(u32, AmountFrom)>,
+    pub done: bool,
 }
 
 impl Card {
@@ -398,6 +413,23 @@ pub fn cards(board: &Board) -> Vec<Card> {
                     .filter(|p| p.remaining() > 0)
                     .map(|p| (m.mission_id.clone(), p.drop_key.clone()))
                     .collect(),
+                stops: m
+                    .parcels
+                    .values()
+                    .map(|p| CardStop {
+                        drop_key: p.drop_key.clone(),
+                        station: p.station.clone(),
+                        amount: p.amount(),
+                        done: p.done(),
+                    })
+                    .collect(),
+                scu_typed: m
+                    .parcels
+                    .values()
+                    .filter_map(|p| p.amount())
+                    .filter(|a| a.1 == AmountFrom::Typed)
+                    .map(|a| a.0)
+                    .sum(),
             }
         })
         .collect();

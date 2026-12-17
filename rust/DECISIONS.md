@@ -4,6 +4,72 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-16 Cargo board by location, and typed-in SCU (H2 and H4).**
+  Neo's words: "flip the board view to destination so I know how much I
+  need to drop off/pickup by location." Built in `gc-cargo`; `gc-parse` is
+  untouched (the new details are read from the raw line).
+  - **A third view, "By location"**, beside Fly and Plan, remembered like
+    them (`cargo.view` = `places`). Each place lists what to pick up and
+    what to drop off there: contract, cargo, SCU where known, "To do" or
+    "Done", with SCU totals per place and for the whole board. Only open
+    contracts are shown; places with nothing left sink to the bottom.
+  - **A place is its marker position**, in whole metres, read from
+    `position [x:, y:, z:]` on the marker line; two positions within 2 m
+    on every axis are one place. `zoneHostId` is not read (it changes per
+    session, H3 check). Each stop keeps its position on the board
+    (format 5).
+  - **Names are learned on the player's own PC** and saved in the app's
+    data folder as `cargo/places.json` (positions and place names only;
+    never in the repo, never sent anywhere). Two rules: a "Deliver ... to
+    Place" line names the position of the marker with the same mission
+    and drop-off id (verified join, same ids on both lines); a contract
+    title "from Place" or "to Place" names that side's position when the
+    contract has exactly one position on that side (inferred, shown as
+    "name from a contract title (inferred)"). A delivery-line name
+    replaces a title name; the first delivery-line name stays. "Stanton
+    System" and "Pyro System" are never learned. Ids are joined inside one
+    game launch only.
+  - Names are learned from every log the board reads, old ones included,
+    so **Full resync fills the table from the whole log history**; the
+    normal Resync learns from the files it reads.
+  - **A place the log never named shows as "Unnamed stop A"** (B, C, ...).
+    The letter is saved with the position, so the same place has the same
+    label next week. A stop with neither position nor name (a board saved
+    before this, until a Resync re-reads its markers) is under "Place not
+    in the log".
+  - **No distances and no visit order**: positions are local to their
+    zone, so the view lists places and never measures between them. The
+    route search (H6) still needs another source for that.
+  - **Typed-in SCU**: on a drop-off stop whose amount is not in the log
+    (By location rows and Plan cards), "Type in SCU" opens a small field.
+    The amount is saved on the stop apart from the log's (`scuTyped`),
+    shown as "typed in", counted in the place totals with the typed part
+    called out, and can be undone. A delivery line's amount replaces it,
+    and typing is then refused for that stop. A typed amount never counts
+    as progress and never finishes a contract.
+  - Limits, stated plainly: for a contract with no delivery lines the
+    board still cannot say *which* unnamed stop is which station; the
+    contract screen can. A stop the game tracks shows "tracked in game",
+    which is one way to tell them apart. The Fly view and the suggested
+    route do not use typed amounts yet. Pickup rows show the contract's
+    whole amount: the log does not split cargo between several pickups.
+  - The same place can be written long or short ("Checkmate" and
+    "Checkmate at the L4 Lagrange of Pyro II"); the short form is kept.
+    The game sometimes writes a placeholder ("Destinationname") where a
+    name should be; that is never learned.
+  - Proof: 8 new unit tests and 4 new screen tests; `cargo test -p
+    gc-cargo` passes 64 unit and 18 screen tests, clippy and fmt are clean
+    (verified, on Neo's PC; the Windows app build is left to CI). The
+    naming rules were also run read-only over Neo's logs with
+    `check_logs` (651 files, 20.4 million lines; nothing from them is in
+    the repo): 265 joins by a delivery line and 240 by a title named 51
+    positions; no name ended up on two positions; five positions were
+    offered two names, four of them the long and short form of one place
+    and one the placeholder above (verified by that run).
+  - Not verified: the screen with a real session (headless screen tests
+    only), and how the labels read in play.
+
+
 - **2026-12-16 Cargo Resync reads only the logs that can matter (H1).**
   Neo asked for a quick Resync beside the full one. Built as he agreed:
   - "Resync" reads today's log, then only saved logs whose file date is

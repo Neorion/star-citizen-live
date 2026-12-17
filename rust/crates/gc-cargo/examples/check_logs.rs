@@ -7,6 +7,7 @@
 //! path reaches the output. The logs are never written to.
 
 use gc_cargo::board::{Board, Outcome};
+use gc_cargo::known::{Learner, NameFrom, PlaceBook};
 use gc_cargo::parse::{self, Line};
 use gc_cargo::route;
 use regex::Regex;
@@ -93,6 +94,11 @@ fn main() {
     let r = Redact::new();
     let mut t = Tally::default();
     let mut board = Board::default();
+    // Place names by marker position, as the app learns them.
+    let mut learner = Learner::default();
+    let mut book = PlaceBook::default();
+    let (mut by_delivery, mut by_title, mut title_clash) = (0u64, 0u64, 0u64);
+    let mut names_at: BTreeMap<[i64; 3], BTreeSet<String>> = BTreeMap::new();
     for f in &files {
         let Ok(bytes) = std::fs::read(f) else {
             println!("  (one file could not be read)");
@@ -140,6 +146,7 @@ fn main() {
                 }
                 _ => {}
             }
+            learner.line(&l);
             match parse::line(&l.raw) {
                 Some(Line::Accept(a)) => {
                     t.accept += 1;
@@ -183,6 +190,21 @@ fn main() {
                 None => {}
             }
             board.apply(&l);
+        }
+        for (pos, name, from) in learner.flush() {
+            match from {
+                NameFrom::Delivery => by_delivery += 1,
+                NameFrom::Title => by_title += 1,
+            }
+            let held = book.find(&pos).map(|k| k.pos);
+            if from == NameFrom::Title && book.name(&pos).is_some_and(|(n, _)| n != name) {
+                title_clash += 1;
+            }
+            names_at
+                .entry(held.unwrap_or(pos))
+                .or_default()
+                .insert(name.clone());
+            book.learn(pos, &name, from);
         }
     }
 
@@ -292,6 +314,28 @@ fn main() {
     }
     println!("  stops on it: {stops}, of which the game completed: {stops_done}");
     println!("  launches seen: {}", board.session);
+    println!("\nPlace names learned from marker positions:");
+    println!("  joins by a delivery line: {by_delivery}, by a contract title: {by_title}");
+    println!(
+        "  positions named: {}, title joins that disagreed with the name already held: {title_clash}",
+        book.named()
+    );
+    let many: Vec<_> = names_at.values().filter(|n| n.len() > 1).collect();
+    println!("  positions given more than one name: {}", many.len());
+    for n in many.iter().take(12) {
+        println!("    {n:?}");
+    }
+    let mut spots: BTreeMap<&str, usize> = BTreeMap::new();
+    for k in &book.places {
+        if let Some(n) = k.name.as_deref() {
+            *spots.entry(n).or_default() += 1;
+        }
+    }
+    let split: Vec<_> = spots.iter().filter(|(_, n)| **n > 1).collect();
+    println!("  names held by more than one position: {}", split.len());
+    for (n, c) in split.iter().take(12) {
+        println!("    {n}: {c}");
+    }
     println!("  details unknown (marker only): {}", r.details_unknown);
     println!("  diagnostics this launch: {:?}", board.diagnostics);
     println!(

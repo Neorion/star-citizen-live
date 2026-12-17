@@ -290,3 +290,148 @@ fn fly_marks_a_stop_delivered_by_hand() {
     assert!(has(&h, "Undo puts them back"));
     assert!(has(&h, "Undo mark delivered"));
 }
+
+// Board by location and typed-in SCU (H2 and H4). Made-up positions.
+
+const WASTE: &str =
+    "RedWind_Pyro_SupplyGrade_Solar_CFP_RuinToStation_Waste_CargoHauling_SingleToMulti2";
+
+fn marker_at(mission: &str, objective: &str, x: f64) -> ParsedLine {
+    p(&format!("<2026-06-28T18:01:00.000Z> [Notice] <CLocalMissionPhaseMarker::CreateMarker> Creating objective marker: missionId [{mission}], generator name [RedWind_Hauling], contract [{WASTE}], contractDefinitionId[cccccccc-cccc-4ccc-8ccc-cccccccccccc], objectiveId [{objective}], markerEntityId [1], zoneHostId [2], position [x: {x:.6}, y: 2.000000, z: 3.000000] [Team_MissionFeatures][Missions]"))
+}
+
+/// Two contracts from Ruin Station with no delivery lines: both drop at
+/// one place, the first also at a second.
+fn unnamed_stops() -> Vec<ParsedLine> {
+    let accept = |m: &str| {
+        p(&format!("<2026-06-28T18:01:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Contract Accepted:  Member | Stellar Medium Haul | from Ruin Station <EM4>[50/100 Rep]</EM4>: \" [15] to queue. New queue size: 1, MissionId: [{m}], ObjectiveId: []"))
+    };
+    vec![
+        p("<2026-06-28T18:00:00.000Z> Log started on Sat Jun 28 18:00:00 2026"),
+        marker_at(M1, "dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0", 100.0),
+        marker_at(M1, "dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_1", 5000.0),
+        marker_at(M1, "pickup_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0", 9000.0),
+        accept(M1),
+        marker_at(M2, "dropoff_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb_0", 100.0),
+        marker_at(M2, "pickup_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb_0", 9000.0),
+        accept(M2),
+    ]
+}
+
+fn places_prefs() -> Prefs {
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_VIEW, serde_json::json!("places"));
+    prefs
+}
+
+#[test]
+fn by_location_groups_pickups_and_drop_offs_by_place_and_is_remembered() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let mut h = harness(board.clone());
+    h.get_by_label("By location").click();
+    h.run();
+    assert_eq!(h.state().screen.view(), View::Places);
+    assert_eq!(h.state().env.prefs.str(PREF_VIEW), Some("places"));
+    // The pickup is named by the contract titles, and says so.
+    assert!(has(&h, "Ruin Station (Pyro)"));
+    assert!(has(&h, "name from a contract title (inferred)"));
+    assert!(has(&h, "Pick up here: 3 stop(s) with no amount in the log"));
+    // The drop-offs have no name in the log: neutral labels, by position.
+    assert!(has(&h, "Unnamed stop A"));
+    assert!(has(&h, "Unnamed stop B"));
+    assert!(has(&h, "no name in the log for this place yet"));
+    assert!(has(
+        &h,
+        "Drop off here: 2 stop(s) with no amount in the log"
+    ));
+    assert!(has(
+        &h,
+        "To do: Stellar Medium Haul \u{b7} Waste \u{b7} SCU not in the log"
+    ));
+    assert!(has(&h, "Places to visit"));
+    // The game completes a stop: it is ticked without a restart.
+    board.apply_lines(&[p(&format!("<2026-06-28T18:20:00.000Z> [Notice] <ObjectiveUpserted> Received ObjectiveUpserted push message for: mission_id {M1} - objective_id dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_1 - state MISSION_OBJECTIVE_STATE_COMPLETED - created 0 - flags=ShowInLog| [Team_GameServices][Missions]"))]);
+    h.run();
+    assert!(has(&h, "Drop off here: all done"));
+    assert!(has(&h, "Done: Stellar Medium Haul"));
+}
+
+#[test]
+fn a_saved_by_location_view_opens_there_and_names_a_learned_place() {
+    let board = CargoHandle::in_memory();
+    let mut lines = unnamed_stops();
+    // One delivery line names the place both contracts drop at.
+    lines.push(p(&format!("<2026-06-28T18:02:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"New Objective: Deliver 0/75 SCU of Waste to Checkmate: \" [8] to queue. New queue size: 2, MissionId: [{M1}], ObjectiveId: [dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0] [Team_CoreGameplayFeatures][Missions][Comms]")));
+    board.apply_lines(&lines);
+    let h = harness_with(board, places_prefs());
+    assert_eq!(h.state().screen.view(), View::Places);
+    assert!(has(&h, "Checkmate (Pyro)"));
+    assert!(has(
+        &h,
+        "Drop off here: 75 SCU + 1 stop(s) with no amount in the log"
+    ));
+    assert!(has(&h, "75 SCU (from the log)"));
+    // The other drop-off place is the only unnamed one.
+    assert!(has(&h, "Unnamed stop A"));
+    assert!(!has(&h, "Unnamed stop B"));
+}
+
+#[test]
+fn type_in_the_scu_for_a_stop_then_undo() {
+    use egui::accesskit::Role;
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let mut h = harness_with(board.clone(), places_prefs());
+    let k0 = "dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0";
+    // One button per drop-off stop with no amount; none on pickups.
+    assert_eq!(h.query_all_by_label("Type in SCU").count(), 3);
+    h.query_all_by_label("Type in SCU").next().unwrap().click();
+    h.run();
+    h.get_by_role(Role::TextInput).focus();
+    h.run();
+    h.get_by_role(Role::TextInput).type_text("75");
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    assert_eq!(board.board().missions[M1].parcels[k0].scu_typed, Some(75));
+    assert!(has(&h, "Saved 75 SCU, typed in"));
+    assert!(has(&h, "75 SCU (typed in)"));
+    assert!(has(
+        &h,
+        "Drop off here: 75 SCU (75 typed in) + 1 stop(s) with no amount in the log"
+    ));
+    assert!(has(&h, "Change SCU"));
+    // The Plan card says the same, under the same place label.
+    h.get_by_label("Plan").click();
+    h.run();
+    assert!(has(&h, "Unnamed stop A: 75 SCU, typed in"));
+    assert!(has(&h, "Unnamed stop B: SCU not in the log"));
+    h.get_by_label("Undo typed SCU").click();
+    h.run();
+    assert_eq!(board.board().missions[M1].parcels[k0].scu_typed, None);
+    assert!(!has(&h, "75 SCU, typed in"));
+    // An amount from the log takes the button away.
+    board.apply_lines(&[p(&format!("<2026-06-28T18:02:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"New Objective: Deliver 0/60 SCU of Waste to Checkmate: \" [8] to queue. New queue size: 2, MissionId: [{M1}], ObjectiveId: [{k0}] [Team_CoreGameplayFeatures][Missions][Comms]"))]);
+    h.get_by_label("By location").click();
+    h.run();
+    assert!(has(&h, "60 SCU (from the log)"));
+    assert_eq!(h.query_all_by_label("Type in SCU").count(), 2);
+}
+
+#[test]
+fn cancel_leaves_the_amount_alone() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let mut h = harness_with(board.clone(), places_prefs());
+    h.query_all_by_label("Type in SCU").next().unwrap().click();
+    h.run();
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert_eq!(h.query_all_by_label("Type in SCU").count(), 3);
+    assert!(board
+        .board()
+        .missions
+        .values()
+        .all(|m| m.parcels.values().all(|p| p.scu_typed.is_none())));
+}

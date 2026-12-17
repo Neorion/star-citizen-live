@@ -63,6 +63,10 @@ static MARKER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"contract \[([^\]]+)\].*?objectiveId \[((pickup|dropoff)_[0-9a-fA-F-]+(?:_\d+)+)\]")
         .expect("marker pattern")
 });
+static POSITION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"position \[x:\s*(-?[0-9.]+),\s*y:\s*(-?[0-9.]+),\s*z:\s*(-?[0-9.]+)\]")
+        .expect("position pattern")
+});
 static DIRECTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\|\s*(from|to)\s+(.+?)\s*$").expect("direction pattern"));
 static GUID: LazyLock<Regex> = LazyLock::new(|| {
@@ -143,9 +147,36 @@ pub struct Marker {
     pub contract: String,
     pub key: String,
     pub side: Side,
+    /// Where the marker is, when the line says (see [`Pos`]).
+    pub pos: Option<Pos>,
 }
 
-/// Reads the contract name and objective id off a marker line.
+/// A marker's `position [x:, y:, z:]`, in whole metres. The same place has
+/// the same position in every session (verified on Neo's logs, 2026-12-16:
+/// each named place had one position to 1 m, the closest two places were
+/// 9.5 km apart), so it identifies a place. It is measured from the
+/// marker's own zone (a planet, a station's surroundings), not from one
+/// origin: never compute a distance between two of them. The line's
+/// `zoneHostId` changes per session and is not read.
+pub type Pos = [i64; 3];
+
+/// True when two positions are the same place (within 2 m on each axis).
+pub fn same_place(a: &Pos, b: &Pos) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 2)
+}
+
+fn position(raw: &str) -> Option<Pos> {
+    let m = POSITION.captures(raw)?;
+    let n = |i: usize| {
+        m[i].parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && v.abs() < 1e15)
+            .map(|v| v.round() as i64)
+    };
+    Some([n(1)?, n(2)?, n(3)?])
+}
+
+/// Reads the contract name, objective id and position off a marker line.
 pub fn marker(raw: &str) -> Option<Marker> {
     let m = MARKER.captures(raw)?;
     Some(Marker {
@@ -156,6 +187,7 @@ pub fn marker(raw: &str) -> Option<Marker> {
         } else {
             Side::Dropoff
         },
+        pos: position(raw),
     })
 }
 
@@ -441,6 +473,18 @@ mod tests {
         let m = marker(&raw).unwrap();
         assert_eq!(m.key, format!("dropoff_{G1}_1"));
         assert_eq!(m.side, Side::Dropoff);
+        assert_eq!(m.pos, Some([1, 2, 3]));
+        // Whole metres; a marker with no readable position still reads.
+        let far = raw.replace("x: 1.0, y: 2.0", "x: -250000.452214, y: 310000.57");
+        assert_eq!(marker(&far).unwrap().pos, Some([-250000, 310001, 3]));
+        assert_eq!(
+            marker(&raw.replace("position [x:", "position [q:"))
+                .unwrap()
+                .pos,
+            None
+        );
+        assert!(same_place(&[10, 10, 10], &[12, 8, 10]));
+        assert!(!same_place(&[10, 10, 10], &[13, 10, 10]));
         assert_eq!(commodity_of_contract(&m.contract).as_deref(), Some("Waste"));
         assert_eq!(
             marker(&raw.replace("dropoff_", "pickup_")).unwrap().side,

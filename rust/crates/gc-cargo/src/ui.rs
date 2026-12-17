@@ -1,4 +1,5 @@
-//! The Cargo tab, in two views (Neo's choice, 2026-12-14):
+//! The Cargo tab, in three views (Fly and Plan: Neo's choice, 2026-12-14;
+//! By location: his ask of 2026-12-16):
 //!
 //! - **Fly**: the next stop in a large card, the hold, then the rest of the
 //!   route. For the cockpit.
@@ -7,6 +8,13 @@
 //!   the log; when the log misses a step the player can fix a card by hand
 //!   (Mark delivered, Mark done, Mark abandoned, Remove), every fix shows
 //!   "set by you" and can be undone, and a later end line in the log wins.
+//! - **By location**: every place with what to pick up and what to drop
+//!   there, and SCU totals. Places are told apart by marker position and
+//!   named from the table learned on this PC ([`crate::known`]).
+//!
+//! Where the log has no amount for a stop the player can type it in (By
+//! location and Plan); it shows as "typed in" and an amount from the log
+//! replaces it.
 //!
 //! Keeping in step: a banner when the live log goes quiet with contracts
 //! open, a "check in game" tag on cards silent for 30 minutes (log time),
@@ -15,6 +23,8 @@
 //!
 //! The last view used is remembered.
 
+use crate::board::AmountFrom;
+use crate::location::{self, NameSource, Place, Row};
 use crate::route::{self, Card, Hub, Leg, Position, Route, Stage, Stop, StopKind};
 use crate::{CargoHandle, Health, Manual, OBSERVER};
 use egui::{Color32, Layout, Margin, RichText, Ui};
@@ -24,16 +34,19 @@ use gc_ui_kit::widgets::{
     empty_state, ghost_button, panel, panel_frame, secondary_button, stat_tile, tab_bar,
 };
 use serde_json::json;
+use std::collections::HashMap;
 
 /// Preference: the ship's hold size in SCU (0 or missing: not set).
 pub const PREF_SHIP_SCU: &str = "cargo.shipScu";
-/// Preference: the last view, `fly` or `plan`.
+/// Preference: the last view, `fly`, `plan` or `places`.
 pub const PREF_VIEW: &str = "cargo.view";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Fly,
     Plan,
+    /// By location.
+    Places,
 }
 
 impl View {
@@ -41,6 +54,7 @@ impl View {
         match self {
             View::Fly => "fly",
             View::Plan => "plan",
+            View::Places => "places",
         }
     }
 }
@@ -61,7 +75,24 @@ pub struct CargoScreen {
     tracked: Option<String>,
     removed: Vec<(String, String)>,
     undo: Option<&'static str>,
+    places: Vec<Place>,
+    /// Place names learned on this PC so far.
+    names_learned: usize,
+    /// (mission id, drop-off id) -> place label, for the Plan cards.
+    stop_labels: HashMap<(String, String), String>,
+    /// The stop whose SCU is being typed in.
+    scu_edit: Option<ScuEdit>,
 }
+
+/// The open "type in SCU" field.
+struct ScuEdit {
+    mission: String,
+    key: String,
+    text: String,
+}
+
+/// The most SCU that can be typed in for one stop.
+const MAX_TYPED_SCU: u32 = 100_000;
 
 /// A button press on a card, done after drawing.
 enum Click {
@@ -69,6 +100,8 @@ enum Click {
     Mark(String, Option<Manual>),
     Remove(String),
     Restore(String),
+    /// Mission id, drop-off id, the amount typed in (`None` clears it).
+    Scu(String, String, Option<u32>),
 }
 
 impl CargoScreen {
@@ -89,6 +122,10 @@ impl CargoScreen {
             tracked: None,
             removed: Vec::new(),
             undo: None,
+            places: Vec::new(),
+            names_learned: 0,
+            stop_labels: HashMap::new(),
+            scu_edit: None,
         }
     }
 
@@ -116,9 +153,11 @@ impl CargoScreen {
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|v| u32::try_from(v).ok())
                 .unwrap_or(0);
-            if cx.prefs.str(PREF_VIEW) == Some("plan") {
-                self.view = View::Plan;
-            }
+            self.view = match cx.prefs.str(PREF_VIEW) {
+                Some("plan") => View::Plan,
+                Some("places") => View::Places,
+                _ => View::Fly,
+            };
         }
         let v = self.h.version();
         if self.built_for != Some((v, self.ship_scu)) {
@@ -135,6 +174,10 @@ impl CargoScreen {
                 .map(|m| (m.mission_id.clone(), m.contract_type()))
                 .collect();
             self.undo = self.h.undo_label();
+            let book = self.h.places();
+            self.places = location::by_place(&board, &book);
+            self.stop_labels = location::stop_labels(&self.places);
+            self.names_learned = book.named();
             self.position = self.h.position();
             self.built_for = Some((v, self.ship_scu));
         }
@@ -168,6 +211,13 @@ impl CargoScreen {
                 self.h.restore(&id);
                 "Restored.".to_string()
             }
+            Click::Scu(id, key, scu) => match (self.h.set_scu(&id, &key, scu), scu) {
+                (true, Some(n)) => format!(
+                    "Saved {n} SCU, typed in. An amount from the game log replaces it; Undo takes it back."
+                ),
+                (true, None) => "Typed-in amount cleared.".to_string(),
+                (false, _) => "Nothing changed.".to_string(),
+            },
         };
         self.message = Some(msg);
     }
@@ -227,7 +277,11 @@ impl CargoScreen {
             tab_bar(
                 ui,
                 &mut self.view,
-                &[(View::Fly, "Fly"), (View::Plan, "Plan")],
+                &[
+                    (View::Fly, "Fly"),
+                    (View::Plan, "Plan"),
+                    (View::Places, "By location"),
+                ],
             );
             if self.view != before {
                 cx.prefs.set(PREF_VIEW, json!(self.view.key()));
@@ -322,7 +376,7 @@ impl CargoScreen {
         click
     }
 
-    fn plan(&self, ui: &mut Ui) -> Option<Click> {
+    fn plan(&mut self, ui: &mut Ui) -> Option<Click> {
         let mut click = None;
         let r = &self.route;
         ui.horizontal_wrapped(|ui| {
@@ -343,7 +397,13 @@ impl CargoScreen {
             ui.columns(per_row, |cols| {
                 for (col, stage) in cols.iter_mut().zip(row) {
                     col.with_layout(Layout::top_down(egui::Align::Min), |col| {
-                        if let Some(c) = column(col, *stage, &self.cards) {
+                        if let Some(c) = column(
+                            col,
+                            *stage,
+                            &self.cards,
+                            &self.stop_labels,
+                            &mut self.scu_edit,
+                        ) {
                             click = Some(c);
                         }
                     });
@@ -369,6 +429,191 @@ impl CargoScreen {
         notes(ui, r);
         click
     }
+
+    fn by_location(&mut self, ui: &mut Ui) -> Option<Click> {
+        let mut click = None;
+        let open: Vec<&Place> = self.places.iter().filter(|p| p.open()).collect();
+        let pick: u32 = open.iter().map(|p| p.pickup_totals().scu).sum();
+        let drop: u32 = open.iter().map(|p| p.dropoff_totals().scu).sum();
+        let unknown: usize = open.iter().map(|p| p.dropoff_totals().no_amount).sum();
+        ui.horizontal_wrapped(|ui| {
+            stat_tile(ui, &open.len().to_string(), "Places to visit", None);
+            stat_tile(ui, &pick.to_string(), "SCU to pick up", None);
+            stat_tile(
+                ui,
+                &drop.to_string(),
+                "SCU to drop off",
+                Some(theme::ACCENT),
+            );
+            stat_tile(ui, &unknown.to_string(), "Stops with no amount", None);
+        });
+        sub(
+            ui,
+            format!(
+                "Places are told apart by the position on each stop's map marker (same position, \
+                 same place). Names are learned on this PC from your own game logs: {} so far. \
+                 Amounts come from the log unless marked \"typed in\". No order or distance is \
+                 worked out here.",
+                self.names_learned
+            ),
+        );
+        ui.add_space(8.0);
+        if self.places.is_empty() {
+            sub(ui, "No open contracts.");
+        }
+        for (i, p) in self.places.iter().enumerate() {
+            ui.push_id(("place", i), |ui| {
+                if let Some(c) = place_panel(ui, p, &mut self.scu_edit) {
+                    click = Some(c);
+                }
+            });
+            ui.add_space(6.0);
+        }
+        notes(ui, &self.route);
+        click
+    }
+}
+
+/// One place: its name, then what to pick up and what to drop off.
+fn place_panel(ui: &mut Ui, p: &Place, edit: &mut Option<ScuEdit>) -> Option<Click> {
+    let mut click = None;
+    panel_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let mut title = RichText::new(place(Some(&p.label), p.body.as_deref(), ""))
+            .size(16.0)
+            .strong();
+        title = if p.open() {
+            title.color(theme::INK_STRONG)
+        } else {
+            title.color(theme::MUTED)
+        };
+        ui.label(title).on_hover_text(p.source.label());
+        match p.source {
+            NameSource::Delivery => {}
+            NameSource::Title => sub(ui, "name from a contract title (inferred)"),
+            NameSource::Unnamed => sub(ui, "no name in the log for this place yet"),
+            NameSource::NotInLog => sub(
+                ui,
+                "no position or name in the log for these stops; Resync re-reads the markers",
+            ),
+        }
+        for (verb, rows, totals) in [
+            ("Pick up here", &p.pickups, p.pickup_totals()),
+            ("Drop off here", &p.dropoffs, p.dropoff_totals()),
+        ] {
+            if rows.is_empty() {
+                continue;
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new(format!("{verb}: {}", totals.text())).strong());
+            for r in rows {
+                ui.push_id((verb, &r.mission_id, &r.drop_key), |ui| {
+                    if let Some(c) = place_row(ui, r, edit) {
+                        click = Some(c);
+                    }
+                });
+            }
+        }
+    });
+    click
+}
+
+fn place_row(ui: &mut Ui, r: &Row, edit: &mut Option<ScuEdit>) -> Option<Click> {
+    let mut click = None;
+    let mut text = format!("{}: {}", if r.done { "Done" } else { "To do" }, r.contract);
+    if let Some(c) = &r.commodity {
+        text.push_str(&format!(" \u{b7} {c}"));
+    }
+    text.push_str(&format!(" \u{b7} {}", r.amount_text()));
+    if let Some((done, seen)) = r.progress.filter(|p| p.1 > 0) {
+        text.push_str(&format!(" \u{b7} picked up {done} of {seen}"));
+    }
+    if r.carried_over {
+        text.push_str(" \u{b7} carried over");
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(12.0);
+        let mut t = RichText::new(text);
+        if r.done || r.carried_over {
+            t = t.color(theme::MUTED);
+        }
+        ui.label(t);
+        if r.tracked {
+            ui.label(
+                RichText::new("tracked in game")
+                    .size(12.0)
+                    .color(theme::SUCCESS),
+            );
+        }
+        // Only a drop-off stop has an amount of its own, and the log's wins.
+        let from_log = r.scu.is_some() && r.scu_typed == 0;
+        if !r.drop_key.is_empty() && !r.done && !from_log {
+            let typed = r.scu.filter(|_| r.scu_typed > 0);
+            click = scu_control(ui, edit, &r.mission_id, &r.drop_key, typed);
+        }
+    });
+    click
+}
+
+/// "Type in SCU" for one stop: a button, then a small field with Save and
+/// Cancel. Saving an empty field or 0 clears the typed amount.
+fn scu_control(
+    ui: &mut Ui,
+    edit: &mut Option<ScuEdit>,
+    mission: &str,
+    key: &str,
+    typed: Option<u32>,
+) -> Option<Click> {
+    let Some(e) = edit
+        .as_mut()
+        .filter(|e| e.mission == mission && e.key == key)
+    else {
+        let label = if typed.is_some() {
+            "Change SCU"
+        } else {
+            "Type in SCU"
+        };
+        let b = ghost_button(ui, label).on_hover_text(
+            "The log has no amount for this stop. Type the SCU from your contract manager; it \
+             shows as \"typed in\", and an amount from the log replaces it.",
+        );
+        if b.clicked() {
+            *edit = Some(ScuEdit {
+                mission: mission.to_string(),
+                key: key.to_string(),
+                text: typed.map(|t| t.to_string()).unwrap_or_default(),
+            });
+        }
+        return None;
+    };
+    let label = ui.label("SCU").id;
+    let field = ui
+        .add(
+            egui::TextEdit::singleline(&mut e.text)
+                .desired_width(64.0)
+                .hint_text("0"),
+        )
+        .labelled_by(label);
+    e.text.retain(|c| c.is_ascii_digit());
+    e.text.truncate(6);
+    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let save = secondary_button(ui, "Save").clicked() || enter;
+    let cancel = ghost_button(ui, "Cancel").clicked();
+    if save {
+        let scu = e
+            .text
+            .parse::<u32>()
+            .ok()
+            .map(|v| v.min(MAX_TYPED_SCU))
+            .filter(|v| *v > 0);
+        let click = Click::Scu(mission.to_string(), key.to_string(), scu);
+        *edit = None;
+        return Some(click);
+    }
+    if cancel {
+        *edit = None;
+    }
+    None
 }
 
 fn sub(ui: &mut Ui, text: impl Into<String>) {
@@ -537,7 +782,13 @@ fn stage_color(s: Stage) -> Color32 {
     }
 }
 
-fn column(ui: &mut Ui, stage: Stage, cards: &[Card]) -> Option<Click> {
+fn column(
+    ui: &mut Ui,
+    stage: Stage,
+    cards: &[Card],
+    labels: &HashMap<(String, String), String>,
+    edit: &mut Option<ScuEdit>,
+) -> Option<Click> {
     let mut click = None;
     let mine: Vec<&Card> = cards.iter().filter(|c| c.stage == stage).collect();
     ui.label(
@@ -581,8 +832,34 @@ fn column(ui: &mut Ui, stage: Stage, cards: &[Card]) -> Option<Click> {
                     ui,
                     format!("{} / {} SCU delivered", c.scu_done, c.scu_total),
                 );
-            } else if c.details_known && c.outcome.is_none() {
+            } else if c.details_known && c.outcome.is_none() && c.scu_typed == 0 {
                 sub(ui, "Amounts and places not in the log: see contract manager");
+            }
+            // Stops the log gives no amount for: show or take a typed one.
+            if c.outcome.is_none() {
+                for (n, s) in c.stops.iter().enumerate() {
+                    if s.done || matches!(s.amount, Some((_, AmountFrom::Log))) {
+                        continue;
+                    }
+                    let name = labels
+                        .get(&(c.mission_id.clone(), s.drop_key.clone()))
+                        .or(s.station.as_ref())
+                        .map_or_else(|| format!("Stop {}", n + 1), String::clone);
+                    ui.push_id(("scu", &c.mission_id, &s.drop_key), |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            match s.amount {
+                                Some((scu, _)) => sub(ui, format!("{name}: {scu} SCU, typed in")),
+                                None => sub(ui, format!("{name}: SCU not in the log")),
+                            }
+                            let typed = s.amount.map(|a| a.0);
+                            if let Some(k) =
+                                scu_control(ui, edit, &c.mission_id, &s.drop_key, typed)
+                            {
+                                click = Some(k);
+                            }
+                        });
+                    });
+                }
             }
             if let Some(o) = c.outcome {
                 let by = if c.set_by_you && !c.ended_in_log {
@@ -671,8 +948,8 @@ impl Screen for CargoScreen {
         sub(
             ui,
             "Hauling contracts from this game launch's log. Fly shows the next stop; Plan shows \
-             every contract by status. The order is a planet-by-planet grouping, not a shortest \
-             path. Stays on this PC.",
+             every contract by status; By location shows what to pick up and drop at each place. \
+             The order is a planet-by-planet grouping, not a shortest path. Stays on this PC.",
         );
         ui.add_space(6.0);
         self.toolbar(ui, cx);
@@ -702,6 +979,7 @@ impl Screen for CargoScreen {
             .show(ui, |ui| match self.view {
                 View::Fly => self.fly(ui),
                 View::Plan => self.plan(ui),
+                View::Places => self.by_location(ui),
             })
             .inner;
         if let Some(c) = click {
