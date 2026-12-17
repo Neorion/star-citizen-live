@@ -463,11 +463,11 @@ the rest are not started.
 
 Suggested order: H1 to H4, H8 and H9 are done; next H5, then H6.
 
-For H5, Neo's screenshots are Medal captures in `H:\Medal\Screenshots\Star
-Citizen` (380 PNG files on 2026-12-17, about 8 MB each, 14 from the
-2026-12-16 session; a mix of everything he captures, so the reader must
-first pick out the contract screens). Read-only, and nothing from them
-goes in the repo.
+For H5, Neo's screenshots are captures from the Medal app in a folder on
+his PC (ask him for the path; it is not kept in the repo): 380 PNG files
+on 2026-12-17, about 8 MB each, 14 from the 2026-12-16 session. It is a
+mix of everything he captures, so the reader must first pick out the
+contract screens. Read-only, and nothing from them goes in the repo.
 
 ### Feature candidates (research 2026-12-12, not requested yet)
 
