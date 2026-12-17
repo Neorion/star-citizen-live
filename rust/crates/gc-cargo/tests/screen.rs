@@ -5,7 +5,9 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use gc_cargo::reader::TextReader;
 use gc_cargo::route::Position;
-use gc_cargo::{CargoHandle, CargoScreen, View, PREF_SHIP_SCU, PREF_SHOT_FOLDER, PREF_VIEW};
+use gc_cargo::{
+    CargoHandle, CargoScreen, View, PREF_DENSITY, PREF_SHIP_SCU, PREF_SHOT_FOLDER, PREF_VIEW,
+};
 use gc_model::ParsedLine;
 use gc_screen::testing::{FakeLocal, TestEnv};
 use gc_screen::{Prefs, Remote, Screen};
@@ -130,7 +132,8 @@ fn a_saved_ship_hold_flags_extra_loads() {
 fn plan_view_shows_contracts_by_status_and_is_remembered() {
     let board = CargoHandle::in_memory();
     board.apply_lines(&lines());
-    let mut h = harness(board.clone());
+    // Full cards, so the details (pickups, From) show.
+    let mut h = harness_with(board.clone(), full(Prefs::default()));
     assert_eq!(h.state().screen.view(), View::Fly);
     h.get_by_label("Plan").click();
     h.run();
@@ -182,6 +185,12 @@ fn a_live_position_marks_the_stop_you_are_at() {
 fn plan_prefs() -> Prefs {
     let mut prefs = Prefs::default();
     prefs.set(PREF_VIEW, serde_json::json!("plan"));
+    prefs
+}
+
+/// `prefs` with every Plan card open.
+fn full(mut prefs: Prefs) -> Prefs {
+    prefs.set(PREF_DENSITY, serde_json::json!("full"));
     prefs
 }
 
@@ -394,7 +403,7 @@ fn type_in_the_scu_for_a_stop_then_undo() {
     use egui::accesskit::Role;
     let board = CargoHandle::in_memory();
     board.apply_lines(&unnamed_stops());
-    let mut h = harness_with(board.clone(), places_prefs());
+    let mut h = harness_with(board.clone(), full(places_prefs()));
     let k0 = "dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0";
     // One button per drop-off stop with no amount; none on pickups.
     assert_eq!(h.query_all_by_label("Type in SCU").count(), 3);
@@ -455,7 +464,7 @@ fn name_an_unnamed_place_then_undo() {
     use egui::accesskit::Role;
     let board = CargoHandle::in_memory();
     board.apply_lines(&unnamed_stops());
-    let mut h = harness_with(board.clone(), places_prefs());
+    let mut h = harness_with(board.clone(), full(places_prefs()));
     // One button per place the log has not named; none on Ruin Station.
     assert_eq!(h.query_all_by_label("Name this place").count(), 2);
     h.query_all_by_label("Name this place")
@@ -564,6 +573,22 @@ fn folder_prefs(dir: &tempfile::TempDir) -> Prefs {
         serde_json::json!(dir.path().to_string_lossy()),
     );
     prefs
+}
+
+/// Opens every closed Plan card.
+fn open_all(h: &mut Harness<'static, St>) {
+    while h.query_all_by_label("Show details").next().is_some() {
+        h.query_all_by_label("Show details").next().unwrap().click();
+        h.run();
+    }
+}
+
+/// Closes every open Plan card.
+fn close_all(h: &mut Harness<'static, St>) {
+    while h.query_all_by_label("Hide details").next().is_some() {
+        h.query_all_by_label("Hide details").next().unwrap().click();
+        h.run();
+    }
 }
 
 /// Steps until the helper thread has read the folder.
@@ -679,10 +704,13 @@ fn fill_contracts_from_screenshots_without_adding_any() {
         .collect();
     assert_eq!(amounts.iter().sum::<u32>(), 175, "{amounts:?}");
     // Both contracts stop at the first place: the one-stop screenshot
-    // named it, which placed the other contract's two stops.
+    // named it, which placed the other contract's two stops. Each stop's
+    // source shows on the open cards.
+    open_all(&mut h);
     assert!(has(&h, "SCU, from screenshot"));
     assert!(!has(&h, "SCU not in the log"));
     assert!(has(&h, "SCU to move (part from screenshots)"));
+    close_all(&mut h);
     // A second press offers nothing again; the unmatched one is re-read.
     h.get_by_label("Read screenshots").click();
     wait_read(&mut h);
@@ -692,6 +720,7 @@ fn fill_contracts_from_screenshots_without_adding_any() {
     // Undo takes the last fill back.
     h.get_by_label("Undo screenshot fill").click();
     h.run();
+    open_all(&mut h);
     assert!(has(&h, "SCU not in the log"));
 }
 
@@ -718,4 +747,102 @@ fn skip_a_draft_and_no_reader_on_this_system() {
     h.run();
     assert!(!h.state().screen.reading_shots());
     assert!(!has(&h, "Read 1 screenshot(s)"));
+}
+
+// Compact Plan cards and the density switch.
+
+#[test]
+fn compact_is_the_default_and_sums_up_a_contract() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    let h = harness_with(board, plan_prefs());
+    assert_eq!(h.state().env.prefs.str(PREF_DENSITY), None);
+    assert!(has(&h, "Stellar Small Haul"));
+    assert!(has(&h, "0 / 7 SCU delivered"));
+    assert!(has(
+        &h,
+        "Seraphim Station \u{2192} HUR-L2 Faithful Dream Station \u{b7} Iron"
+    ));
+    assert!(has(&h, "0 of 1 stops"));
+    // The details wait until the card is opened.
+    assert!(!has(&h, "Cargo: Iron"));
+    assert!(!has(&h, "From Seraphim Station"));
+    assert!(has(&h, "Show details"));
+}
+
+#[test]
+fn a_contract_with_no_amounts_asks_for_them() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let mut h = harness_with(board, plan_prefs());
+    assert!(has(&h, "SCU not in the log"));
+    assert!(has(&h, "Ruin Station \u{2192}"));
+    assert_eq!(h.query_all_by_label("Type in SCU").count(), 0);
+    // The contract with two stops: the button opens it.
+    h.get_by_label("Add amounts (2)").click();
+    h.run();
+    assert!(has(&h, "Unnamed stop A: SCU not in the log"));
+    assert!(has(&h, "Unnamed stop B: SCU not in the log"));
+    assert_eq!(h.query_all_by_label("Type in SCU").count(), 2);
+    assert!(has(&h, "Add amounts (1)"), "the other card stays closed");
+}
+
+#[test]
+fn the_density_switch_changes_and_is_remembered() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    let mut h = harness_with(board.clone(), plan_prefs());
+    assert!(!has(&h, "Cargo: Iron"));
+    h.get_by_label("Full").click();
+    h.run();
+    assert_eq!(h.state().env.prefs.str(PREF_DENSITY), Some("full"));
+    assert!(has(&h, "Cargo: Iron"));
+    h.get_by_label("Compact").click();
+    h.run();
+    assert_eq!(h.state().env.prefs.str(PREF_DENSITY), Some("compact"));
+    assert!(!has(&h, "Cargo: Iron"));
+    // A saved "full" opens that way; the switch shows on Plan only.
+    let h = harness_with(board.clone(), full(plan_prefs()));
+    assert!(has(&h, "Cargo: Iron"));
+    let h = harness_with(board, full(Prefs::default()));
+    assert!(!has(&h, "Compact"));
+}
+
+#[test]
+fn a_done_contract_is_a_one_line_row_that_can_open() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&lines());
+    // Even with every card open, the Done row stays one line.
+    let mut h = harness_with(board, full(plan_prefs()));
+    assert!(has(&h, "Done (1)"));
+    assert!(h.query_all_by_label("completed").next().is_some());
+    assert!(!has(&h, "4 / 4 SCU delivered"));
+    h.get_by_label("Show details").click();
+    h.run();
+    assert!(has(&h, "4 / 4 SCU delivered"));
+    assert!(has(&h, "completed, from game log"));
+    h.get_by_label("Hide details").click();
+    h.run();
+    assert!(!has(&h, "4 / 4 SCU delivered"));
+}
+
+#[test]
+fn opening_one_card_shows_only_its_details() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let mut h = harness_with(board, plan_prefs());
+    assert_eq!(h.query_all_by_label("Show details").count(), 2);
+    assert!(!has(&h, "From Ruin Station"));
+    h.query_all_by_label("Show details").next().unwrap().click();
+    h.run();
+    assert_eq!(h.query_all_by_label("Hide details").count(), 1);
+    assert_eq!(h.query_all_by_label("Show details").count(), 1);
+    assert_eq!(h.query_all_by_label("From Ruin Station").count(), 1);
+    // The keyboard closes it again: focus the caret, press Enter.
+    h.get_by_label("Hide details").focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(h.query_all_by_label("Show details").count(), 2);
+    assert!(!has(&h, "From Ruin Station"));
 }

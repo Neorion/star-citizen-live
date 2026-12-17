@@ -1,0 +1,547 @@
+//! Small pieces of the Plan cards: the status shape, the step meter, tags,
+//! the compact buttons and the plain text a compact card shows.
+//!
+//! Colour is only ever a second signal: every status shape differs in form
+//! as well as colour, and every coloured tag is a word. Shapes and icons are
+//! painted, so they never depend on a font having the glyph.
+//!
+//! These widgets live here until they settle; they may move into the
+//! design kit later.
+
+use crate::board::{not_log_note, AmountFrom, Outcome};
+use crate::route::{Card, Stage};
+use egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Response, RichText, Sense, Stroke, Ui};
+use gc_ui_kit::theme;
+use gc_ui_kit::widgets::{focus_ring, icons};
+use std::collections::HashMap;
+
+/// Height of one line of a compact card.
+pub(crate) const LINE_H: f32 = 24.0;
+
+/// The colour of a stage: on its status shape, its column title and its
+/// step meter, never on its own.
+pub(crate) fn stage_color(s: Stage) -> Color32 {
+    match s {
+        Stage::Accepted => theme::NEUTRAL,
+        Stage::Carrying => theme::ACCENT_INK,
+        Stage::PartlyDelivered => theme::FRIENDLY,
+        Stage::Done => theme::SUCCESS,
+    }
+}
+
+/// How much of a circle a stage's shape fills.
+fn stage_fill(s: Stage) -> f32 {
+    match s {
+        Stage::Accepted => 0.0,
+        Stage::Carrying => 1.0 / 3.0,
+        Stage::PartlyDelivered => 2.0 / 3.0,
+        Stage::Done => 1.0,
+    }
+}
+
+/// The words a status shape stands for.
+pub(crate) fn status_words(stage: Stage, outcome: Option<Outcome>) -> String {
+    match outcome {
+        Some(o) => format!("Done, {}", o.label()),
+        None => stage.label().to_string(),
+    }
+}
+
+/// The status shape: a hollow circle (Accepted), a third filled
+/// (Carrying), two thirds filled (Partly delivered), filled with a check
+/// (Done, completed), or a hollow circle with a cross (abandoned or failed).
+pub(crate) fn status_shape(ui: &mut Ui, stage: Stage, outcome: Option<Outcome>) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+    let p = ui.painter();
+    let c = rect.center();
+    let r = 5.5;
+    let ended = matches!(outcome, Some(Outcome::Abandoned | Outcome::Failed));
+    let color = if ended {
+        theme::MUTED
+    } else {
+        stage_color(stage)
+    };
+    p.circle_stroke(c, r, Stroke::new(1.5, color));
+    if ended {
+        icons::cross(p, Rect::from_center_size(c, vec2(9.0, 9.0)), color);
+    } else if stage == Stage::Done {
+        p.circle_filled(c, r, color);
+        icons::check(
+            p,
+            Rect::from_center_size(c, vec2(8.0, 8.0)),
+            theme::CONTROLS,
+        );
+    } else {
+        pie(p, c, r, stage_fill(stage), color);
+    }
+    let words = status_words(stage, outcome);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &words));
+    resp.on_hover_text(words)
+}
+
+/// Fills `frac` of a circle, clockwise from the top, in pieces of at most
+/// half a circle so each piece is convex.
+fn pie(p: &Painter, c: Pos2, r: f32, frac: f32, color: Color32) {
+    let frac = frac.clamp(0.0, 1.0);
+    let mut from = 0.0_f32;
+    while from < frac - 1e-3 {
+        let to = (from + 0.5).min(frac);
+        let steps = 12;
+        let mut pts = vec![c];
+        for i in 0..=steps {
+            let t = from + (to - from) * i as f32 / steps as f32;
+            let a = t * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            pts.push(pos2(c.x + r * a.cos(), c.y + r * a.sin()));
+        }
+        p.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        from = to;
+    }
+}
+
+/// A row of small segments, one per stop, `done` of them filled in
+/// `color`. Past ten stops it is one bar filled in proportion.
+pub(crate) fn step_meter(ui: &mut Ui, done: usize, total: usize, color: Color32) -> Response {
+    let (seg, gap, cap) = (7.0, 2.0, 10);
+    let n = total.min(cap).max(1);
+    let width = n as f32 * seg + (n - 1) as f32 * gap;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
+    let p = ui.painter();
+    let empty = Stroke::new(1.0, theme::LINE_STRONG);
+    if total > cap {
+        p.rect_stroke(rect, 1.0, empty, egui::StrokeKind::Inside);
+        let w = rect.width() * done as f32 / total as f32;
+        p.rect_filled(
+            Rect::from_min_size(rect.min, vec2(w, rect.height())),
+            1.0,
+            color,
+        );
+    } else {
+        for i in 0..total {
+            let x = rect.left() + i as f32 * (seg + gap);
+            let r = Rect::from_min_size(pos2(x, rect.top()), vec2(seg, rect.height()));
+            if i < done {
+                p.rect_filled(r, 1.0, color);
+            } else {
+                p.rect_stroke(r, 1.0, empty, egui::StrokeKind::Inside);
+            }
+        }
+    }
+    resp
+}
+
+/// A small coloured word, 12 px.
+pub(crate) fn tag(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    ui.label(RichText::new(text).size(12.0).color(color))
+}
+
+/// Something the player needs to do or check: a painted "!" and words,
+/// in amber, as one piece (so it reads the same in any layout direction).
+pub(crate) fn needs_you(ui: &mut Ui, text: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(
+        text.to_string(),
+        egui::FontId::proportional(12.0),
+        theme::WARNING,
+    );
+    let size = vec2(galley.size().x + 12.0, galley.size().y.max(14.0));
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter();
+    let icon = Rect::from_min_size(rect.min, vec2(8.0, rect.height()));
+    icons::exclaim(p, icon, theme::WARNING);
+    let at = pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0);
+    p.galley(at, galley, theme::WARNING);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    resp
+}
+
+/// The colour of a tag saying where an amount came from.
+pub(crate) fn source_color(shot: u32) -> Color32 {
+    if shot > 0 {
+        theme::SHOT
+    } else {
+        theme::MUTED
+    }
+}
+
+/// A small outlined button with 12 px text, `color` ink, and a painted
+/// "!" in front when `bang`. Keyboard: focusable, Enter or Space.
+pub(crate) fn small_button(ui: &mut Ui, text: &str, color: Color32, bang: bool) -> Response {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_string(), egui::FontId::proportional(12.0), color);
+    let lead = if bang { 10.0 } else { 0.0 };
+    let size = vec2(galley.size().x + 16.0 + lead, 22.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let p = ui.painter();
+    let fill = if resp.hovered() {
+        theme::WASH_HOVER
+    } else {
+        Color32::TRANSPARENT
+    };
+    p.rect(
+        rect,
+        theme::RADIUS,
+        fill,
+        Stroke::new(1.0, theme::LINE_STRONG),
+        egui::StrokeKind::Inside,
+    );
+    if bang {
+        let r = Rect::from_center_size(pos2(rect.left() + 11.0, rect.center().y), vec2(8.0, 12.0));
+        icons::exclaim(p, r, color);
+    }
+    let at = pos2(
+        rect.left() + 8.0 + lead,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    p.galley(at, galley, color);
+    if resp.has_focus() {
+        focus_ring(p, rect);
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A square, flat, focusable control drawn by `paint`, read out as `label`.
+fn icon_button(ui: &mut Ui, label: &str, paint: impl FnOnce(&Painter, Rect, Color32)) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+    let p = ui.painter();
+    let ink = if resp.hovered() || resp.has_focus() {
+        p.rect_filled(rect, theme::RADIUS, theme::WASH_HOVER);
+        theme::INK
+    } else {
+        theme::MUTED
+    };
+    paint(p, rect, ink);
+    if resp.has_focus() {
+        focus_ring(p, rect);
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The expand caret: pointing right when closed, down when open.
+pub(crate) fn caret_button(ui: &mut Ui, open: bool) -> Response {
+    let label = if open { "Hide details" } else { "Show details" };
+    icon_button(ui, label, |p, rect, ink| {
+        let c = rect.center();
+        if open {
+            icons::caret(p, c, 9.0, false, ink);
+        } else {
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(c.x - 2.5, c.y - 4.5),
+                    pos2(c.x + 3.0, c.y),
+                    pos2(c.x - 2.5, c.y + 4.5),
+                ],
+                ink,
+                Stroke::NONE,
+            ));
+        }
+    })
+    .on_hover_text(label)
+}
+
+/// Three dots that open the card's menu, read out as `label`.
+pub(crate) fn dots_button(ui: &mut Ui, label: &str) -> Response {
+    icon_button(ui, label, |p, rect, ink| {
+        let c = rect.center();
+        for dx in [-5.0, 0.0, 5.0] {
+            p.circle_filled(pos2(c.x + dx, c.y), 1.6, ink);
+        }
+    })
+}
+
+/// A small picture frame: this contract has a screenshot saved with it.
+pub(crate) fn picture_icon(ui: &mut Ui) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(16.0, 14.0), Sense::hover());
+    let p = ui.painter();
+    let r = rect.shrink2(vec2(1.0, 2.0));
+    let ink = theme::MUTED;
+    p.rect_stroke(r, 1.0, Stroke::new(1.2, ink), egui::StrokeKind::Inside);
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            pos2(r.left() + 2.0, r.bottom() - 2.0),
+            pos2(r.left() + 6.0, r.top() + 4.0),
+            pos2(r.left() + 10.0, r.bottom() - 2.0),
+        ],
+        ink,
+        Stroke::NONE,
+    ));
+    p.circle_filled(pos2(r.right() - 3.5, r.top() + 3.0), 1.3, ink);
+    let label = "Picture of the contract screen";
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
+    resp.on_hover_text("A screenshot of this contract's screen is saved with it.")
+}
+
+/// A two-way (or more) switch of small cells; returns true when it
+/// changed. Each cell reads out as its label and whether it is selected.
+pub(crate) fn segmented<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    selected: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (value, label) in options {
+            let on = *selected == *value;
+            let ink = if on { theme::INK_STRONG } else { theme::MUTED };
+            let galley = ui.painter().layout_no_wrap(
+                label.to_string(),
+                egui::FontId::proportional(12.0),
+                ink,
+            );
+            let size = vec2(galley.size().x + 20.0, 24.0);
+            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+            let p = ui.painter();
+            let fill = if on {
+                theme::WASH_SELECTED
+            } else if resp.hovered() {
+                theme::WASH
+            } else {
+                Color32::TRANSPARENT
+            };
+            p.rect(
+                rect,
+                theme::RADIUS,
+                fill,
+                Stroke::new(1.0, if on { theme::LINE_STRONG } else { theme::LINE }),
+                egui::StrokeKind::Inside,
+            );
+            p.galley(rect.center() - galley.size() / 2.0, galley, ink);
+            if resp.has_focus() {
+                focus_ring(p, rect);
+            }
+            resp.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, *label)
+            });
+            if resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+                && !on
+            {
+                *selected = *value;
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
+/// A place name cut short for a compact line, at " at the ", " above "
+/// or " on ": "Checkmate at the L4 Lagrange of Pyro II" becomes
+/// "Checkmate". For display only; the full name goes on hover.
+pub(crate) fn short_place(name: &str) -> &str {
+    [" at the ", " above ", " on "]
+        .iter()
+        .filter_map(|cut| name.find(cut))
+        .min()
+        .map_or(name, |i| &name[..i])
+}
+
+/// SCU on a contract, from every source.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Volume {
+    pub delivered: u32,
+    pub total: u32,
+    /// The part of `total` not from the log.
+    pub not_log: u32,
+    /// The part of `not_log` read from screenshots.
+    pub shot: u32,
+    /// Stops still to deliver with no amount at all.
+    pub missing: usize,
+}
+
+impl Volume {
+    /// "typed in", "from screenshot" or both, when part of the amount is
+    /// not from the log.
+    pub fn note(&self) -> Option<&'static str> {
+        (self.not_log > 0).then(|| not_log_note(self.not_log, self.shot))
+    }
+}
+
+/// What a card's amounts add up to: the log's own counts, plus amounts
+/// typed in or read from a screenshot (a stop with one of those counts as
+/// delivered in full once it is done).
+pub(crate) fn volume(c: &Card) -> Volume {
+    let mut v = Volume {
+        delivered: c.scu_done,
+        total: c.scu_total,
+        ..Volume::default()
+    };
+    for s in &c.stops {
+        match s.amount {
+            Some((n, from)) if from != AmountFrom::Log => {
+                v.total += n;
+                v.not_log += n;
+                if from == AmountFrom::Shot {
+                    v.shot += n;
+                }
+                if s.done {
+                    v.delivered += n;
+                }
+            }
+            Some(_) => {}
+            None if !s.done => v.missing += 1,
+            None => {}
+        }
+    }
+    v
+}
+
+/// A card's drop-off names: the log's, else the stops' place labels.
+fn drop_names(c: &Card, labels: &HashMap<(String, String), String>) -> Vec<String> {
+    if !c.dropoffs.is_empty() {
+        return c.dropoffs.clone();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for s in &c.stops {
+        let name = labels
+            .get(&(c.mission_id.clone(), s.drop_key.clone()))
+            .or(s.station.as_ref());
+        if let Some(n) = name {
+            if !out.contains(n) {
+                out.push(n.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The second line of a compact card, and the full text for hover: the
+/// pickup, a right arrow, then the first drop-off and "+2" for two more
+/// stops (or "3 stops" when none is named), then the cargo.
+pub(crate) fn route_line(c: &Card, labels: &HashMap<(String, String), String>) -> (String, String) {
+    let from = c.pickup.as_deref().unwrap_or("Pickup not in log");
+    let names = drop_names(c, labels);
+    let stops = c.stops_total.max(names.len());
+    let (short, full) = match names.first() {
+        Some(first) => {
+            let more = stops.saturating_sub(1);
+            let tail = if more > 0 {
+                format!(" +{more}")
+            } else {
+                String::new()
+            };
+            (format!("{}{tail}", short_place(first)), names.join(", "))
+        }
+        None if stops == 1 => ("1 stop".to_string(), "1 stop, not named in the log".into()),
+        None if stops > 1 => (
+            format!("{stops} stops"),
+            format!("{stops} stops, not named in the log"),
+        ),
+        None => (
+            "drop-offs not in the log".to_string(),
+            "drop-offs not in the log".to_string(),
+        ),
+    };
+    let cargo = c
+        .commodity
+        .as_deref()
+        .map_or_else(String::new, |k| format!(" \u{b7} {k}"));
+    (
+        format!("{from} \u{2192} {short}{cargo}"),
+        format!("From {from} to {full}{cargo}"),
+    )
+}
+
+/// A made-up open contract with three stops and no amounts (tests).
+#[cfg(test)]
+pub(crate) fn sample() -> Card {
+    use crate::route::CardStop;
+    Card {
+        mission_id: "m".into(),
+        stage: Stage::Accepted,
+        contract_type: "Stellar Medium Haul".into(),
+        reward: None,
+        pickup: Some("Ruin Station".into()),
+        dropoffs: Vec::new(),
+        scu_done: 0,
+        scu_total: 0,
+        commodity: Some("Waste".into()),
+        stops_done: 0,
+        stops_total: 3,
+        pickups_done: 0,
+        pickups_total: 0,
+        outcome: None,
+        carried_over: false,
+        set_by_you: false,
+        hand_mark: false,
+        ended_in_log: false,
+        details_known: true,
+        quiet_minutes: None,
+        open_parcels: Vec::new(),
+        stops: ["a", "b", "c"]
+            .iter()
+            .map(|k| CardStop {
+                drop_key: (*k).into(),
+                station: None,
+                amount: None,
+                done: false,
+            })
+            .collect(),
+        scu_typed: 0,
+        loose: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card() -> Card {
+        sample()
+    }
+
+    #[test]
+    fn short_place_cuts_at_the_first_joining_word() {
+        assert_eq!(
+            short_place("Checkmate at the L4 Lagrange of Pyro II"),
+            "Checkmate"
+        );
+        assert_eq!(short_place("Orbituary above Pyro III"), "Orbituary");
+        assert_eq!(short_place("Outpost on Bloom"), "Outpost");
+        assert_eq!(short_place("Ruin Station"), "Ruin Station");
+    }
+
+    #[test]
+    fn route_line_counts_unnamed_stops() {
+        let c = card();
+        let none = HashMap::new();
+        let (line, full) = route_line(&c, &none);
+        assert_eq!(line, "Ruin Station \u{2192} 3 stops \u{b7} Waste");
+        assert!(full.contains("not named in the log"));
+        let mut c = card();
+        c.dropoffs = vec![
+            "Endgame".into(),
+            "Checkmate at the L4 Lagrange of Pyro II".into(),
+        ];
+        let (line, full) = route_line(&c, &none);
+        assert_eq!(line, "Ruin Station \u{2192} Endgame +2 \u{b7} Waste");
+        assert!(full.contains("Checkmate at the L4 Lagrange of Pyro II"));
+        // A stop named on this PC counts as a name.
+        let c = card();
+        let labels = HashMap::from([(("m".to_string(), "b".to_string()), "Checkmate".to_string())]);
+        assert_eq!(
+            route_line(&c, &labels).0,
+            "Ruin Station \u{2192} Checkmate +2 \u{b7} Waste"
+        );
+    }
+
+    #[test]
+    fn volume_adds_every_source_and_says_which() {
+        let mut c = card();
+        assert_eq!(volume(&c).missing, 3);
+        assert_eq!(volume(&c).note(), None);
+        c.scu_total = 10;
+        c.scu_done = 4;
+        c.stops[0].amount = Some((10, AmountFrom::Log));
+        c.stops[1].amount = Some((5, AmountFrom::Typed));
+        c.stops[1].done = true;
+        c.stops[2].amount = Some((7, AmountFrom::Shot));
+        let v = volume(&c);
+        assert_eq!((v.delivered, v.total, v.missing), (9, 22, 0));
+        assert_eq!(v.note(), Some("typed in or from screenshot"));
+        c.stops[1].amount = None;
+        assert_eq!(volume(&c).note(), Some("from screenshot"));
+    }
+}

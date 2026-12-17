@@ -12,6 +12,12 @@
 //!   there, and SCU totals. Places are told apart by marker position and
 //!   named from the table learned on this PC ([`crate::known`]).
 //!
+//! Plan cards are compact by default: two lines with the status shape, the
+//! contract type, the SCU, the route in short and a step meter. A card opens
+//! to show everything (click its top line or the caret); "Compact | Full" in
+//! the toolbar opens them all, and is remembered. Done contracts are always
+//! one-line rows.
+//!
 //! Where the log has no amount for a stop the player can type it in (By
 //! location and Plan); it shows as "typed in" and an amount from the log
 //! replaces it.
@@ -31,20 +37,21 @@
 //! The last view used is remembered.
 
 use crate::board::{not_log_note, AmountFrom};
+use crate::card::{self, LINE_H};
 use crate::location::{self, NameSource, Place, Row};
 use crate::parse::Pos;
 use crate::reader::{self, Scan, TextReader};
 use crate::route::{self, Card, Hub, Leg, Position, Route, Stage, Stop, StopKind};
 use crate::shot::{Fit, Found, Shot};
 use crate::{CargoHandle, Health, Manual, OBSERVER};
-use egui::{Color32, Layout, Margin, RichText, Ui};
+use egui::{vec2, Align, Layout, Margin, Rect, RichText, Sense, Stroke, Ui};
 use gc_screen::{Action, Cx, PickKind, Screen, ScreenClass, ShellEvent};
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{
     empty_state, ghost_button, panel, panel_frame, secondary_button, stat_tile, tab_bar,
 };
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 
@@ -54,6 +61,9 @@ pub const PREF_SHIP_SCU: &str = "cargo.shipScu";
 pub const PREF_VIEW: &str = "cargo.view";
 /// Preference: the folder the player's screenshots are saved in.
 pub const PREF_SHOT_FOLDER: &str = "cargo.shotFolder";
+/// Preference: how the Plan cards are drawn, `compact` (or missing) or
+/// `full`.
+pub const PREF_DENSITY: &str = "cargo.density";
 /// Folder-picker request ids of this screen.
 const PICK_BASE: u64 = 0xca26_0000;
 
@@ -71,6 +81,24 @@ impl View {
             View::Fly => "fly",
             View::Plan => "plan",
             View::Places => "places",
+        }
+    }
+}
+
+/// How the Plan cards are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Density {
+    /// Two lines each; a card opens on its own.
+    Compact,
+    /// Every card open, as before.
+    Full,
+}
+
+impl Density {
+    fn key(self) -> &'static str {
+        match self {
+            Density::Compact => "compact",
+            Density::Full => "full",
         }
     }
 }
@@ -114,6 +142,9 @@ pub struct CargoScreen {
     scan_rx: Option<mpsc::Receiver<Scan>>,
     /// Contracts found on screenshots, waiting for the player's yes.
     drafts: Vec<Draft>,
+    density: Density,
+    /// Plan cards opened by the player (this session only).
+    open_cards: HashSet<String>,
 }
 
 /// A contract found on screenshots and where it fits on the board.
@@ -188,6 +219,8 @@ impl CargoScreen {
             pick_seq: 0,
             scan_rx: None,
             drafts: Vec::new(),
+            density: Density::Compact,
+            open_cards: HashSet::new(),
         }
     }
 
@@ -480,6 +513,10 @@ impl CargoScreen {
                 .str(PREF_SHOT_FOLDER)
                 .filter(|f| !f.is_empty())
                 .map(str::to_string);
+            self.density = match cx.prefs.str(PREF_DENSITY) {
+                Some("full") => Density::Full,
+                _ => Density::Compact,
+            };
             self.view = match cx.prefs.str(PREF_VIEW) {
                 Some("plan") => View::Plan,
                 Some("places") => View::Places,
@@ -651,6 +688,17 @@ impl CargoScreen {
             if self.view != before {
                 cx.prefs.set(PREF_VIEW, json!(self.view.key()));
             }
+            if self.view == View::Plan {
+                ui.add_space(8.0);
+                let changed = card::segmented(
+                    ui,
+                    &mut self.density,
+                    &[(Density::Compact, "Compact"), (Density::Full, "Full")],
+                );
+                if changed {
+                    cx.prefs.set(PREF_DENSITY, json!(self.density.key()));
+                }
+            }
             ui.add_space(16.0);
             let label = ui.label("Ship hold (SCU)").id;
             let r = ui
@@ -812,17 +860,17 @@ impl CargoScreen {
         ui.add_space(8.0);
         // Four columns on a wide window, two on a narrow one.
         let per_row = if ui.available_width() >= 760.0 { 4 } else { 2 };
+        let mut cx = CardCx {
+            labels: &self.stop_labels,
+            edit: &mut self.scu_edit,
+            open: &mut self.open_cards,
+            full: self.density == Density::Full,
+        };
         for row in Stage::ALL.chunks(per_row) {
             ui.columns(per_row, |cols| {
                 for (col, stage) in cols.iter_mut().zip(row) {
-                    col.with_layout(Layout::top_down(egui::Align::Min), |col| {
-                        if let Some(c) = column(
-                            col,
-                            *stage,
-                            &self.cards,
-                            &self.stop_labels,
-                            &mut self.scu_edit,
-                        ) {
+                    col.with_layout(Layout::top_down(Align::Min), |col| {
+                        if let Some(c) = column(col, *stage, &self.cards, &mut cx) {
                             click = Some(c);
                         }
                     });
@@ -968,7 +1016,16 @@ fn place_row(ui: &mut Ui, r: &Row, edit: &mut Option<ScuEdit>) -> Option<Click> 
         text.push_str(" \u{b7} carried over");
     }
     ui.horizontal_wrapped(|ui| {
-        ui.add_space(12.0);
+        // A drop-off with no amount at all is for the player to fill in.
+        let needs_amount = r.scu.is_none() && !r.done && !r.drop_key.is_empty();
+        if needs_amount {
+            let (rect, resp) = ui.allocate_exact_size(vec2(8.0, 16.0), Sense::hover());
+            gc_ui_kit::widgets::icons::exclaim(ui.painter(), rect, theme::WARNING);
+            resp.on_hover_text("No amount in the log: type it in from your contract manager.");
+            ui.add_space(4.0);
+        } else {
+            ui.add_space(12.0);
+        }
         let mut t = RichText::new(text);
         if r.done || r.carried_over {
             t = t.color(theme::MUTED);
@@ -1262,163 +1319,397 @@ fn hold_bar(ui: &mut Ui, carrying: u32, hold: u32) {
     });
 }
 
-fn stage_color(s: Stage) -> Color32 {
-    match s {
-        Stage::Accepted => theme::MUTED,
-        Stage::Carrying => theme::ACCENT,
-        Stage::PartlyDelivered => theme::WARNING,
-        Stage::Done => theme::SUCCESS,
-    }
+/// Extra marks on a Plan card, for matching a screenshot to its contract
+/// (the next step; nothing sets them yet).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Look {
+    /// The screenshot being placed could be this contract: a 2 px violet
+    /// outline, a "Could be this one" tag, and the card open.
+    candidate: bool,
+    /// A picture of the contract screen is saved with it: a small picture
+    /// icon on the closed card.
+    has_picture: bool,
 }
 
-fn column(
-    ui: &mut Ui,
-    stage: Stage,
-    cards: &[Card],
-    labels: &HashMap<(String, String), String>,
-    edit: &mut Option<ScuEdit>,
-) -> Option<Click> {
+/// What the Plan cards share while they are drawn.
+struct CardCx<'a> {
+    labels: &'a HashMap<(String, String), String>,
+    edit: &'a mut Option<ScuEdit>,
+    /// Cards the player opened.
+    open: &'a mut HashSet<String>,
+    /// "Full": every card open (Done rows still open one at a time).
+    full: bool,
+}
+
+fn column(ui: &mut Ui, stage: Stage, cards: &[Card], cx: &mut CardCx<'_>) -> Option<Click> {
     let mut click = None;
     let mine: Vec<&Card> = cards.iter().filter(|c| c.stage == stage).collect();
-    ui.label(
-        RichText::new(format!("{} ({})", stage.label(), mine.len()))
-            .strong()
-            .color(stage_color(stage)),
-    );
+    ui.horizontal(|ui| {
+        card::status_shape(ui, stage, None);
+        ui.label(
+            RichText::new(format!("{} ({})", stage.label(), mine.len()))
+                .strong()
+                .color(card::stage_color(stage)),
+        );
+    });
     if mine.is_empty() {
         sub(ui, "None");
     }
     for c in mine {
-        panel_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(&c.contract_type).strong());
-            if !c.details_known {
-                sub(ui, "Active in game; details not in the log yet");
+        ui.push_id(&c.mission_id, |ui| {
+            if let Some(k) = contract_card(ui, c, Look::default(), cx) {
+                click = Some(k);
             }
-            if let Some(p) = &c.pickup {
-                sub(ui, format!("From {p}"));
-            }
-            for d in &c.dropoffs {
-                sub(ui, format!("To {d}"));
-            }
-            if let Some(cargo) = &c.commodity {
-                sub(ui, format!("Cargo: {cargo}"));
-            }
-            if c.pickups_total > 0 {
-                sub(
-                    ui,
-                    format!("Picked up {} of {}", c.pickups_done, c.pickups_total),
-                );
-            }
-            if c.stops_total > 0 {
-                sub(
-                    ui,
-                    format!("{} of {} stops delivered", c.stops_done, c.stops_total),
-                );
-            }
-            if c.scu_total > 0 {
-                sub(
-                    ui,
-                    format!("{} / {} SCU delivered", c.scu_done, c.scu_total),
-                );
-            } else if c.details_known && c.outcome.is_none() && c.scu_typed == 0 {
-                sub(ui, "Amounts and places not in the log: see contract manager");
-            }
-            if c.outcome.is_none() && !c.loose.is_empty() {
-                sub(
-                    ui,
-                    "From your screenshot, not matched to a stop yet (name the stop in By \
-                     location and it is placed):",
-                );
-                for l in &c.loose {
-                    sub(ui, format!("  {l}"));
-                }
-            }
-            // Stops the log gives no amount for: show or take a typed one.
-            if c.outcome.is_none() {
-                for (n, s) in c.stops.iter().enumerate() {
-                    if s.done || matches!(s.amount, Some((_, AmountFrom::Log))) {
-                        continue;
-                    }
-                    let name = labels
-                        .get(&(c.mission_id.clone(), s.drop_key.clone()))
-                        .or(s.station.as_ref())
-                        .map_or_else(|| format!("Stop {}", n + 1), String::clone);
-                    ui.push_id(("scu", &c.mission_id, &s.drop_key), |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            match s.amount {
-                                Some((scu, from)) => {
-                                    sub(ui, format!("{name}: {scu} SCU, {}", from.note()));
-                                }
-                                None => sub(ui, format!("{name}: SCU not in the log")),
-                            }
-                            let typed = s.amount.map(|a| a.0);
-                            if let Some(k) =
-                                scu_control(ui, edit, &c.mission_id, &s.drop_key, typed)
-                            {
-                                click = Some(k);
-                            }
-                        });
-                    });
-                }
-            }
-            if let Some(o) = c.outcome {
-                let by = if c.set_by_you && !c.ended_in_log {
-                    "set by you"
-                } else {
-                    "from game log"
-                };
-                sub(ui, format!("{}, {by}", o.label()));
-            } else if c.set_by_you {
-                sub(ui, "some deliveries set by you");
-            }
-            if let Some(q) = c.quiet_minutes.filter(|q| *q > 0) {
-                sub(ui, format!("updated {q} min ago (log time)"));
-            }
-            if let Some(rw) = &c.reward {
-                sub(ui, rw.clone());
-            }
-            if c.carried_over {
-                ui.label(
-                    RichText::new("carried over")
-                        .size(12.0)
-                        .color(theme::WARNING),
-                );
-            } else if c.check_in_game() {
-                ui.label(
-                    RichText::new("no news for a while: check in game")
-                        .size(12.0)
-                        .color(theme::WARNING),
-                );
-            }
-            ui.push_id(&c.mission_id, |ui| {
-                ui.menu_button(RichText::new("Fix by hand").size(12.0), |ui| {
-                    if c.outcome.is_none() {
-                        if !c.open_parcels.is_empty() && ui.button("Mark delivered").clicked() {
-                            click = Some(Click::Delivered(c.open_parcels.clone()));
-                        }
-                        if ui.button("Mark done").clicked() {
-                            click = Some(Click::Mark(c.mission_id.clone(), Some(Manual::Done)));
-                        }
-                        if ui.button("Mark abandoned").clicked() {
-                            click =
-                                Some(Click::Mark(c.mission_id.clone(), Some(Manual::Abandoned)));
-                        }
-                    } else if c.hand_mark && ui.button("Reopen").clicked() {
-                        click = Some(Click::Mark(c.mission_id.clone(), None));
-                    }
-                    if ui.button("Remove").clicked() {
-                        click = Some(Click::Remove(c.mission_id.clone()));
-                    }
-                    sub(ui, "Undo takes a fix back. The log's own end line still wins.");
-                })
-                .response
-                .on_hover_text("When the game and the log disagree: mark it delivered, done or abandoned, or remove it.");
-            });
         });
         ui.add_space(4.0);
     }
     click
+}
+
+/// "completed", "completed, set by you", "abandoned".
+fn outcome_text(c: &Card) -> String {
+    match c.outcome {
+        Some(o) if c.set_by_you && !c.ended_in_log => format!("{}, set by you", o.label()),
+        Some(o) => o.label().to_string(),
+        None => "done".to_string(),
+    }
+}
+
+/// One contract on the Plan board. Closed, an open contract is two lines
+/// and a Done one is one line; open, it shows everything the log knows.
+fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Option<Click> {
+    let mut click = None;
+    let done = c.stage == Stage::Done;
+    let editing = cx.edit.as_ref().is_some_and(|e| e.mission == c.mission_id);
+    // Open whatever the player says: Full (not for Done rows), a candidate,
+    // or an amount being typed in.
+    let held = look.candidate || editing || (cx.full && !done);
+    let open = held || cx.open.contains(&c.mission_id);
+    let v = card::volume(c);
+    let mut toggle = false;
+    let mut frame = panel_frame().inner_margin(Margin::symmetric(10, 6));
+    if look.candidate {
+        frame = frame.stroke(Stroke::new(2.0, theme::SHOT));
+    }
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 2.0;
+        if look.candidate {
+            card::tag(ui, "Could be this one", theme::SHOT);
+        }
+        // Line 1: status, type, then (from the right) caret, menu, amount.
+        let w = ui.available_width();
+        let line = ui.allocate_ui_with_layout(
+            vec2(w, LINE_H),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                if !held && card::caret_button(ui, open).clicked() {
+                    toggle = true;
+                }
+                let menu = card::dots_button(ui, "Fix by hand").on_hover_text(
+                    "Fix by hand: when the game and the log disagree, mark it delivered, done or \
+                     abandoned, or remove it.",
+                );
+                if let Some(k) = fix_menu(&menu, c) {
+                    click = Some(k);
+                }
+                if done {
+                    card::tag(ui, &outcome_text(c), theme::MUTED);
+                } else if v.total > 0 {
+                    if let Some(note) = v.note() {
+                        card::tag(ui, note, card::source_color(v.shot));
+                    }
+                    ui.label(
+                        RichText::new(format!("{} / {} SCU delivered", v.delivered, v.total))
+                            .size(13.0)
+                            .color(theme::INK),
+                    );
+                } else if c.details_known {
+                    card::needs_you(ui, "SCU not in the log");
+                } else {
+                    card::tag(ui, "details not in the log yet", theme::MUTED);
+                }
+                if look.has_picture && !open {
+                    card::picture_icon(ui);
+                }
+                let left = menu.rect.left();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    card::status_shape(ui, c.stage, c.outcome);
+                    if done {
+                        let (route, full) = card::route_line(c, cx.labels);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("{} \u{b7} {route}", c.contract_type))
+                                    .color(theme::MUTED),
+                            )
+                            .truncate()
+                            .show_tooltip_when_elided(false),
+                        )
+                        .on_hover_text(full);
+                    } else {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&c.contract_type)
+                                    .strong()
+                                    .color(theme::INK_STRONG),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
+                left
+            },
+        );
+        // The top line, up to the menu, opens and closes the card too.
+        if !held {
+            let r = line.response.rect;
+            let hit = Rect::from_min_max(r.min, egui::pos2(line.inner - 4.0, r.max.y));
+            let head = ui
+                .interact(hit, ui.scope_id().with("head"), Sense::CLICK)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(format!(
+                    "{} \u{b7} {}",
+                    c.contract_type,
+                    card::status_words(c.stage, c.outcome)
+                ));
+            if head.clicked() {
+                toggle = true;
+            }
+        }
+        // Line 2 (open contracts): the route in short, then what is left.
+        if !done {
+            ui.allocate_ui_with_layout(
+                vec2(w, LINE_H),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    if v.missing > 0 && !open {
+                        let b = card::small_button(
+                            ui,
+                            &format!("Add amounts ({})", v.missing),
+                            theme::WARNING,
+                            true,
+                        )
+                        .on_hover_text(
+                            "Stops with no amount in the log. Opens the card so you can type \
+                             each one in from your contract manager.",
+                        );
+                        if b.clicked() {
+                            cx.open.insert(c.mission_id.clone());
+                        }
+                    } else if c.stops_total > 0 {
+                        ui.label(
+                            RichText::new(format!("{} of {} stops", c.stops_done, c.stops_total))
+                                .size(12.0)
+                                .color(theme::MUTED),
+                        );
+                        card::step_meter(
+                            ui,
+                            c.stops_done,
+                            c.stops_total,
+                            card::stage_color(c.stage),
+                        );
+                    }
+                    if c.carried_over {
+                        card::needs_you(ui, "carried over").on_hover_text(
+                            "From an earlier game launch: check your contract manager and clear \
+                             it if it is gone.",
+                        );
+                    } else if c.check_in_game() {
+                        card::needs_you(ui, "check in game")
+                            .on_hover_text("No news for a while: check in game.");
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add_space(18.0);
+                        let (route, full) = card::route_line(c, cx.labels);
+                        ui.add(
+                            egui::Label::new(RichText::new(route).size(12.0).color(theme::MUTED))
+                                .truncate()
+                                .show_tooltip_when_elided(false),
+                        )
+                        .on_hover_text(full);
+                    });
+                },
+            );
+        }
+        if open {
+            ui.add_space(4.0);
+            if let Some(k) = card_details(ui, c, cx) {
+                click = Some(k);
+            }
+        }
+    });
+    if toggle && !cx.open.remove(&c.mission_id) {
+        cx.open.insert(c.mission_id.clone());
+    }
+    click
+}
+
+/// The "Fix by hand" menu under `button`.
+fn fix_menu(button: &egui::Response, c: &Card) -> Option<Click> {
+    egui::Popup::menu(button)
+        .show(|ui| {
+            let mut click = None;
+            if c.outcome.is_none() {
+                if !c.open_parcels.is_empty() && ui.button("Mark delivered").clicked() {
+                    click = Some(Click::Delivered(c.open_parcels.clone()));
+                }
+                if ui.button("Mark done").clicked() {
+                    click = Some(Click::Mark(c.mission_id.clone(), Some(Manual::Done)));
+                }
+                if ui.button("Mark abandoned").clicked() {
+                    click = Some(Click::Mark(c.mission_id.clone(), Some(Manual::Abandoned)));
+                }
+            } else if c.hand_mark && ui.button("Reopen").clicked() {
+                click = Some(Click::Mark(c.mission_id.clone(), None));
+            }
+            if ui.button("Remove").clicked() {
+                click = Some(Click::Remove(c.mission_id.clone()));
+            }
+            sub(
+                ui,
+                "Undo takes a fix back. The log's own end line still wins.",
+            );
+            click
+        })
+        .and_then(|r| r.inner)
+}
+
+/// Everything on an open card under its top lines.
+fn card_details(ui: &mut Ui, c: &Card, cx: &mut CardCx<'_>) -> Option<Click> {
+    let mut click = None;
+    if !c.details_known {
+        sub(ui, "Active in game; details not in the log yet");
+    }
+    if let Some(p) = &c.pickup {
+        sub(ui, format!("From {p}"));
+    }
+    for d in &c.dropoffs {
+        sub(ui, format!("To {d}"));
+    }
+    if let Some(cargo) = &c.commodity {
+        sub(ui, format!("Cargo: {cargo}"));
+    }
+    if c.pickups_total > 0 {
+        sub(
+            ui,
+            format!("Picked up {} of {}", c.pickups_done, c.pickups_total),
+        );
+    }
+    if c.stops_total > 0 {
+        sub(
+            ui,
+            format!("{} of {} stops delivered", c.stops_done, c.stops_total),
+        );
+    }
+    // An open contract has its amount on its top line.
+    if c.outcome.is_some() && c.scu_total > 0 {
+        sub(
+            ui,
+            format!("{} / {} SCU delivered", c.scu_done, c.scu_total),
+        );
+    } else if c.scu_total == 0 && c.details_known && c.outcome.is_none() && c.scu_typed == 0 {
+        sub(
+            ui,
+            "Amounts and places not in the log: see contract manager",
+        );
+    }
+    if c.outcome.is_none() && !c.loose.is_empty() {
+        ui.label(
+            RichText::new(
+                "From your screenshot, not matched to a stop yet (name the stop in By location \
+                 and it is placed):",
+            )
+            .size(12.0)
+            .color(theme::SHOT),
+        );
+        for l in &c.loose {
+            sub(ui, format!("  {l}"));
+        }
+    }
+    // Stops the log gives no amount for: show or take a typed one.
+    if c.outcome.is_none() {
+        for (n, s) in c.stops.iter().enumerate() {
+            if s.done || matches!(s.amount, Some((_, AmountFrom::Log))) {
+                continue;
+            }
+            let name = cx
+                .labels
+                .get(&(c.mission_id.clone(), s.drop_key.clone()))
+                .or(s.station.as_ref())
+                .map_or_else(|| format!("Stop {}", n + 1), String::clone);
+            ui.push_id(("scu", &c.mission_id, &s.drop_key), |ui| {
+                if let Some(k) = stop_amount_row(ui, c, s, &name, cx.edit) {
+                    click = Some(k);
+                }
+            });
+        }
+    }
+    if let Some(o) = c.outcome {
+        let by = if c.set_by_you && !c.ended_in_log {
+            "set by you"
+        } else {
+            "from game log"
+        };
+        sub(ui, format!("{}, {by}", o.label()));
+    } else if c.set_by_you {
+        sub(ui, "some deliveries set by you");
+    }
+    if let Some(q) = c.quiet_minutes.filter(|q| *q > 0) {
+        sub(ui, format!("updated {q} min ago (log time)"));
+    }
+    if let Some(rw) = &c.reward {
+        sub(ui, rw.clone());
+    }
+    click
+}
+
+/// One stop with no amount from the log: its name and amount, and "Type in
+/// SCU" kept on the same line at the right (a long name is cut short, in
+/// full on hover). While the amount is being typed the field gets its own
+/// line.
+fn stop_amount_row(
+    ui: &mut Ui,
+    c: &Card,
+    s: &route::CardStop,
+    name: &str,
+    edit: &mut Option<ScuEdit>,
+) -> Option<Click> {
+    let (text, color) = match s.amount {
+        Some((scu, from)) => (
+            format!("{name}: {scu} SCU, {}", from.note()),
+            if from == AmountFrom::Shot {
+                theme::SHOT
+            } else {
+                theme::MUTED
+            },
+        ),
+        None => (format!("{name}: SCU not in the log"), theme::WARNING),
+    };
+    let typed = s.amount.map(|a| a.0);
+    let this = edit
+        .as_ref()
+        .is_some_and(|e| e.mission == c.mission_id && e.key == s.drop_key);
+    if this {
+        ui.label(RichText::new(text).size(12.0).color(color));
+        let mut click = None;
+        ui.horizontal_wrapped(|ui| {
+            click = scu_control(ui, edit, &c.mission_id, &s.drop_key, typed);
+        });
+        return click;
+    }
+    let h = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), h),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            let click = scu_control(ui, edit, &c.mission_id, &s.drop_key, typed);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).truncate());
+            });
+            click
+        },
+    )
+    .inner
 }
 
 fn notes(ui: &mut Ui, r: &Route) {
@@ -1515,4 +1806,72 @@ impl Screen for CargoScreen {
 /// A stop's label already says the screenshot's place.
 fn same_label(label: &str, place: &str) -> bool {
     crate::shot::same_name(label, place)
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+    use egui_kittest::Harness;
+
+    /// Draws `sample` with `look`, closed, in a themed harness.
+    fn draw(look: Look) -> Harness<'static, bool> {
+        let mut h = Harness::builder()
+            .with_size(vec2(400.0, 400.0))
+            .build_ui_state(
+                move |ui, themed: &mut bool| {
+                    if !*themed {
+                        gc_ui_kit::theme::apply(ui.ctx());
+                        *themed = true;
+                        return;
+                    }
+                    let labels = HashMap::new();
+                    let mut edit = None;
+                    let mut open = HashSet::new();
+                    let mut cx = CardCx {
+                        labels: &labels,
+                        edit: &mut edit,
+                        open: &mut open,
+                        full: false,
+                    };
+                    contract_card(ui, &card::sample(), look, &mut cx);
+                },
+                false,
+            );
+        h.run();
+        h
+    }
+
+    fn has(h: &Harness<'static, bool>, needle: &str) -> bool {
+        h.query_all_by_label_contains(needle).next().is_some()
+    }
+
+    #[test]
+    fn a_plain_card_is_closed_with_no_marks() {
+        let h = draw(Look::default());
+        assert!(has(&h, "Stellar Medium Haul"));
+        assert!(has(&h, "SCU not in the log"));
+        assert!(has(&h, "Add amounts (3)"));
+        assert!(has(&h, "Show details"));
+        assert!(!has(&h, "Cargo: Waste"));
+        assert!(!has(&h, "Could be this one"));
+        assert!(!has(&h, "Picture of the contract screen"));
+    }
+
+    #[test]
+    fn a_candidate_is_tagged_and_open_and_a_picture_shows_when_closed() {
+        let h = draw(Look {
+            candidate: true,
+            has_picture: false,
+        });
+        assert!(has(&h, "Could be this one"));
+        assert!(has(&h, "Cargo: Waste"));
+        assert!(!has(&h, "Show details"));
+        let h = draw(Look {
+            candidate: false,
+            has_picture: true,
+        });
+        assert!(has(&h, "Picture of the contract screen"));
+        assert!(!has(&h, "Could be this one"));
+    }
 }

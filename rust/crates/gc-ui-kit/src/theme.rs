@@ -68,6 +68,8 @@ pub const CRIMESTAT: Color32 = hex(0xff7a33);
 pub const SUCCESS: Color32 = hex(0x3fb950);
 /// Warning.
 pub const WARNING: Color32 = hex(0xffc14d);
+/// Something read from a screenshot (a soft violet). Always with words.
+pub const SHOT: Color32 = hex(0xb69cff);
 
 /// 3 px corners on anything pressable.
 pub const RADIUS: CornerRadius = CornerRadius::same(3);
