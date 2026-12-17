@@ -542,7 +542,7 @@ impl TextReader for FakeReader {
                 "o Collect Waste from Ruin Station.",
                 "O Deliver 0/40 SCU of Waste to Starlight Service Station.",
             ]),
-            "one.png" => contract(&[
+            "one.png" | "one-2.png" => contract(&[
                 "Deliver 0/60 SCU of Waste to Checkmate at the L4 Lagrange of Pyro II.",
                 "o Collect Waste from Ruin Station.",
             ]),
@@ -845,4 +845,245 @@ fn opening_one_card_shows_only_its_details() {
     h.run();
     assert_eq!(h.query_all_by_label("Show details").count(), 2);
     assert!(!has(&h, "From Ruin Station"));
+}
+
+// Screenshots that could be more than one contract, and the picture kept
+// with a contract (cargo planner Phase 3, second slice). Made-up
+// contracts and positions.
+
+/// Two one-stop contracts from Ruin Station that nothing in the log tells
+/// apart: no amounts, no drop-off names. The first stops at x = 100, the
+/// second at `second_x` (100 too: the same place, identical contracts).
+fn look_alikes(second_x: f64) -> Vec<ParsedLine> {
+    let accept = |m: &str| {
+        p(&format!("<2026-06-28T18:01:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Contract Accepted:  Member | Stellar Medium Haul | from Ruin Station <EM4>[50/100 Rep]</EM4>: \" [15] to queue. New queue size: 1, MissionId: [{m}], ObjectiveId: []"))
+    };
+    vec![
+        p("<2026-06-28T18:00:00.000Z> Log started on Sat Jun 28 18:00:00 2026"),
+        marker_at(M1, "dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0", 100.0),
+        marker_at(M1, "pickup_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0", 9000.0),
+        accept(M1),
+        marker_at(
+            M2,
+            "dropoff_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb_0",
+            second_x,
+        ),
+        marker_at(M2, "pickup_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb_0", 9000.0),
+        accept(M2),
+    ]
+}
+
+/// The screenshot amount on each contract's one stop (`None`: none).
+fn shot_amounts(board: &CargoHandle) -> Vec<Option<u32>> {
+    let b = board.board();
+    [M1, M2]
+        .iter()
+        .map(|m| {
+            b.missions[*m]
+                .parcels
+                .values()
+                .next()
+                .and_then(|p| p.amount())
+                .map(|a| a.0)
+        })
+        .collect()
+}
+
+fn count(h: &Harness<'static, St>, label: &str) -> usize {
+    h.query_all_by_label(label).count()
+}
+
+#[test]
+fn a_screenshot_that_fits_two_contracts_is_picked_on_the_plan_view() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&look_alikes(5000.0));
+    let dir = shots(&["one.png"]);
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    // The Fly view: no cards to mark.
+    let mut prefs = Prefs::default();
+    prefs.set(
+        PREF_SHOT_FOLDER,
+        serde_json::json!(dir.path().to_string_lossy()),
+    );
+    let mut h = harness_reading(board.clone(), prefs, Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert_eq!(h.state().screen.drafts(), 1);
+    assert!(has(
+        &h,
+        "Could be one of 2 contracts: pick one on the Plan view."
+    ));
+    assert_eq!(count(&h, "Fill in"), 0);
+    assert_eq!(count(&h, "Could be this one"), 0);
+    // "Show which" goes to the Plan view, where both are marked and open.
+    h.get_by_label("Show which").click();
+    h.run();
+    assert_eq!(h.state().screen.view(), View::Plan);
+    assert_eq!(h.state().env.prefs.str(PREF_VIEW), Some("plan"));
+    assert!(has(&h, "They are marked \"Could be this one\"."));
+    assert_eq!(count(&h, "Could be this one"), 2);
+    assert_eq!(count(&h, "Use for this contract"), 2);
+    assert_eq!(count(&h, "Show details"), 0, "candidate cards are open");
+    // The player picks one: it is filled, and the marks go.
+    h.query_all_by_label("Use for this contract")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    let amounts = shot_amounts(&board);
+    assert_eq!(
+        amounts.iter().filter(|a| **a == Some(60)).count(),
+        1,
+        "{amounts:?}"
+    );
+    assert!(amounts.contains(&None), "{amounts:?}");
+    assert!(has(&h, "Filled in from your screenshot"));
+    assert_eq!(h.state().screen.drafts(), 0);
+    assert_eq!(count(&h, "Could be this one"), 0);
+    assert_eq!(count(&h, "Use for this contract"), 0);
+    assert!(!has(&h, "From your screenshots"));
+    assert!(has(&h, "Undo screenshot fill"));
+}
+
+#[test]
+fn identical_contracts_are_filled_one_after_the_other_from_one_draft() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&look_alikes(100.0));
+    // Two screenshots of the same screen: one for each contract.
+    let dir = shots(&["one.png", "one-2.png"]);
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    let mut h = harness_reading(board.clone(), folder_prefs(&dir), Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert_eq!(h.state().screen.drafts(), 1);
+    assert!(has(&h, "on 2 screenshot(s)"));
+    assert_eq!(count(&h, "Use for this contract"), 2);
+    h.query_all_by_label("Use for this contract")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    // The draft stays for the other contract, which is now the only one.
+    assert_eq!(h.state().screen.drafts(), 1);
+    let amounts = shot_amounts(&board);
+    assert!(
+        amounts.contains(&Some(60)) && amounts.contains(&None),
+        "{amounts:?}"
+    );
+    assert_eq!(count(&h, "Could be this one"), 0);
+    assert_eq!(count(&h, "Fill in"), 1);
+    h.get_by_label("Fill in").click();
+    h.run();
+    assert_eq!(shot_amounts(&board), [Some(60), Some(60)]);
+    assert_eq!(h.state().screen.drafts(), 0);
+    // Both screenshots are dealt with.
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert!(has(&h, "2 skipped as already read"));
+    assert_eq!(h.state().screen.drafts(), 0);
+}
+
+#[test]
+fn skipping_a_draft_takes_the_marks_off() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&look_alikes(5000.0));
+    let dir = shots(&["one.png"]);
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    let mut h = harness_reading(board.clone(), folder_prefs(&dir), Some(reader));
+    let before = board.board();
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    // On the Plan view already: the first draft to pick is marked.
+    assert_eq!(count(&h, "Could be this one"), 2);
+    h.get_by_label("Skip").click();
+    h.run();
+    assert!(has(&h, "Skipped"));
+    assert_eq!(h.state().screen.drafts(), 0);
+    assert_eq!(count(&h, "Could be this one"), 0);
+    assert_eq!(count(&h, "Use for this contract"), 0);
+    assert_eq!(board.board(), before);
+}
+
+/// [`FakeReader`] that also gives word boxes, so the contract panel can
+/// be found on the screenshot (a made-up 400 x 200 screen).
+struct PanelReader;
+
+impl TextReader for PanelReader {
+    fn read(&self, file: &std::path::Path) -> Result<Vec<String>, String> {
+        FakeReader.read(file)
+    }
+
+    fn read_page(&self, file: &std::path::Path) -> Result<gc_cargo::reader::Page, String> {
+        use gc_cargo::reader::{Page, Word};
+        let word = |text: &str, x: f32, y: f32, w: f32| Word {
+            text: text.into(),
+            x,
+            y,
+            w,
+            h: 10.0,
+        };
+        Ok(Page {
+            lines: self.read(file)?,
+            words: vec![
+                word("OFFERS", 10.0, 10.0, 40.0),
+                word("ACCEPTED", 60.0, 10.0, 60.0),
+                word("OBJECTIVES", 50.0, 50.0, 60.0),
+                word("ABANDON", 10.0, 150.0, 50.0),
+                word("TRACK", 200.0, 150.0, 40.0),
+            ],
+            width: 400,
+            height: 200,
+        })
+    }
+}
+
+#[test]
+fn a_filled_contract_keeps_a_picture_that_opens_large() {
+    let data = tempfile::tempdir().unwrap();
+    let board = CargoHandle::open(&data.path().join("cargo"));
+    board.apply_lines(&unnamed_stops());
+    // A real (made-up, grey) screenshot, so a picture can be cut from it.
+    let dir = tempfile::tempdir().unwrap();
+    image::RgbImage::from_pixel(400, 200, image::Rgb([90, 90, 90]))
+        .save(dir.path().join("one.png"))
+        .unwrap();
+    let reader: Arc<dyn TextReader> = Arc::new(PanelReader);
+    let mut h = harness_reading(board.clone(), folder_prefs(&dir), Some(reader));
+    assert_eq!(count(&h, "Picture of the contract screen"), 0);
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    h.get_by_label("Fill in").click();
+    h.run();
+    let file = board.shot_image_path(M2).expect("a picture is kept");
+    assert!(file.is_file());
+    // The closed card shows the picture icon; a click opens the card.
+    assert_eq!(count(&h, "Picture of the contract screen"), 1);
+    assert_eq!(count(&h, "Show the picture larger"), 0);
+    h.get_by_label("Picture of the contract screen").click();
+    h.run();
+    assert_eq!(count(&h, "Picture of the contract screen"), 0);
+    assert_eq!(count(&h, "Show the picture larger"), 1);
+    // The thumbnail shows it large; Close closes it.
+    h.get_by_label("Show the picture larger").click();
+    h.run();
+    assert!(has(&h, "Contract screen, enlarged"));
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!has(&h, "Contract screen, enlarged"));
+    // And so does Escape.
+    h.get_by_label("Show the picture larger").click();
+    h.run();
+    assert!(has(&h, "Contract screen, enlarged"));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!has(&h, "Contract screen, enlarged"));
+    assert!(has(&h, "Show the picture larger"));
+    drop(h);
+    // A picture file that cannot be read: a plain note, nothing else.
+    std::fs::write(&file, b"not a picture").unwrap();
+    let mut h = harness_reading(board, folder_prefs(&dir), None);
+    h.get_by_label("Picture of the contract screen").click();
+    h.run();
+    assert!(has(&h, "Picture could not be loaded"));
+    assert_eq!(count(&h, "Show the picture larger"), 0);
 }

@@ -251,11 +251,19 @@ pub(crate) fn dots_button(ui: &mut Ui, label: &str) -> Response {
 }
 
 /// A small picture frame: this contract has a screenshot saved with it.
+/// Clicking it opens the card, where the picture is.
 pub(crate) fn picture_icon(ui: &mut Ui) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(16.0, 14.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(16.0, 14.0), Sense::click());
     let p = ui.painter();
     let r = rect.shrink2(vec2(1.0, 2.0));
-    let ink = theme::MUTED;
+    let ink = if resp.hovered() || resp.has_focus() {
+        theme::INK
+    } else {
+        theme::MUTED
+    };
+    if resp.has_focus() {
+        focus_ring(p, rect);
+    }
     p.rect_stroke(r, 1.0, Stroke::new(1.2, ink), egui::StrokeKind::Inside);
     p.add(egui::Shape::convex_polygon(
         vec![
@@ -268,8 +276,9 @@ pub(crate) fn picture_icon(ui: &mut Ui) -> Response {
     ));
     p.circle_filled(pos2(r.right() - 3.5, r.top() + 3.0), 1.3, ink);
     let label = "Picture of the contract screen";
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
-    resp.on_hover_text("A screenshot of this contract's screen is saved with it.")
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("A screenshot of this contract's screen is saved with it. Click to see it.")
 }
 
 /// A two-way (or more) switch of small cells; returns true when it

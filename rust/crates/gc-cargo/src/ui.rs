@@ -27,7 +27,13 @@
 //! screenshots" reads a folder the player chooses (More > Choose
 //! screenshot folder), on this PC, and offers each contract found as a
 //! draft to fill in (see [`crate::shot`]). A screenshot never adds a
-//! contract.
+//! contract. All drafts are matched together, again after every change.
+//! A draft that could be one of several contracts marks them on the Plan
+//! view ("Could be this one"), and the player picks one there with "Use
+//! for this contract". A draft goes once nothing it fits would gain
+//! anything, or when skipped. A contract filled from a screenshot keeps a
+//! picture of the contract panel: a thumbnail on its open card, shown
+//! large on a click.
 //!
 //! Keeping in step: a banner when the live log goes quiet with contracts
 //! open, a "check in game" tag on cards silent for 30 minutes (log time),
@@ -48,12 +54,14 @@ use egui::{vec2, Align, Layout, Margin, Rect, RichText, Sense, Stroke, Ui};
 use gc_screen::{Action, Cx, PickKind, Screen, ScreenClass, ShellEvent};
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{
-    empty_state, ghost_button, panel, panel_frame, secondary_button, stat_tile, tab_bar,
+    empty_state, focus_ring, ghost_button, panel, panel_frame, primary_button, secondary_button,
+    stat_tile, tab_bar,
 };
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
+use std::time::SystemTime;
 
 /// Preference: the ship's hold size in SCU (0 or missing: not set).
 pub const PREF_SHIP_SCU: &str = "cargo.shipScu";
@@ -142,16 +150,56 @@ pub struct CargoScreen {
     scan_rx: Option<mpsc::Receiver<Scan>>,
     /// Contracts found on screenshots, waiting for the player's yes.
     drafts: Vec<Draft>,
+    /// Numbers the drafts.
+    draft_seq: u64,
+    /// The draft whose contracts the player asked to see ("Show which").
+    shown_draft: Option<u64>,
     density: Density,
     /// Plan cards opened by the player (this session only).
     open_cards: HashSet<String>,
+    /// Contracts with a picture of their screen: the file and when it was
+    /// last changed. Looked up when the board changes, not every frame.
+    pictures: HashMap<String, PictureFile>,
+    /// Pictures loaded for drawing, by contract id.
+    textures: HashMap<String, Loaded>,
+    /// The contract whose picture is shown large.
+    viewing: Option<String>,
 }
 
 /// A contract found on screenshots and where it fits on the board.
 struct Draft {
+    id: u64,
     shot: Shot,
+    /// The contracts it could be that it would add something to.
     fits: Vec<Fit>,
 }
+
+impl Draft {
+    /// It could be more than one contract: the player picks on the Plan
+    /// view.
+    fn to_pick(&self) -> bool {
+        self.fits.len() > 1
+    }
+}
+
+/// A picture file saved with a contract.
+#[derive(Debug, Clone, PartialEq)]
+struct PictureFile {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+}
+
+/// A picture loaded once for drawing.
+struct Loaded {
+    /// The file's change time when it was loaded: a newer file is loaded
+    /// again.
+    modified: Option<SystemTime>,
+    /// `None` when the file could not be loaded.
+    texture: Option<egui::TextureHandle>,
+}
+
+/// How tall the picture is on an open card.
+const THUMB_H: f32 = 96.0;
 
 /// The open "name this place" field.
 struct NameEdit {
@@ -186,6 +234,8 @@ enum Click {
     Fill(usize, String),
     /// Drop draft number `.0`.
     SkipDraft(usize),
+    /// Mark the contracts draft number `.0` could be, on the Plan view.
+    ShowDraft(usize),
 }
 
 impl CargoScreen {
@@ -219,8 +269,13 @@ impl CargoScreen {
             pick_seq: 0,
             scan_rx: None,
             drafts: Vec::new(),
+            draft_seq: 0,
+            shown_draft: None,
             density: Density::Compact,
             open_cards: HashSet::new(),
+            pictures: HashMap::new(),
+            textures: HashMap::new(),
+            viewing: None,
         }
     }
 
@@ -266,7 +321,8 @@ impl CargoScreen {
         }
         let Some(oldest) = self.h.oldest_open_ms() else {
             self.message = Some(
-                "No open contracts to fill in. Screenshots only add details to contracts the                  game log has put on the board."
+                "No open contracts to fill in. Screenshots only add details to contracts the \
+                 game log has put on the board."
                     .into(),
             );
             return;
@@ -306,14 +362,24 @@ impl CargoScreen {
         self.h.mark_shots_seen(&scan.others);
         let (mut unmatched, mut nothing_new) = (0, 0);
         self.drafts.clear();
-        for shot in scan.shots {
-            match self.fits(&shot) {
+        self.shown_draft = None;
+        // All together, so each screenshot helps to place the others.
+        let found = self.h.find_shots(&scan.shots);
+        for (shot, found) in scan.shots.into_iter().zip(found) {
+            match useful(found) {
                 None => unmatched += 1,
                 Some(fits) if fits.is_empty() => {
                     nothing_new += 1;
                     self.h.mark_shots_seen(&shot.sources);
                 }
-                Some(fits) => self.drafts.push(Draft { shot, fits }),
+                Some(fits) => {
+                    self.draft_seq += 1;
+                    self.drafts.push(Draft {
+                        id: self.draft_seq,
+                        shot,
+                        fits,
+                    });
+                }
             }
         }
         let mut parts = vec![format!("Read {} screenshot(s)", scan.read)];
@@ -337,22 +403,19 @@ impl CargoScreen {
         self.message = Some(msg);
     }
 
-    /// Where a screenshot's contract fits: `None` for no open contract,
-    /// an empty list when it fits one and adds nothing.
-    fn fits(&self, shot: &Shot) -> Option<Vec<Fit>> {
-        match self.h.find_shot(shot) {
-            Found::None => None,
-            Found::One(f) if f.adds == 0 => Some(Vec::new()),
-            Found::One(f) => Some(vec![f]),
-            Found::Many(fs) => Some(fs),
-        }
-    }
-
-    /// After a fill: drafts that no longer fit, or add nothing, go.
+    /// After any change (a fill, a skip, Undo, a log line): every draft is
+    /// matched again, all together. A draft that no longer fits an open
+    /// contract goes; one that fits but would add nothing to any of them
+    /// goes and its screenshots are marked as dealt with.
     fn recheck_drafts(&mut self) {
+        if self.drafts.is_empty() {
+            return;
+        }
+        let shots: Vec<Shot> = self.drafts.iter().map(|d| d.shot.clone()).collect();
+        let found = self.h.find_shots(&shots);
         let drafts = std::mem::take(&mut self.drafts);
-        for mut d in drafts {
-            match self.fits(&d.shot) {
+        for (mut d, found) in drafts.into_iter().zip(found) {
+            match useful(found) {
                 Some(fits) if !fits.is_empty() => {
                     d.fits = fits;
                     self.drafts.push(d);
@@ -361,6 +424,19 @@ impl CargoScreen {
                 None => {}
             }
         }
+        if let Some(id) = self.shown_draft {
+            if !self.drafts.iter().any(|d| d.id == id) {
+                self.shown_draft = None;
+            }
+        }
+    }
+
+    /// The draft whose contracts are marked on the Plan view: the one the
+    /// player asked to see, else the first that needs a pick.
+    fn shown(&self) -> Option<usize> {
+        self.shown_draft
+            .and_then(|id| self.drafts.iter().position(|d| d.id == id && d.to_pick()))
+            .or_else(|| self.drafts.iter().position(Draft::to_pick))
     }
 
     /// "Stellar Medium Haul from Ruin Station (stops: A, B)".
@@ -389,32 +465,46 @@ impl CargoScreen {
         s
     }
 
-    /// The contracts found on screenshots, each with Fill in and Skip.
+    /// The contracts found on screenshots. One that fits a single contract
+    /// has Fill in; one that could be several points to the Plan view,
+    /// where they are marked. Each can be skipped.
     fn drafts_panel(&self, ui: &mut Ui) -> Option<Click> {
         if self.drafts.is_empty() {
             return None;
         }
         let mut click = None;
+        let shown = self.shown();
         panel(ui, "From your screenshots", |ui| {
             sub(
                 ui,
-                "Read on this PC from your screenshot folder. Check each against your contract                  manager, then fill it in: amounts and place names show as \"from screenshot\",                  an amount from the game log replaces them, and Undo takes a fill back.",
+                "Read on this PC from your screenshot folder. Check each against your contract \
+                 manager, then fill it in: amounts and place names show as \"from screenshot\", \
+                 an amount from the game log replaces them, and Undo takes a fill back.",
             );
             for (n, d) in self.drafts.iter().enumerate() {
                 ui.add_space(6.0);
-                ui.push_id(("draft", n), |ui| {
+                ui.push_id(("draft", d.id), |ui| {
                     let from = d
                         .shot
                         .pickup
                         .as_deref()
                         .map_or_else(String::new, |p| format!(" from {p}"));
+                    let kind = if d.shot.offer {
+                        "Contract offer"
+                    } else {
+                        "Contract"
+                    };
                     ui.label(
-                        RichText::new(format!(
-                            "Contract{from}, on {} screenshot(s)",
-                            d.shot.files
-                        ))
-                        .strong(),
+                        RichText::new(format!("{kind}{from}, on {} screenshot(s)", d.shot.files))
+                            .strong(),
                     );
+                    if d.shot.offer {
+                        sub(
+                            ui,
+                            "Offer screenshot: taken before accepting, so it is matched to the \
+                             contract you accepted just after it.",
+                        );
+                    }
                     let one = (d.fits.len() == 1).then(|| &d.fits[0]);
                     for (si, s) in d.shot.stops.iter().enumerate() {
                         let place = if s.place.is_empty() {
@@ -436,23 +526,35 @@ impl CargoScreen {
                         };
                         sub(ui, format!("{} SCU {} to {place}{how}", s.scu, s.commodity));
                     }
-                    if d.fits.len() > 1 {
-                        sub(
-                            ui,
-                            "This fits more than one contract on the board equally well. Pick the                              one it belongs to, or skip it.",
+                    if d.to_pick() {
+                        let marked = if shown == Some(n) && self.view == View::Plan {
+                            " They are marked \"Could be this one\"."
+                        } else {
+                            ""
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "Could be one of {} contracts: pick one on the Plan view.{marked}",
+                                d.fits.len()
+                            ))
+                            .size(12.0)
+                            .color(theme::SHOT),
                         );
                     }
                     ui.horizontal_wrapped(|ui| {
-                        for f in &d.fits {
-                            let label = if d.fits.len() == 1 {
-                                "Fill in".to_string()
-                            } else {
-                                format!("Fill {}", self.contract_label(&f.mission_id))
-                            };
-                            let b = secondary_button(ui, &label)
+                        if let Some(f) = one {
+                            let b = secondary_button(ui, "Fill in")
                                 .on_hover_text(self.contract_label(&f.mission_id));
                             if b.clicked() {
                                 click = Some(Click::Fill(n, f.mission_id.clone()));
+                            }
+                        } else {
+                            let b = secondary_button(ui, "Show which").on_hover_text(
+                                "Opens the Plan view with the contracts it could be marked. \
+                                 Press \"Use for this contract\" on the right one.",
+                            );
+                            if b.clicked() {
+                                click = Some(Click::ShowDraft(n));
                             }
                         }
                         if ghost_button(ui, "Skip").clicked() {
@@ -550,11 +652,75 @@ impl CargoScreen {
             self.names_learned = book.named();
             self.position = self.h.position();
             self.built_for = Some((v, self.ship_scu));
+            self.find_pictures();
+            self.recheck_drafts();
         }
         self.health = Some(self.h.health(cx.now));
     }
 
-    fn apply(&mut self, c: Click) {
+    /// Which contracts on the board have a picture, and when each file
+    /// last changed. Loaded pictures of contracts with none any more are
+    /// let go.
+    fn find_pictures(&mut self) {
+        self.pictures = self
+            .cards
+            .iter()
+            .filter_map(|c| {
+                let path = self.h.shot_image_path(&c.mission_id)?;
+                let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                Some((c.mission_id.clone(), PictureFile { path, modified }))
+            })
+            .collect();
+        let pictures = &self.pictures;
+        self.textures.retain(|id, _| pictures.contains_key(id));
+        if self
+            .viewing
+            .as_ref()
+            .is_some_and(|id| !pictures.contains_key(id))
+        {
+            self.viewing = None;
+        }
+    }
+
+    /// The picture of contract `id` shown large, fitted to the window.
+    /// "Close", Escape or a click beside it closes it.
+    fn picture_view(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.viewing.clone() else {
+            return;
+        };
+        let texture = self.textures.get(&id).and_then(|l| l.texture.clone());
+        let Some(t) = texture else {
+            self.viewing = None;
+            return;
+        };
+        let title = self.contract_label(&id);
+        let screen = ctx.content_rect().size();
+        let modal = egui::Modal::new(egui::Id::unique("gc-cargo-picture")).show(ctx, |ui| {
+            ui.label(RichText::new(title).strong().color(theme::INK_STRONG));
+            ui.add_space(6.0);
+            // Room for the frame, the title and the button row.
+            let room = vec2(screen.x * 0.92 - 32.0, screen.y * 0.92 - 96.0).max(vec2(1.0, 1.0));
+            let size = t.resolution_vec2();
+            let scale = (room.x / size.x).min(room.y / size.y);
+            let (rect, resp) = ui.allocate_exact_size(size * scale, Sense::hover());
+            ui.painter().image(
+                t.id(),
+                rect,
+                Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Image, true, "Contract screen, enlarged")
+            });
+            ui.add_space(6.0);
+            secondary_button(ui, "Close").clicked()
+        });
+        if modal.inner || modal.should_close() {
+            self.viewing = None;
+        }
+    }
+
+    fn apply(&mut self, c: Click, cx: &mut Cx<'_>) {
         let msg = match c {
             Click::Delivered(keys) => match self.h.mark_delivered(&keys) {
                 0 => "Nothing left to mark delivered there.".to_string(),
@@ -596,12 +762,12 @@ impl CargoScreen {
                 (false, _) => "Nothing changed.".to_string(),
             },
             Click::Fill(n, id) => {
-                if n >= self.drafts.len() {
+                let Some(shot) = self.drafts.get(n).map(|d| d.shot.clone()) else {
                     return;
-                }
-                let d = self.drafts.remove(n);
-                let filled = self.h.fill_from_shot(&id, &d.shot);
-                self.h.mark_shots_seen(&d.shot.sources);
+                };
+                let filled = self.h.fill_from_shot(&id, &shot);
+                // The draft stays while a contract it fits (an identical
+                // one, say) would still gain something from it.
                 self.recheck_drafts();
                 if filled {
                     "Filled in from your screenshot. Undo takes it back; an amount from the game \
@@ -618,7 +784,23 @@ impl CargoScreen {
                 }
                 let d = self.drafts.remove(n);
                 self.h.mark_shots_seen(&d.shot.sources);
+                if self.shown_draft == Some(d.id) {
+                    self.shown_draft = None;
+                }
                 "Skipped. Those screenshots will not be offered again.".to_string()
+            }
+            Click::ShowDraft(n) => {
+                let Some(d) = self.drafts.get(n) else {
+                    return;
+                };
+                self.shown_draft = Some(d.id);
+                if self.view != View::Plan {
+                    self.view = View::Plan;
+                    cx.prefs.set(PREF_VIEW, json!(self.view.key()));
+                }
+                "The contracts it could be are marked \"Could be this one\" below. Press \"Use \
+                 for this contract\" on the right one."
+                    .to_string()
             }
         };
         self.message = Some(msg);
@@ -860,11 +1042,23 @@ impl CargoScreen {
         ui.add_space(8.0);
         // Four columns on a wide window, two on a narrow one.
         let per_row = if ui.available_width() >= 760.0 { 4 } else { 2 };
+        let pick = self.shown().map(|n| {
+            let ids: HashSet<String> = self.drafts[n]
+                .fits
+                .iter()
+                .map(|f| f.mission_id.clone())
+                .collect();
+            (n, ids)
+        });
         let mut cx = CardCx {
             labels: &self.stop_labels,
             edit: &mut self.scu_edit,
             open: &mut self.open_cards,
             full: self.density == Density::Full,
+            pick: pick.as_ref().map(|(n, ids)| (*n, ids)),
+            pictures: &self.pictures,
+            textures: &mut self.textures,
+            viewing: &mut self.viewing,
         };
         for row in Stage::ALL.chunks(per_row) {
             ui.columns(per_row, |cols| {
@@ -1319,8 +1513,7 @@ fn hold_bar(ui: &mut Ui, carrying: u32, hold: u32) {
     });
 }
 
-/// Extra marks on a Plan card, for matching a screenshot to its contract
-/// (the next step; nothing sets them yet).
+/// Extra marks on a Plan card, for matching a screenshot to its contract.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Look {
     /// The screenshot being placed could be this contract: a 2 px violet
@@ -1339,6 +1532,14 @@ struct CardCx<'a> {
     open: &'a mut HashSet<String>,
     /// "Full": every card open (Done rows still open one at a time).
     full: bool,
+    /// The draft being placed (its number) and the contracts it could be.
+    pick: Option<(usize, &'a HashSet<String>)>,
+    /// Contracts with a picture of their screen.
+    pictures: &'a HashMap<String, PictureFile>,
+    /// Pictures loaded so far.
+    textures: &'a mut HashMap<String, Loaded>,
+    /// Set when a picture is clicked: it is shown large.
+    viewing: &'a mut Option<String>,
 }
 
 fn column(ui: &mut Ui, stage: Stage, cards: &[Card], cx: &mut CardCx<'_>) -> Option<Click> {
@@ -1357,7 +1558,11 @@ fn column(ui: &mut Ui, stage: Stage, cards: &[Card], cx: &mut CardCx<'_>) -> Opt
     }
     for c in mine {
         ui.push_id(&c.mission_id, |ui| {
-            if let Some(k) = contract_card(ui, c, Look::default(), cx) {
+            let look = Look {
+                candidate: cx.pick.is_some_and(|(_, ids)| ids.contains(&c.mission_id)),
+                has_picture: cx.pictures.contains_key(&c.mission_id),
+            };
+            if let Some(k) = contract_card(ui, c, look, cx) {
                 click = Some(k);
             }
         });
@@ -1395,7 +1600,15 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 2.0;
         if look.candidate {
-            card::tag(ui, "Could be this one", theme::SHOT);
+            ui.horizontal_wrapped(|ui| {
+                card::tag(ui, "Could be this one", theme::SHOT);
+                let b = primary_button(ui, "Use for this contract").on_hover_text(
+                    "Fill this contract in from the screenshot. Undo takes it back.",
+                );
+                if let Some((n, _)) = cx.pick.filter(|_| b.clicked()) {
+                    click = Some(Click::Fill(n, c.mission_id.clone()));
+                }
+            });
         }
         // Line 1: status, type, then (from the right) caret, menu, amount.
         let w = ui.available_width();
@@ -1429,8 +1642,10 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                 } else {
                     card::tag(ui, "details not in the log yet", theme::MUTED);
                 }
-                if look.has_picture && !open {
-                    card::picture_icon(ui);
+                // Shown on a closed card only, so a click opens it. An open
+                // contract has it on its second line, where there is room.
+                if done && look.has_picture && !open && card::picture_icon(ui).clicked() {
+                    toggle = true;
                 }
                 let left = menu.rect.left();
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -1482,6 +1697,9 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                 vec2(w, LINE_H),
                 Layout::right_to_left(Align::Center),
                 |ui| {
+                    if look.has_picture && !open && card::picture_icon(ui).clicked() {
+                        toggle = true;
+                    }
                     if v.missing > 0 && !open {
                         let b = card::small_button(
                             ui,
@@ -1536,12 +1754,105 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
             if let Some(k) = card_details(ui, c, cx) {
                 click = Some(k);
             }
+            if look.has_picture {
+                ui.add_space(4.0);
+                thumbnail(ui, &c.mission_id, cx);
+            }
         }
     });
     if toggle && !cx.open.remove(&c.mission_id) {
         cx.open.insert(c.mission_id.clone());
     }
     click
+}
+
+/// The picture of contract `id`'s screen, about 96 px tall; a click shows
+/// it large. Loaded once, and again only when the file changes.
+fn thumbnail(ui: &mut Ui, id: &str, cx: &mut CardCx<'_>) {
+    let Some(file) = cx.pictures.get(id) else {
+        return;
+    };
+    let Some(t) = texture(ui.ctx(), cx.textures, id, file) else {
+        sub(ui, "Picture could not be loaded");
+        return;
+    };
+    let size = t.resolution_vec2();
+    let scale = (THUMB_H / size.y).min(ui.available_width() / size.x);
+    let (rect, resp) = ui.allocate_exact_size(size * scale, Sense::click());
+    let p = ui.painter();
+    p.image(
+        t.id(),
+        rect,
+        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
+    );
+    let line = if resp.hovered() {
+        theme::LINE_STRONG
+    } else {
+        theme::LINE
+    };
+    p.rect_stroke(rect, 1.0, Stroke::new(1.0, line), egui::StrokeKind::Inside);
+    if resp.has_focus() {
+        focus_ring(p, rect);
+    }
+    let label = "Show the picture larger";
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let resp = resp
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(
+            "Picture of the contract screen, cut from your screenshot. Click to enlarge.",
+        );
+    if resp.clicked() {
+        *cx.viewing = Some(id.to_string());
+    }
+}
+
+/// The loaded picture of contract `id`, loading it when it is not loaded
+/// yet or the file changed since. `None` when it cannot be loaded.
+fn texture(
+    ctx: &egui::Context,
+    cache: &mut HashMap<String, Loaded>,
+    id: &str,
+    file: &PictureFile,
+) -> Option<egui::TextureHandle> {
+    let fresh = cache.get(id).is_some_and(|l| l.modified == file.modified);
+    if !fresh {
+        let max = ctx.input(|i| i.max_texture_side);
+        let texture = load_picture(&file.path, max).ok().map(|img| {
+            ctx.load_texture(
+                format!("cargo-picture-{id}"),
+                img,
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        cache.insert(
+            id.to_string(),
+            Loaded {
+                modified: file.modified,
+                texture,
+            },
+        );
+    }
+    cache.get(id).and_then(|l| l.texture.clone())
+}
+
+/// Reads a saved picture into an image egui can draw, scaled down if it
+/// is bigger than the screen's largest texture.
+fn load_picture(path: &Path, max_side: usize) -> Result<egui::ColorImage, String> {
+    let mut img = image::open(path).map_err(|e| e.to_string())?;
+    let max = u32::try_from(max_side).unwrap_or(u32::MAX).max(1);
+    if img.width() > max || img.height() > max {
+        img = img.thumbnail(max, max);
+    }
+    let rgba = img.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    if size[0] == 0 || size[1] == 0 {
+        return Err("empty picture".into());
+    }
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        rgba.as_raw(),
+    ))
 }
 
 /// The "Fix by hand" menu under `button`.
@@ -1780,8 +2091,9 @@ impl Screen for CargoScreen {
             })
             .inner;
         if let Some(c) = click {
-            self.apply(c);
+            self.apply(c, cx);
         }
+        self.picture_view(ui.ctx());
     }
 
     fn on_shell(&mut self, ev: &ShellEvent) {
@@ -1800,6 +2112,17 @@ impl Screen for CargoScreen {
             // Cancelled.
             None => self.scan_after_pick = false,
         }
+    }
+}
+
+/// What a screenshot can still do: `None` when it fits no open contract;
+/// else the contracts it fits that it would add something to (empty when
+/// every contract it fits already has what it says).
+fn useful(found: Found) -> Option<Vec<Fit>> {
+    match found {
+        Found::None => None,
+        Found::One(f) => Some(if f.adds > 0 { vec![f] } else { Vec::new() }),
+        Found::Many(fs) => Some(fs.into_iter().filter(|f| f.adds > 0).collect()),
     }
 }
 
@@ -1828,11 +2151,18 @@ mod look_tests {
                     let labels = HashMap::new();
                     let mut edit = None;
                     let mut open = HashSet::new();
+                    let pictures = HashMap::new();
+                    let mut textures = HashMap::new();
+                    let mut viewing = None;
                     let mut cx = CardCx {
                         labels: &labels,
                         edit: &mut edit,
                         open: &mut open,
                         full: false,
+                        pick: None,
+                        pictures: &pictures,
+                        textures: &mut textures,
+                        viewing: &mut viewing,
                     };
                     contract_card(ui, &card::sample(), look, &mut cx);
                 },

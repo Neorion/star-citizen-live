@@ -4,6 +4,52 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-17 Cargo: compact cards, screenshots matched together, and a
+  picture of the contract.** Neo approved the design after a review panel
+  (a design reviewer reading this code, and a look at community hauling
+  and mission tools plus the published "Impeccable" design guidance,
+  Apache-2.0, ideas only). Built by sub-agents, checked and merged here.
+  - **Compact cards (Neo: "it will become harder to get quick
+    information").** Plan cards are two lines by default: status shape,
+    contract type, volume with its source ("typed in", "from
+    screenshot"), pickup to first stop "+N", cargo, a stop meter. A click
+    opens all of today's detail. "Compact | Full" is remembered
+    (`cargo.density`). Done contracts are one-line rows. The "Type in
+    SCU" button no longer wraps onto its own row.
+  - **Colour with meaning (Neo: "the same drab color").** Cards stay
+    neutral; colour only on the status shape, column title and stop
+    meter, always with a shape or words: Accepted grey, Carrying blue,
+    Partly delivered teal, Done green and dimmed, amber only for "needs
+    you", a new violet (`theme::SHOT`) for anything read from a
+    screenshot. No side stripes, fills or glows (Neo's choice).
+  - **Screenshots matched together.** All drafts are matched at once: a
+    screenshot that pins one contract takes it out of the others'
+    choices; one place name means one position; a contract already
+    filled from a different screenshot is not offered again. Two truly
+    identical contracts can both be filled from one pair of identical
+    screenshots. When a draft still fits several contracts, those Plan
+    cards are marked "Could be this one" with "Use for this contract".
+  - **Offer screenshots.** A screenshot of the offer, taken before
+    accepting, now counts: it fits only the first contract accepted
+    within 2 minutes after it (5 s slack for the file time, inferred).
+  - **Picture of the contract.** At a fill, the contract panel is cut
+    out of the screenshot using where the reader found the words OFFERS,
+    ABANDON and TRACK/UNTRACK, scaled to at most 1600 px wide and kept
+    as `cargo/shots/<contract>.jpg` in the data folder (never the repo).
+    When unsure where the panel is, no picture is kept rather than one
+    with chat or server names in it. A picture of a contract no longer
+    on the board is deleted when the app opens. Board version 7.
+  - **Not built (Neo's call later).** Copying pictures to a folder Neo
+    chooses (offered; moving his originals was advised against, the
+    folder belongs to his capture app), watching the folder, a general
+    Contracts tab.
+  - Proof: `cargo test -p gc-cargo`: 87 unit and 32 screen tests pass,
+    clippy and fmt clean (verified on Neo's PC). The cut-out on the word
+    positions of a real 5120x1440 screenshot gives the panel found by
+    hand (tested). Not verified: the Windows word boxes on a real
+    screenshot, the offer screen's layout (a guess: if wrong, no
+    picture), 2560x1440 screens, and how the new cards look on screen.
+
 - **2026-12-17 Cargo: contract details from screenshots, first slice
   (H5).** Neo's yes after a trial on his own screenshot folder, with his
   conditions: no duplicated contracts, no way to add a contract from a
