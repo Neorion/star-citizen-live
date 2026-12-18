@@ -481,13 +481,14 @@ contract screens. Read-only, and nothing from them goes in the repo.
 
 Neo agreed the design 2026-12-18; steps 1 to 4 built while he was away
 (details and proof in DECISIONS). Code: `gc-cargo` `src/ships.rs`,
-`src/layouts.rs`, `src/strip.rs`, `src/ui/ship.rs`, `src/ui/strip.rs`.
+`src/layouts.rs`, `src/strip.rs`, `src/loadplan.rs`, `src/ui/ship.rs`,
+`src/ui/strip.rs`, `src/ui/hold3d.rs`, `src/ui/load.rs`.
 
 | Step | State |
 |---|---|
 | 1. Ships and grids | **Built 2026-12-18.** Ship from the live log, "I'm crewing a" picker (one game launch), hold size filled from the ship with its source (never over a typed one), wiki data fetched online and kept in `cargo/ships.json` (no built-in copy: no redistribution grant), built-in hold sizes, our layouts for Asgard, MOTH, Railen, Hermes, Hull B ("not checked in game"), layout correction saved in `cargo/layouts.json` |
 | 2. Route strip | **Built 2026-12-18.** Fly view, "Route order": stops in order with pickups and drops, hold bar between stops, areas framed together, drag or Earlier/Later to reorder (saved as `cargo.stopOrder`), drop-before-pickup flagged (`src/strip.rs`, `src/ui/strip.rs`) |
-| 3. Load planner in 3D | Not started |
+| 3. Load planner in 3D | **Built 2026-12-18.** New "Load plan" view: grids in 3D, last drop deepest, stacks on full footprints, largest-box limit, one-box gap per contract with tight-load switches, "Does not fit … leave …", colours by commodity group, contract letters and a key with where each sits, drag to turn or move a box; plan kept in `cargo/loadplan.json` |
 | 4. Live link | Not started |
 | 5. Learned travel times | Built 2026-12-18 by another session: crate `gc-travel` (see its DECISIONS entry) |
 
@@ -497,6 +498,9 @@ Open questions for Neo (record answers in DECISIONS):
   wiki. Fine as facts, or drop them and rely on the online fetch only?
 - **L2.** Check our five layouts in game, Railen and Hull B first (rough
   guesses), and the largest box per grid where Erec and the wiki disagree.
+- **L3.** The load plan packs from the deep end, so with a light load even
+  the first drop sits far from the ramp. Keep that (room for later
+  pickups), or pack the whole load against the ramp?
 
 ### Feature candidates (research 2026-12-12, not requested yet)
 

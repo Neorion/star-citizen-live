@@ -4,6 +4,39 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Cargo load planner, step 3: load plan in 3D** (agent's
+  shape, for Neo to review). A new Cargo view, "Load plan", shows the route
+  strip, then the ship's grids in 3D with a suggested place for every open
+  drop-off whose amount is known. Rules: the last drop-off goes deepest
+  (away from the ramp or door), the first nearest it; a box stacks only on a
+  full footprint below; no box is bigger than the grid's largest box; a
+  one-box gap is kept around each contract's load unless "Tight load" is on
+  for that contract or for the whole ship. A box that does not fit is split
+  into smaller boxes and tried again; what still does not fit is reported
+  ("Does not fit: N SCU has no room. Leave <contract> (N SCU) for a second
+  trip."), first-drop contracts named first. Bow, stern, port, starboard, up
+  and the ramp, door or "loaded from outside" are always marked; an unknown
+  ramp shows "BOW? (unknown)". Colours group commodities (metals, gases,
+  food, medical, minerals, chemicals, waste, other) and skip violet (the
+  screenshot colour) and amber (the "needs you" colour); contracts are
+  letters A, B, C in the view and a key with where each one sits ("Grid 1,
+  by the ramp (rear), port side"). Drag empty space to turn the view, the
+  wheel to zoom, a box to move it; a moved box stays put. The plan is kept
+  in `cargo/loadplan.json` on this PC (mission ids and grid positions, no
+  names), so delivering one contract clears only its own boxes.
+  **Change from the brief:** the brief said a glow paint callback; the
+  view is drawn with egui's own shapes after a small 3D projection done on
+  the processor (hold sizes are tens of boxes, so this is cheap). That
+  keeps it working on every renderer and lets the screen tests see it; the
+  marks are also given to screen readers in words. Code: `src/loadplan.rs`
+  (planner, 10 unit tests), `src/ui/hold3d.rs` (projection and drawing,
+  3 tests), `src/ui/load.rs` (the view). Proof: 3 egui_kittest tests
+  (fits and says where, does not fit and says what to leave, no ship).
+  **Not verified:** on screen in the real app (needs a CI build), the feel
+  of turning and dragging, and any layout against the game. The plan
+  assumes every open cargo is aboard at once and packs from the deep end,
+  so in a mostly empty hold even the first drop sits deep (see L3).
+
 - **2026-12-18 Cargo load planner, step 2: route strip** (agent's shape,
   for Neo to review). At the top of the Fly view, "Route order": each open
   place left to right with what to pick up and drop there, a small hold bar

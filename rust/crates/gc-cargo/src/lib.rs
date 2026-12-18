@@ -34,6 +34,7 @@ mod card;
 pub mod contracts;
 pub mod known;
 pub mod layouts;
+pub mod loadplan;
 pub mod location;
 pub mod parse;
 pub mod places;

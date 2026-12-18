@@ -234,3 +234,69 @@ fn the_strip_warns_when_the_hold_is_too_small() {
     assert!(has(&h, "more than the 10 SCU it holds"), "{:?}", labels(&h));
     assert!(has(&h, "over the hold"));
 }
+
+fn load_prefs() -> Prefs {
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_VIEW, serde_json::json!("load"));
+    prefs
+}
+
+#[test]
+fn the_load_plan_fits_both_contracts_and_says_where_each_sits() {
+    let mut h = harness(
+        CargoScreen::new(board_with_ship("ANVL_Asgard")),
+        load_prefs(),
+    );
+    let all = labels(&h);
+    assert!(has(&h, "Load plan"), "{all:?}");
+    assert!(has(&h, "Everything fits: 23 SCU"), "{all:?}");
+    assert!(has(&h, "7 SCU Iron"), "{all:?}");
+    assert!(has(&h, "16 SCU Hydrogen"));
+    assert!(has(&h, "Grid 1"), "{all:?}");
+    assert!(has(&h, "Tight load A"));
+    assert!(has(&h, "Tight load B"));
+    assert!(has(&h, "Colours by cargo type:"));
+    // The ship's ends and sides are always marked.
+    for m in ["BOW", "STERN", "PORT", "STARBOARD", "RAMP"] {
+        assert!(has(&h, m), "{m} missing: {all:?}");
+    }
+    h.get_by_label("Tight load (whole ship)").click();
+    h.run();
+    assert!(has(&h, "Everything fits"));
+}
+
+#[test]
+fn a_load_that_does_not_fit_says_what_to_leave() {
+    let b = board_with_ship("ANVL_Asgard");
+    b.set_layout(
+        "ANVL_Asgard",
+        Some(gc_cargo::layouts::Layout {
+            ramp: gc_cargo::layouts::Ramp::Stern,
+            grids: vec![gc_cargo::layouts::Place {
+                w: 2,
+                l: 4,
+                h: 1,
+                x: 0,
+                y: 0,
+                z: 0,
+                max_box: 8,
+                note: String::new(),
+            }],
+            note: String::new(),
+            by_you: true,
+        }),
+    );
+    let h = harness(CargoScreen::new(b), load_prefs());
+    let all = labels(&h);
+    assert!(has(&h, "! Does not fit"), "{all:?}");
+    assert!(has(&h, "for a second trip"), "{all:?}");
+    assert!(has(&h, "no room"), "{all:?}");
+}
+
+#[test]
+fn the_load_plan_without_a_ship_says_how_to_get_one() {
+    let b = CargoHandle::in_memory();
+    b.apply_lines(&contracts());
+    let h = harness(CargoScreen::new(b), load_prefs());
+    assert!(has(&h, "Pick your ship first"), "{:?}", labels(&h));
+}
