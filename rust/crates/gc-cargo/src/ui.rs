@@ -76,6 +76,7 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod ship;
+mod strip;
 mod zoom;
 
 /// Preference: the ship's hold size in SCU (0 or missing: not set).
@@ -149,6 +150,10 @@ pub struct CargoScreen {
     fetch: ship::Fetch,
     /// The ship layout being corrected.
     layout_edit: Option<ship::LayoutEdit>,
+    /// The route strip, in [`Self::stop_order`] where the player set one.
+    strip: crate::strip::Strip,
+    /// The player's stop order (place labels; empty: suggested).
+    stop_order: Vec<String>,
     route: Route,
     cards: Vec<Card>,
     stops: Vec<Stop>,
@@ -485,6 +490,8 @@ impl CargoScreen {
             ship: None,
             fetch: ship::Fetch::default(),
             layout_edit: None,
+            strip: crate::strip::Strip::default(),
+            stop_order: Vec::new(),
             route: Route::default(),
             cards: Vec::new(),
             stops: Vec::new(),
@@ -1082,6 +1089,11 @@ impl CargoScreen {
                 Some("full") => Density::Full,
                 _ => Density::Compact,
             };
+            self.stop_order = cx
+                .prefs
+                .get(crate::strip::PREF_ORDER)
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
             self.view = match cx.prefs.str(PREF_VIEW) {
                 Some("plan") => View::Plan,
                 Some("places") => View::Places,
@@ -1115,6 +1127,7 @@ impl CargoScreen {
             self.undo = self.h.undo_label();
             self.places = location::by_place(&board, &book);
             self.stop_labels = location::stop_labels(&self.places);
+            self.strip = crate::strip::build(&self.places, &self.stop_order);
             self.shot_stops = location::shot_stops(&self.places);
             self.any_shot = any_shot(&self.cards, &self.places);
             self.names_learned = book.named();
@@ -3415,14 +3428,33 @@ impl Screen for CargoScreen {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let draft = self.drafts_panel(ui);
+                // The route strip leads the Fly view (Plan and By location
+                // keep their room for cards and places).
+                let ask = if self.view == View::Fly {
+                    let a = self.strip_panel(ui);
+                    ui.add_space(8.0);
+                    a
+                } else {
+                    None
+                };
                 let view = match self.view {
                     View::Fly => self.fly(ui),
                     View::Plan => self.plan(ui),
                     View::Places => self.by_location(ui),
                 };
-                draft.or(view)
+                (draft.or(view), ask)
             })
             .inner;
+        let (click, ask) = click;
+        if let Some(a) = ask {
+            self.stop_order = match a {
+                strip::StripAsk::Order(o) => o,
+                strip::StripAsk::Reset => Vec::new(),
+            };
+            cx.prefs
+                .set(crate::strip::PREF_ORDER, json!(self.stop_order));
+            self.strip = crate::strip::build(&self.places, &self.stop_order);
+        }
         if let Some(c) = click {
             self.apply(c, cx);
         }

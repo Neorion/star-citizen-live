@@ -2,7 +2,7 @@
 //! load planner of the Cargo tab. Placeholder ids.
 
 use egui::vec2;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use gc_cargo::{ships, CargoHandle, CargoScreen, PREF_SHIP_SCU, PREF_SHOT_WATCH, PREF_VIEW};
 use gc_model::ParsedLine;
@@ -181,4 +181,56 @@ fn with_no_ship_line_it_says_how_the_ship_is_found() {
     let h = harness(CargoScreen::new(b), prefs);
     assert!(has(&h, "Ship: not known yet"));
     assert!(has(&h, "I'm crewing a:"));
+}
+
+fn labels(h: &Harness<'static, St>) -> Vec<String> {
+    h.query_all_by_label_contains("")
+        .filter_map(|n| n.accesskit_node().label().or(n.accesskit_node().value()))
+        .collect()
+}
+
+#[test]
+fn the_route_strip_lists_stops_with_the_hold_between_and_reorders() {
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_VIEW, serde_json::json!("fly"));
+    let mut h = harness(CargoScreen::new(board_with_ship("ANVL_Asgard")), prefs);
+    let all = labels(&h);
+    assert!(has(&h, "Route order"), "{all:?}");
+    assert!(has(&h, "Suggested order"));
+    let first = all
+        .iter()
+        .position(|l| l.starts_with("1. "))
+        .map(|i| all[i].clone())
+        .expect("a first stop");
+    assert!(has(&h, "Drop 7 SCU Iron"), "{all:?}");
+    assert!(has(&h, "Drop 16 SCU Hydrogen"));
+    assert!(has(&h, "/ 180"));
+    // Later moves the first stop to second; the order is remembered.
+    h.query_all_by_label("Later").next().unwrap().click();
+    h.run();
+    assert!(has(&h, "Your order"), "{:?}", labels(&h));
+    let name = first.trim_start_matches("1. ").to_string();
+    assert!(has(&h, &format!("2. {name}")), "{:?}", labels(&h));
+    let saved = h
+        .state()
+        .env
+        .prefs
+        .get(gc_cargo::strip::PREF_ORDER)
+        .cloned()
+        .unwrap();
+    assert_eq!(saved[1], serde_json::json!(name));
+    h.get_by_label("Back to the suggested order").click();
+    h.run();
+    assert!(has(&h, &format!("1. {name}")));
+    assert!(has(&h, "Suggested order"));
+}
+
+#[test]
+fn the_strip_warns_when_the_hold_is_too_small() {
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_VIEW, serde_json::json!("fly"));
+    prefs.set(PREF_SHIP_SCU, serde_json::json!(10));
+    let h = harness(CargoScreen::new(board_with_ship("ANVL_Asgard")), prefs);
+    assert!(has(&h, "more than the 10 SCU it holds"), "{:?}", labels(&h));
+    assert!(has(&h, "over the hold"));
 }

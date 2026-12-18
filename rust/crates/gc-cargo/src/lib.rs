@@ -41,6 +41,7 @@ pub mod reader;
 pub mod route;
 pub mod ships;
 pub mod shot;
+pub mod strip;
 mod ui;
 
 pub use board::{Board, Manual, Mission, Source};

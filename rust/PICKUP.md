@@ -481,12 +481,12 @@ contract screens. Read-only, and nothing from them goes in the repo.
 
 Neo agreed the design 2026-12-18; steps 1 to 4 built while he was away
 (details and proof in DECISIONS). Code: `gc-cargo` `src/ships.rs`,
-`src/layouts.rs`, `src/ui/ship.rs`.
+`src/layouts.rs`, `src/strip.rs`, `src/ui/ship.rs`, `src/ui/strip.rs`.
 
 | Step | State |
 |---|---|
 | 1. Ships and grids | **Built 2026-12-18.** Ship from the live log, "I'm crewing a" picker (one game launch), hold size filled from the ship with its source (never over a typed one), wiki data fetched online and kept in `cargo/ships.json` (no built-in copy: no redistribution grant), built-in hold sizes, our layouts for Asgard, MOTH, Railen, Hermes, Hull B ("not checked in game"), layout correction saved in `cargo/layouts.json` |
-| 2. Route strip | Not started |
+| 2. Route strip | **Built 2026-12-18.** Fly view, "Route order": stops in order with pickups and drops, hold bar between stops, areas framed together, drag or Earlier/Later to reorder (saved as `cargo.stopOrder`), drop-before-pickup flagged (`src/strip.rs`, `src/ui/strip.rs`) |
 | 3. Load planner in 3D | Not started |
 | 4. Live link | Not started |
 | 5. Learned travel times | Built 2026-12-18 by another session: crate `gc-travel` (see its DECISIONS entry) |

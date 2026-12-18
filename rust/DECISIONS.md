@@ -4,6 +4,30 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Cargo load planner, step 2: route strip** (agent's shape,
+  for Neo to review). At the top of the Fly view, "Route order": each open
+  place left to right with what to pick up and drop there, a small hold bar
+  after each stop ("16 / 180", amber and "over the hold" past the hold
+  size, "+N unknown" for amounts not known), and stops in one area (planet
+  or moon) framed together under its name. "Aboard" first: cargo of
+  contracts with no open pickup.
+  - **Order.** Suggested: one area at a time in the board's planet order,
+    and within that a place whose drop-offs' pickups are all done or
+    earlier comes first. No distances (step 5 learns travel times; they do
+    not feed the order yet). Neo's own order: drag a stop's card onto
+    another, or Earlier and Later; saved in the preference
+    `cargo.stopOrder` (place labels), "Back to the suggested order". A
+    drop-off placed before its pickup is flagged "! Drops X before its
+    pickup". The strip's order is the drop order the load plan will use.
+  - **Where.** Fly view only: on Plan and By location it took the room
+    three older screen tests need for their cards (agent's choice).
+  - The Earlier and Later buttons sit outside the drag handle: inside it,
+    egui's drag area took the press (found by a screen test).
+  - Proof: 3 new unit and 2 new screen tests; `cargo test -p gc-cargo`
+    passes, clippy and fmt clean (verified on Neo's PC). Dragging itself is
+    not tested (the screen tests press Earlier and Later); not seen in the
+    running app.
+
 - **2026-12-18 Cargo load planner, step 1: ships and grids** (design:
   `docs/cargo-load-planner.md`). Built while Neo was away, so the shape is
   the agent's for him to review.
