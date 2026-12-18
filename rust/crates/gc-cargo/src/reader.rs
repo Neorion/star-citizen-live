@@ -162,6 +162,10 @@ fn is_word(w: &Word, what: &str) -> bool {
     w.text.trim_matches(|c: char| !c.is_alphanumeric()) == what
 }
 
+/// How far past the end of the SHARE button the Track button ends, in
+/// text heights: used when the reader missed the word TRACK.
+const SHARE_TO_TRACK: f32 = 8.5;
+
 /// Where the contract panel is on a screenshot, from the words the game
 /// draws on it: the tab row (OFFERS, ACCEPTED, ...) at the top, the
 /// buttons (ABANDON, SHARE, TRACK or UNTRACK) at the bottom. A screenshot
@@ -230,8 +234,12 @@ pub fn panel_rect(page: &Page) -> Option<Rect> {
     };
     let right = match (right_of(&["TRACK", "UNTRACK"]), abandon) {
         (Some(r), _) => r,
-        // An accepted contract always has the button: something is off.
-        (None, Some(_)) => return None,
+        // An accepted contract always has the Track button, but the Windows
+        // reader sometimes drops that one word. Its right edge sits about
+        // 8.5 text heights past the end of SHARE (measured on Neo's 5120 px
+        // screenshots, 2026-12-18); the checks below still bound the crop.
+        // With neither button read, something is off.
+        (None, Some(_)) => right_of(&["SHARE"])? + SHARE_TO_TRACK * h,
         (None, None) => right_of(&["ACCEPT", "OFFER", "SHARE"])?,
     };
     let left = row

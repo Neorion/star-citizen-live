@@ -4,6 +4,19 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Cargo: estimate the panel's edge when TRACK is missed.** Neo's
+  words: "yes add the share button fallback." When the Windows reader drops
+  the word TRACK but reads SHARE beside Abandon, the panel's right edge is
+  taken as 8.5 text heights past the end of SHARE (measured on his 5120 px
+  screenshots). Every other check (height, shape, objectives inside) still
+  applies; with neither button read there is still no picture. Risk: an
+  UNTRACK button is wider, so the crop may end a few pixels short.
+  - Proof: the panel test now expects the estimated edge and no picture
+    without SHARE; `cargo test -p gc-cargo` 125 unit, 56 + 6 screen tests
+    pass (two runs), clippy and fmt clean. Read-only run on Neo's newest
+    screenshots: 13 of 13 contracts now have a panel (was 12), and the
+    148 SCU one shows the whole panel with no chat (verified by eye).
+
 - **2026-12-18 Cargo: zoom in the enlarged screenshot.** Neo's words: "we
   need a zoom function for the whole screen screenshot, its really small"
   (his screenshots are 5120x1440). The enlarged view now uses about 95% of

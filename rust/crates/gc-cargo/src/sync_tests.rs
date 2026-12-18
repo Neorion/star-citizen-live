@@ -2307,7 +2307,15 @@ fn the_contract_panel_is_found_from_its_own_words() {
         reader::panel_rect(&without(&["ACCEPTED", "HISTORY", "BEACONS"])),
         None
     );
-    assert_eq!(reader::panel_rect(&without(&["TRACK"])), None);
+    // The reader sometimes drops the word TRACK: the right edge is then
+    // estimated from SHARE, a few pixels short of the real one (3704).
+    let rect = reader::panel_rect(&without(&["TRACK"])).unwrap();
+    assert_eq!(
+        (rect.x, rect.x + rect.w, rect.y, rect.h),
+        (2118, 3693, 112, 1080)
+    );
+    // Neither button read beside Abandon: no picture.
+    assert_eq!(reader::panel_rect(&without(&["TRACK", "SHARE"])), None);
     assert_eq!(reader::panel_rect(&without(&["OBJECTIVES"])), None);
     assert_eq!(
         reader::panel_rect(&without(&["ABANDON", "SHARE", "TRACK"])),
