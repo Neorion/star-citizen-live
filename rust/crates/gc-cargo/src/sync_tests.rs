@@ -1354,7 +1354,7 @@ fn a_typed_in_amount_is_kept_apart_and_the_log_replaces_it() {
     // It is saved with the board.
     drop(h);
     let h = CargoHandle::open(dir.path());
-    assert_eq!(h.board().version, 7);
+    assert_eq!(h.board().version, 8);
     assert_eq!(h.board().missions[M1].parcels[&k0].scu_typed, Some(75));
     // Undo and clear.
     assert!(h.set_scu(M1, &k0, Some(80)));
@@ -2411,6 +2411,24 @@ fn the_panel_is_cut_out_in_memory_without_writing_a_file() {
 }
 
 #[test]
+fn the_whole_screenshot_is_scaled_down_when_wide() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = dir.path().join("small.png");
+    picture(&small, 300, 200, Rect::default());
+    let out = reader::whole_image(&small).unwrap();
+    assert_eq!((out.width(), out.height()), (300, 200));
+    let wide = dir.path().join("wide.png");
+    picture(&wide, 5120, 1440, Rect::default());
+    let out = reader::whole_image(&wide).unwrap();
+    assert_eq!((out.width(), out.height()), (reader::WHOLE_MAX_WIDTH, 720));
+    // Not a picture, or no file: an error.
+    let bad = dir.path().join("bad.png");
+    std::fs::write(&bad, b"x").unwrap();
+    assert!(reader::whole_image(&bad).is_err());
+    assert!(reader::whole_image(&dir.path().join("none.png")).is_err());
+}
+
+#[test]
 fn a_fill_keeps_a_picture_of_the_contract_panel() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("cargo");
@@ -2489,9 +2507,63 @@ fn a_version_6_file_still_loads() {
     let h = CargoHandle::open(dir.path());
     assert_eq!(h.last_error(), None);
     let b = h.board();
-    assert_eq!(b.version, 7);
+    assert_eq!(b.version, 8);
     let m = &b.missions[M1];
     assert_eq!((m.shot_image.as_deref(), m.shot_loose.len()), (None, 1));
     assert_eq!(m.parcels[&k].amount(), Some((75, AmountFrom::Shot)));
     assert_eq!(h.shot_image_path(M1), None);
+}
+
+#[test]
+fn a_fill_keeps_where_its_screenshot_is_and_saves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("cargo");
+    let h = CargoHandle::open(&data);
+    h.apply_lines(&two_contracts());
+    // A screenshot whose panel was found: its file is the source.
+    let mut one = shot_of(&[(60, CHECKMATE)]);
+    let with_panel = dir.path().join("with-panel.png");
+    one.panel = Some(Panel {
+        file: with_panel.clone(),
+        rect: Rect::default(),
+    });
+    one.newest = Some(with_panel.clone());
+    assert_eq!(h.shot_source(M2), None);
+    assert!(h.fill_from_shot(M2, &one));
+    assert_eq!(h.shot_source(M2), Some(with_panel.clone()));
+    // Undo takes it off again.
+    assert_eq!(h.undo(), Some("screenshot fill"));
+    assert_eq!(h.shot_source(M2), None);
+    assert!(h.fill_from_shot(M2, &one));
+    // One with no panel: the newest screenshot of it is the source.
+    let mut two = shot_of(&[(75, CHECKMATE), (40, STARLIGHT)]);
+    let no_panel = dir.path().join("no-panel.png");
+    two.newest = Some(no_panel.clone());
+    assert!(h.fill_from_shot(M1, &two));
+    assert_eq!(h.shot_source(M1), Some(no_panel.clone()));
+    drop(h);
+    // Saved with the board and read back.
+    let again = CargoHandle::open(&data);
+    assert_eq!(again.board().version, 8);
+    assert_eq!(again.shot_source(M2), Some(with_panel));
+    assert_eq!(again.shot_source(M1), Some(no_panel));
+}
+
+#[test]
+fn a_version_7_file_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let k = key(G1);
+    let v7 = format!(
+        r#"{{"version":7,"session":1,"sessionKey":"{T0}","missions":{{"{M1}":{{"missionId":"{M1}","session":1,"stopsKnown":true,"shotImage":"{M1}.jpg","parcels":{{"{k}":{{"dropKey":"{k}","commodity":"Waste","scuTyped":75,"scuShot":true,"shot":true}}}}}}}},"stations":{{}}}}"#
+    );
+    std::fs::write(dir.path().join(crate::FILE_NAME), v7).unwrap();
+    let h = CargoHandle::open(dir.path());
+    assert_eq!(h.last_error(), None);
+    let b = h.board();
+    assert_eq!(b.version, 8);
+    let m = &b.missions[M1];
+    assert_eq!(m.shot_image.as_deref(), Some(format!("{M1}.jpg").as_str()));
+    assert_eq!(m.shot_source, None);
+    assert_eq!(m.parcels[&k].amount(), Some((75, AmountFrom::Shot)));
+    assert_eq!(h.shot_source(M1), None);
 }

@@ -636,6 +636,12 @@ impl CargoHandle {
             if !shot::fill(m, &mut st.book, &fit, s) {
                 return false;
             }
+            m.shot_source = s
+                .panel
+                .as_ref()
+                .map(|p| &p.file)
+                .or(s.newest.as_ref())
+                .map(|p| p.to_string_lossy().into_owned());
             st.push(Edit::Shot {
                 was: Box::new(was),
                 book: Box::new(book),
@@ -679,6 +685,18 @@ impl CargoHandle {
         }
         let path = st.file.as_deref()?.parent()?.join(SHOTS_FOLDER).join(name);
         path.is_file().then_some(path)
+    }
+
+    /// The screenshot contract `id` was filled in from, when it was. The
+    /// file may have gone since: check before reading it.
+    pub fn shot_source(&self, id: &str) -> Option<PathBuf> {
+        let st = self.lock();
+        let m = st
+            .board
+            .missions
+            .get(id)
+            .or_else(|| st.board.removed.get(id))?;
+        m.shot_source.as_deref().map(PathBuf::from)
     }
 
     /// The screenshots already dealt with.

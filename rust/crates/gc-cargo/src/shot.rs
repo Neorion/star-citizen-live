@@ -94,6 +94,9 @@ pub struct Shot {
     /// The newest screenshot of it whose contract panel could be found,
     /// for the picture kept with the contract.
     pub panel: Option<Panel>,
+    /// The newest screenshot of it, panel found or not: the whole
+    /// screenshot can be shown on request. Kept in memory only.
+    pub newest: Option<PathBuf>,
 }
 
 /// What a screenshot's text turned out to be.
@@ -286,6 +289,9 @@ pub fn merge(shots: Vec<Shot>) -> Vec<Shot> {
                 };
                 if s.panel.is_some() && (newer || o.panel.is_none()) {
                     o.panel = s.panel;
+                }
+                if s.newest.is_some() && (newer || o.newest.is_none()) {
+                    o.newest = s.newest;
                 }
                 o.taken_ms = match (o.taken_ms, s.taken_ms) {
                     (Some(a), Some(b)) => Some(a.max(b)),

@@ -4,6 +4,24 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Cargo: show the whole screenshot.** Neo's words: "build the
+  screenshot enlarge button". In the enlarged contract picture (drafts and
+  filled cards), "Show the whole screenshot" shows the original screen
+  fitted to the window and "Show the contract panel" goes back; a draft
+  with no found panel offers it beside its note. Shown inside the app, not
+  in another program (no new library, nothing launched). Decoded on a
+  helper thread, scaled to at most 2560 px wide, one held at a time and
+  dropped on close. Greyed out when the file has gone, or for contracts
+  filled before this change.
+  - **Privacy.** The whole screenshot can show chat and other players'
+    names: shown only on this PC on request, never stored or copied. A
+    filled contract now keeps the full path of its source screenshot
+    (`Mission.shot_source`) in the board file in the app's data folder;
+    that path never goes in the repo. Board version 8.
+  - Proof: 3 new unit and 3 new screen tests; `cargo test -p gc-cargo`
+    107 unit, 47 + 6 screen tests pass (five runs), clippy and fmt clean
+    (verified on Neo's PC). Not seen on a real screenshot.
+
 - **2026-12-18 Cargo: see the screenshot while matching it by hand.** From
   Neo's Red Wind test, his words: "I think we need the ability to see the
   cropped screenshot when manually tying contracts to screenshots." Until now

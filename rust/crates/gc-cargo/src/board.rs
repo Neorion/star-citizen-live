@@ -255,6 +255,11 @@ pub struct Mission {
     /// cut from the screenshot it was filled in from. The picture is in
     /// the `shots` folder beside the saved board.
     pub shot_image: Option<String>,
+    /// Full path of the screenshot this contract was filled in from, so
+    /// the whole screenshot can be shown on request. Saved only with the
+    /// board in the local data folder; the screenshot itself is never
+    /// copied.
+    pub shot_source: Option<String>,
 }
 
 impl Mission {
@@ -395,9 +400,10 @@ pub struct Board {
 /// contract name, cargo and stops from marker lines, and pickups; version 5
 /// adds each stop's marker position and the amount typed in by the player;
 /// version 6 adds amounts and loose stops from contract screenshots;
-/// version 7 adds the name of the picture of the contract's panel.
+/// version 7 adds the name of the picture of the contract's panel;
+/// version 8 adds the path of the screenshot a contract was filled from.
 /// Older files load with defaults (a Resync fills in the positions).
-pub const BOARD_VERSION: u32 = 7;
+pub const BOARD_VERSION: u32 = 8;
 
 pub(crate) fn later(a: &mut Option<String>, t: Option<&str>) {
     if let Some(t) = t {

@@ -43,6 +43,10 @@
 //! [`DRAFT_PICTURES`] at a time): beside its buttons in the drafts panel
 //! and on every card marked "Could be this one".
 //!
+//! When the cut is not enough, or no contract panel was found, "Show the
+//! whole screenshot" shows the whole original screenshot in the same
+//! enlarged view, on this PC only (see [`Whole`]).
+//!
 //! Keeping in step: a banner when the live log goes quiet with contracts
 //! open, a "check in game" tag on cards silent for 30 minutes (log time),
 //! and Resync, which re-reads the logs (`Action::Replay("cargo")`) to close
@@ -191,6 +195,37 @@ pub struct CargoScreen {
     cut_rx: Option<mpsc::Receiver<(u64, Result<image::RgbaImage, String>)>>,
     /// The draft whose picture is shown large.
     viewing_draft: Option<u64>,
+    /// The whole screenshot shown large instead of the contract panel.
+    whole: Option<Whole>,
+}
+
+/// The whole original screenshot, shown large on request in place of the
+/// cut contract panel.
+///
+/// Privacy: the whole screenshot can show chat and other players' names.
+/// It is shown only on this PC, only when the player asks, and never
+/// stored or copied by the app. Only the one being viewed is held, and it
+/// is let go when the enlarged view closes or goes back to the panel.
+struct Whole {
+    file: PathBuf,
+    state: WholeState,
+}
+
+enum WholeState {
+    /// Asked for: loading starts at the next draw.
+    Wanted,
+    /// Being read and scaled on a helper thread.
+    Loading(mpsc::Receiver<Result<image::RgbaImage, String>>),
+    Ready(egui::TextureHandle),
+    /// Why it could not be shown.
+    Failed(String),
+}
+
+/// What the player pressed in the enlarged view.
+enum ViewPress {
+    Close,
+    Whole,
+    Panel,
 }
 
 /// A contract found on screenshots and where it fits on the board.
@@ -385,6 +420,8 @@ enum Click {
     ShowDraft(usize),
     /// Show the picture of the draft with this id large.
     ViewDraft(u64),
+    /// Show the whole screenshot of the draft with this id large.
+    WholeDraft(u64),
 }
 
 impl CargoScreen {
@@ -429,6 +466,7 @@ impl CargoScreen {
             viewing: None,
             cut_rx: None,
             viewing_draft: None,
+            whole: None,
         }
     }
 
@@ -456,6 +494,13 @@ impl CargoScreen {
     /// True while pictures of the drafts' contract panels are being cut.
     pub fn cutting_pictures(&self) -> bool {
         self.cut_rx.is_some()
+    }
+
+    /// True while a whole screenshot asked for is being loaded.
+    pub fn loading_screenshot(&self) -> bool {
+        self.whole
+            .as_ref()
+            .is_some_and(|w| matches!(w.state, WholeState::Wanted | WholeState::Loading(_)))
     }
 
     /// Looks at the folder for new screenshots at most this often
@@ -887,7 +932,16 @@ impl CargoScreen {
                             .color(theme::SHOT),
                         );
                     }
-                    draft_picture_note(ui, &d.picture, self.cut_rx.is_some());
+                    if matches!(d.picture, DraftPicture::NoPanel) {
+                        ui.horizontal_wrapped(|ui| {
+                            draft_picture_note(ui, &d.picture, self.cut_rx.is_some());
+                            if whole_button(ui, draft_source(&d.shot).as_deref()) {
+                                click = Some(Click::WholeDraft(d.id));
+                            }
+                        });
+                    } else {
+                        draft_picture_note(ui, &d.picture, self.cut_rx.is_some());
+                    }
                     ui.horizontal_wrapped(|ui| {
                         if draft_thumbnail(ui, &d.picture) {
                             click = Some(Click::ViewDraft(d.id));
@@ -1036,55 +1090,156 @@ impl CargoScreen {
     }
 
     /// The picture of contract `id`, or of a draft, shown large, fitted to
-    /// the window. "Close", Escape or a click beside it closes it.
+    /// the window. "Close", Escape or a click beside it closes it. "Show
+    /// the whole screenshot" swaps in the whole original screenshot
+    /// ([`Whole`]), and "Show the contract panel" goes back.
     fn picture_view(&mut self, ctx: &egui::Context) {
-        let shown = if let Some(id) = &self.viewing {
-            self.textures
+        // The cut picture (and its label), the title, and the screenshot
+        // it came from.
+        type Crop = Option<(egui::TextureHandle, &'static str)>;
+        let shown: Option<(String, Crop, Option<PathBuf>)> = if let Some(id) = &self.viewing {
+            let crop = self
+                .textures
                 .get(id)
                 .and_then(|l| l.texture.clone())
-                .map(|t| (t, self.contract_label(id), "Contract screen, enlarged"))
+                .map(|t| (t, "Contract screen, enlarged"));
+            Some((self.contract_label(id), crop, self.h.shot_source(id)))
         } else if let Some(n) = self.viewing_draft {
-            self.drafts
-                .iter()
-                .find(|d| d.id == n)
-                .and_then(|d| match &d.picture {
-                    DraftPicture::Ready(t) => Some((
-                        t.clone(),
-                        format!("From your screenshot: {}", draft_title(&d.shot)),
-                        "Contract screenshot, enlarged",
-                    )),
+            self.drafts.iter().find(|d| d.id == n).map(|d| {
+                let crop = match &d.picture {
+                    DraftPicture::Ready(t) => Some((t.clone(), "Contract screenshot, enlarged")),
                     _ => None,
-                })
+                };
+                (
+                    format!("From your screenshot: {}", draft_title(&d.shot)),
+                    crop,
+                    draft_source(&d.shot),
+                )
+            })
         } else {
+            self.whole = None;
             return;
         };
-        let Some((t, title, label)) = shown else {
-            self.viewing = None;
-            self.viewing_draft = None;
+        let whole_on = self.whole.is_some();
+        let Some((title, crop, source)) = shown.filter(|(_, crop, _)| crop.is_some() || whole_on)
+        else {
+            self.close_view();
             return;
         };
+        self.whole_tick(ctx);
         let screen = ctx.content_rect().size();
+        let whole = self.whole.as_ref().map(|w| &w.state);
         let modal = egui::Modal::new(egui::Id::unique("gc-cargo-picture")).show(ctx, |ui| {
             ui.label(RichText::new(title).strong().color(theme::INK_STRONG));
             ui.add_space(6.0);
             // Room for the frame, the title and the button row.
             let room = vec2(screen.x * 0.92 - 32.0, screen.y * 0.92 - 96.0).max(vec2(1.0, 1.0));
-            let size = t.resolution_vec2();
-            let scale = (room.x / size.x).min(room.y / size.y);
-            let (rect, resp) = ui.allocate_exact_size(size * scale, Sense::hover());
-            ui.painter().image(
-                t.id(),
-                rect,
-                Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
-            );
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
+            match (whole, &crop) {
+                (Some(WholeState::Ready(t)), _) => {
+                    big_picture(ui, t, room, "Whole screenshot, enlarged");
+                }
+                (Some(WholeState::Failed(e)), _) => {
+                    ui.label(format!("Could not open the screenshot: {e}"));
+                }
+                (Some(_), _) => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Loading the screenshot");
+                    });
+                }
+                (None, Some((t, label))) => big_picture(ui, t, room, label),
+                (None, None) => {}
+            }
             ui.add_space(6.0);
-            secondary_button(ui, "Close").clicked()
+            let mut press = None;
+            ui.horizontal(|ui| {
+                if whole.is_some() {
+                    if crop.is_some() && secondary_button(ui, "Show the contract panel").clicked() {
+                        press = Some(ViewPress::Panel);
+                    }
+                } else if whole_button(ui, source.as_deref()) {
+                    press = Some(ViewPress::Whole);
+                }
+                if secondary_button(ui, "Close").clicked() {
+                    press = Some(ViewPress::Close);
+                }
+            });
+            press
         });
-        if modal.inner || modal.should_close() {
-            self.viewing = None;
-            self.viewing_draft = None;
+        let press = if modal.should_close() {
+            Some(ViewPress::Close)
+        } else {
+            modal.inner
+        };
+        match press {
+            Some(ViewPress::Close) => self.close_view(),
+            Some(ViewPress::Whole) => {
+                if let Some(file) = source {
+                    self.whole = Some(Whole {
+                        file,
+                        state: WholeState::Wanted,
+                    });
+                    ctx.request_repaint();
+                }
+            }
+            // The whole screenshot is let go: only the one viewed is held.
+            Some(ViewPress::Panel) => self.whole = None,
+            None => {}
+        }
+    }
+
+    /// Closes the enlarged view and lets go of a whole screenshot.
+    fn close_view(&mut self) {
+        self.viewing = None;
+        self.viewing_draft = None;
+        self.whole = None;
+    }
+
+    /// Starts loading a whole screenshot asked for, on a helper thread
+    /// (a 5120x1440 screenshot takes about a second), and takes it once
+    /// loaded.
+    fn whole_tick(&mut self, ctx: &egui::Context) {
+        let Some(w) = &mut self.whole else {
+            return;
+        };
+        match &w.state {
+            WholeState::Wanted => {
+                let (tx, rx) = mpsc::channel();
+                let file = w.file.clone();
+                let wake = ctx.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("gc-cargo-whole-screenshot".into())
+                    .spawn(move || {
+                        // Closed meanwhile: nothing waits for it.
+                        if tx.send(reader::whole_image(&file)).is_ok() {
+                            wake.request_repaint();
+                        }
+                    });
+                w.state = match spawned {
+                    Ok(_) => WholeState::Loading(rx),
+                    Err(e) => WholeState::Failed(format!("could not start loading it ({e})")),
+                };
+            }
+            WholeState::Loading(rx) => match rx.try_recv() {
+                Ok(img) => {
+                    w.state = match img.and_then(|img| {
+                        let max = ctx.input(|i| i.max_texture_side);
+                        color_image(image::DynamicImage::ImageRgba8(img), max)
+                    }) {
+                        Ok(img) => WholeState::Ready(ctx.load_texture(
+                            "cargo-whole-screenshot",
+                            img,
+                            egui::TextureOptions::LINEAR,
+                        )),
+                        Err(e) => WholeState::Failed(e),
+                    };
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    w.state = WholeState::Failed("loading it stopped".into());
+                }
+            },
+            WholeState::Ready(_) | WholeState::Failed(_) => {}
         }
     }
 
@@ -1092,6 +1247,22 @@ impl CargoScreen {
         let msg = match c {
             Click::ViewDraft(id) => {
                 self.viewing_draft = Some(id);
+                return;
+            }
+            Click::WholeDraft(id) => {
+                let Some(file) = self
+                    .drafts
+                    .iter()
+                    .find(|d| d.id == id)
+                    .and_then(|d| draft_source(&d.shot))
+                else {
+                    return;
+                };
+                self.viewing_draft = Some(id);
+                self.whole = Some(Whole {
+                    file,
+                    state: WholeState::Wanted,
+                });
                 return;
             }
             Click::Delivered(keys) => match self.h.mark_delivered(&keys) {
@@ -2378,6 +2549,51 @@ fn thumbnail(ui: &mut Ui, id: &str, cx: &mut CardCx<'_>) {
     ) {
         *cx.viewing = Some(id.to_string());
     }
+}
+
+/// A picture fitted into `room`, labelled `label` for screen readers.
+fn big_picture(ui: &mut Ui, t: &egui::TextureHandle, room: egui::Vec2, label: &str) {
+    let size = t.resolution_vec2();
+    let scale = (room.x / size.x).min(room.y / size.y);
+    let (rect, resp) = ui.allocate_exact_size(size * scale, Sense::hover());
+    ui.painter().image(
+        t.id(),
+        rect,
+        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
+}
+
+/// The screenshot a draft was read from: the one its panel was found on,
+/// else the newest of its screenshots.
+fn draft_source(shot: &Shot) -> Option<PathBuf> {
+    shot.panel
+        .as_ref()
+        .map(|p| p.file.clone())
+        .or_else(|| shot.newest.clone())
+}
+
+/// "Show the whole screenshot", turned off when the screenshot is not
+/// there. True when clicked.
+fn whole_button(ui: &mut Ui, source: Option<&Path>) -> bool {
+    let there = source.is_some_and(Path::is_file);
+    let b = ui
+        .add_enabled_ui(there, |ui| {
+            secondary_button(ui, "Show the whole screenshot")
+        })
+        .inner;
+    let b = match source {
+        _ if there => b.on_hover_text(
+            "Shows the whole screenshot this was read from, on this PC only. It can show chat \
+             and other players' names.",
+        ),
+        Some(_) => b.on_disabled_hover_text("The original screenshot is no longer in its folder"),
+        None => {
+            b.on_disabled_hover_text("Filled in before the app kept which screenshot it came from")
+        }
+    };
+    b.clicked()
 }
 
 /// "Contract offer from Ruin Station, on 2 screenshot(s)".

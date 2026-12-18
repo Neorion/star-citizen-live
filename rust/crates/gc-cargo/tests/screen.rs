@@ -1,7 +1,7 @@
 //! Headless screen tests (egui_kittest) for the Cargo tab. Placeholder ids.
 
 use egui::vec2;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use gc_cargo::reader::TextReader;
 use gc_cargo::route::Position;
@@ -1233,6 +1233,157 @@ fn a_draft_whose_panel_was_not_found_says_there_is_no_picture() {
     assert_eq!(count(&h, SHOT_THUMB), 0);
     // The candidates are still marked and can be picked.
     assert_eq!(count(&h, "Use for this contract"), 2);
+}
+
+// The whole screenshot, shown large on request.
+
+const WHOLE: &str = "Show the whole screenshot";
+const WHOLE_LARGE: &str = "Whole screenshot, enlarged";
+const BACK_TO_PANEL: &str = "Show the contract panel";
+
+/// Steps until a whole screenshot asked for has loaded (or failed).
+fn wait_whole(h: &mut Harness<'static, St>) {
+    let t0 = std::time::Instant::now();
+    h.run_steps(4);
+    while h.state().screen.loading_screenshot() {
+        assert!(t0.elapsed().as_secs() < 20, "the screenshot never loaded");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.step();
+    }
+    h.run_steps(4);
+}
+
+/// True when the node labelled `label` is turned off.
+fn disabled(h: &Harness<'static, St>, label: &str) -> bool {
+    h.get_by_label(label).accesskit_node().is_disabled()
+}
+
+#[test]
+fn a_drafts_enlarged_picture_can_show_the_whole_screenshot() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let dir = grey_shot();
+    let reader: Arc<dyn TextReader> = Arc::new(PanelReader);
+    let mut h = harness_reading(board, folder_prefs(&dir), Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    // Only the enlarged view offers it when a panel was found.
+    assert_eq!(count(&h, WHOLE), 0);
+    h.get_by_label(SHOT_THUMB).click();
+    h.run();
+    assert!(has(&h, SHOT_LARGE));
+    assert!(!disabled(&h, WHOLE));
+    h.get_by_label(WHOLE).click();
+    wait_whole(&mut h);
+    assert!(has(&h, WHOLE_LARGE));
+    assert!(!has(&h, SHOT_LARGE));
+    assert!(has(&h, "From your screenshot: Contract from Ruin Station"));
+    // The whole 400 x 200 screenshot, not the cut panel.
+    let r = rects(&h, WHOLE_LARGE)[0];
+    assert!((r.width() / r.height() - 2.0).abs() < 0.05, "{r:?}");
+    assert_eq!(count(&h, WHOLE), 0);
+    // Back to the panel.
+    h.get_by_label(BACK_TO_PANEL).click();
+    h.run();
+    assert!(has(&h, SHOT_LARGE));
+    assert!(!has(&h, WHOLE_LARGE));
+    assert!(!h.state().screen.loading_screenshot());
+    // Again, then Escape closes it all.
+    h.get_by_label(WHOLE).click();
+    wait_whole(&mut h);
+    assert!(has(&h, WHOLE_LARGE));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!has(&h, WHOLE_LARGE));
+    assert!(!has(&h, SHOT_LARGE));
+    assert!(has(&h, "Fill in"));
+}
+
+#[test]
+fn a_draft_with_no_panel_offers_the_whole_screenshot() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&look_alikes(5000.0));
+    // A real picture, but the plain fake reader finds no panel on it.
+    let dir = grey_shot();
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    let mut h = harness_reading(board, folder_prefs(&dir), Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert!(has(&h, NO_PANEL));
+    assert_eq!(count(&h, SHOT_THUMB), 0);
+    // Beside the note.
+    let note = rects(&h, NO_PANEL)[0];
+    let button = rects(&h, WHOLE)[0];
+    assert!(next_to(note, button), "{note:?} {button:?}");
+    assert!(!disabled(&h, WHOLE));
+    h.get_by_label(WHOLE).click();
+    wait_whole(&mut h);
+    assert!(has(&h, WHOLE_LARGE));
+    assert!(has(&h, "From your screenshot: Contract from Ruin Station"));
+    // No panel to go back to.
+    assert_eq!(count(&h, BACK_TO_PANEL), 0);
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!has(&h, WHOLE_LARGE));
+    assert!(!h.state().screen.loading_screenshot());
+    // A file that is not a picture says why.
+    std::fs::write(dir.path().join("one.png"), b"not a picture").unwrap();
+    h.get_by_label(WHOLE).click();
+    wait_whole(&mut h);
+    assert!(has(&h, "Could not open the screenshot: "));
+    assert!(!has(&h, WHOLE_LARGE));
+    h.get_by_label("Close").click();
+    h.run();
+    // A screenshot gone from its folder: the button is turned off.
+    std::fs::remove_file(dir.path().join("one.png")).unwrap();
+    h.run();
+    assert!(disabled(&h, WHOLE));
+    h.get_by_label(WHOLE).click();
+    h.run();
+    assert!(!h.state().screen.loading_screenshot());
+    assert!(!has(&h, "From your screenshot: "));
+    assert_eq!(h.state().screen.drafts(), 1);
+}
+
+#[test]
+fn a_filled_contracts_picture_can_show_the_whole_screenshot() {
+    let data = tempfile::tempdir().unwrap();
+    let board = CargoHandle::open(&data.path().join("cargo"));
+    board.apply_lines(&unnamed_stops());
+    let dir = grey_shot();
+    let reader: Arc<dyn TextReader> = Arc::new(PanelReader);
+    let mut h = harness_reading(board.clone(), folder_prefs(&dir), Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    h.get_by_label("Fill in").click();
+    h.run();
+    assert_eq!(board.shot_source(M2), Some(dir.path().join("one.png")));
+    h.get_by_label("Picture of the contract screen").click();
+    h.run();
+    h.get_by_label("Show the picture larger").click();
+    h.run();
+    assert!(has(&h, "Contract screen, enlarged"));
+    h.get_by_label(WHOLE).click();
+    wait_whole(&mut h);
+    assert!(has(&h, WHOLE_LARGE));
+    assert!(!has(&h, "Contract screen, enlarged"));
+    h.get_by_label(BACK_TO_PANEL).click();
+    h.run();
+    assert!(has(&h, "Contract screen, enlarged"));
+    assert!(!has(&h, WHOLE_LARGE));
+    h.get_by_label("Close").click();
+    h.run();
+    // The screenshot gone from its folder: the button is turned off, the
+    // saved picture still shows.
+    std::fs::remove_file(dir.path().join("one.png")).unwrap();
+    h.get_by_label("Show the picture larger").click();
+    h.run();
+    assert!(has(&h, "Contract screen, enlarged"));
+    assert!(disabled(&h, WHOLE));
+    h.get_by_label(WHOLE).click();
+    h.run();
+    assert!(!h.state().screen.loading_screenshot());
+    assert!(!has(&h, WHOLE_LARGE));
 }
 
 // Reading new screenshots without a press.

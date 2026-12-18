@@ -304,6 +304,38 @@ pub fn crop_image(src: &Path, rect: Rect) -> Result<image::RgbaImage, String> {
     Ok(cut.to_rgba8())
 }
 
+/// The whole screenshot shown on request is scaled down to at most this
+/// wide.
+pub const WHOLE_MAX_WIDTH: u32 = 2560;
+
+/// The whole image at `src`, in memory, scaled down to
+/// [`WHOLE_MAX_WIDTH`] when wider, for showing it large. `src` is only
+/// read. Slow for a big screenshot (about a second for 5120x1440): not
+/// for the UI thread. The error is the reason, in plain words.
+///
+/// The whole screenshot can show chat and other players' names: it is
+/// read only when the player asks to see it, and nothing is stored or
+/// copied.
+pub fn whole_image(src: &Path) -> Result<image::RgbaImage, String> {
+    use image::imageops::FilterType;
+    let img = image::ImageReader::open(src)
+        .and_then(|r| r.with_guessed_format())
+        .map_err(|e| e.to_string())?
+        .decode()
+        .map_err(|e| e.to_string())?;
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 {
+        return Err("the picture is empty".into());
+    }
+    if w > WHOLE_MAX_WIDTH {
+        let nh = (u64::from(h) * u64::from(WHOLE_MAX_WIDTH) / u64::from(w)).max(1) as u32;
+        return Ok(img
+            .resize_exact(WHOLE_MAX_WIDTH, nh, FilterType::Triangle)
+            .to_rgba8());
+    }
+    Ok(img.to_rgba8())
+}
+
 /// The screenshots already dealt with.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -453,6 +485,7 @@ pub fn scan(folder: &Path, since_ms: Option<f64>, seen: &Seen, reader: &dyn Text
                 Read::Contract(mut s) => {
                     s.taken_ms = Some(ms);
                     s.sources = vec![key];
+                    s.newest = Some(path.clone());
                     s.panel = panel_rect(&page).map(|rect| Panel { file: path, rect });
                     shots.push(s);
                 }
