@@ -4,6 +4,62 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Travel times learned from the log (cargo planner step 5).**
+  New crate `gc-travel`, its own observer `travel`; gc-parse unchanged.
+  Opened from the Cargo tab: More > Travel times (route `/travel-times`).
+  - **Lines read (verified in Neo's logs, 4.5 to 5.0):** "Player Selected
+    Quantum Target - Local" (destination id), "Calculate Route ... Projected
+    Start Location is <origin> for route to destination <dest>" (start, as a
+    readable name) and "Quantum Drive Arrived - Arrived at Final
+    Destination", each with the ship. No distance, spool or travel time is
+    logged.
+  - **Pairing rule.** A selection opens a trip for its ship; a newer
+    selection by the same ship replaces it. The start is the route line for
+    that ship and destination within 10 seconds of the selection. The ship's
+    next arrival closes it. Kept only when the destination is one fixed place,
+    the start is known and is not the destination, and the time is 5 seconds
+    to 30 minutes. Nothing carries from one log file to the next. Times
+    include spool and lining up, so they run long; each pair shows the middle
+    value (median) and the fastest.
+  - **Not learned:** party members, dynamic nav points, mission beacons,
+    parked-ship markers, ids that are only a number, and
+    `ObjectContainer_RestStop`. That last id is the same for every rest stop,
+    so a time to it says nothing about which one. It is the most-picked
+    destination in Neo's logs (689 picks), so most rest-stop trips are lost
+    unless the target is picked as a `LOC_RR_S<n>_L<n>` point.
+  - **Names.** A built-in table of 61 ids, each marked "the name is in the
+    id", "from public game lists" or "inferred from your logs" (none checked
+    in game). Other ids are tidied (`rs_ext_pyro5_l4` becomes "PYR5 L4
+    station") and shown as "(unnamed)".
+  - **Storage.** `data_dir/travel/trips.json` on Neo's PC: arrival time,
+    start, destination id, seconds, ship model. No ship id, player or path.
+    Re-reading logs never counts a trip twice (key: arrival time and
+    destination). The page reads every saved log once by itself the first
+    time it opens.
+  - **Estimates (seed): none built in.** Checked online 2026-12-18. The UEX
+    API page says "You're welcome to use the UEX API in any project", but
+    `terminals_distances` gives distance in gigametres only, and needs UEX's
+    own terminal numbers for both ends. Nothing maps those to the log's ids
+    yet. The Star Citizen Wiki (CC BY-SA 4.0) "Quantum travel" page now
+    redirects to "Quantum drive" and gives no time formula, drive speeds or
+    spool times. So no sourced way turns a distance into seconds, and the
+    app shows no time rather than a made-up one. The lookup reads
+    `data_dir/travel/seed.json` (start, destination, seconds, source) if one
+    is ever placed there, and labels those times "estimate". Wiki API v3:
+    no licence found on its pages.
+  - **Interface for route work:** `TravelHandle::estimate(origin,
+    destination) -> Option<Estimate { secs, source: Yours | Estimate,
+    trips }>` (see `docs/cargo-load-planner.md` section 3).
+  - **Checked read-only on Neo's logs (2026-12-18, `cargo run -p gc-travel
+    --example scan`):** 657 log files gave 1,034 trips over 531 pairs; 364
+    of those pairs have a named destination. Left out: 800 arrivals at
+    places that are not fixed, 1 implausible time. Top pairs: Crusader to
+    `rs_ext_cru-leo1` (19 trips, middle 39 s), Nyx System to
+    `levski_all-001` (17, 1 min 47 s), Pyro System to `rs_ext_pyro2_l4`
+    (17, 1 min 44 s).
+  - Proof: 29 unit and screen tests (`cargo test -p gc-travel`), clippy and
+    fmt clean (verified on Neo's PC). Not seen in the running app.
+
 - **2026-12-18 Cargo: estimate the panel's edge when TRACK is missed.** Neo's
   words: "yes add the share button fallback." When the Windows reader drops
   the word TRACK but reads SHARE beside Abandon, the panel's right edge is

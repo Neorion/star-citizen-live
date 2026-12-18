@@ -1,0 +1,279 @@
+//! Readable names for the game's internal destination ids.
+//!
+//! The quantum target line names a destination by an internal id
+//! (`rs_ext_pyro3_leo`, `levski_all-001`, `LOC_RR_S2_L4`). The route line
+//! names the start by a readable name (`Checkmate`, `Seraphim Station`).
+//! This small built-in table maps the common ids to the name a player knows.
+//!
+//! How sure each name is ([`Sureness`]):
+//! - `FromId`: the place name is in the id itself (`OOC_Stanton_2c_Yela`).
+//! - `Known`: from public game knowledge (the Star Citizen Wiki's lists of
+//!   rest stops and stations), not checked in game by us.
+//! - `FromLogs`: inferred from Neo's own logs (the start location the game
+//!   reports right after arriving there), not checked in game.
+//!
+//! An id not in the table is tidied ([`tidy`]) and marked unnamed.
+
+/// How sure a built-in name is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sureness {
+    FromId,
+    Known,
+    FromLogs,
+}
+
+/// A destination's name for display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Name {
+    pub text: String,
+    /// `None` when the id is not in the table: `text` is the tidied id.
+    pub sure: Option<Sureness>,
+}
+
+impl Name {
+    pub fn unnamed(&self) -> bool {
+        self.sure.is_none()
+    }
+}
+
+use Sureness::*;
+
+/// Built-in table: id (compared without case), name, how sure.
+const TABLE: &[(&str, &str, Sureness)] = &[
+    // Stanton planets and moons.
+    ("OOC_Stanton_1_Hurston", "Hurston", FromId),
+    ("OOC_Stanton_1a_Ariel", "Ariel", FromId),
+    ("OOC_Stanton_1b_Aberdeen", "Aberdeen", FromId),
+    ("OOC_Stanton_1c_Magda", "Magda", FromId),
+    ("OOC_Stanton_1d_Ita", "Ita", FromId),
+    ("OOC_Stanton_2_Crusader", "Crusader", FromId),
+    ("OOC_Stanton_2a_Cellin", "Cellin", FromId),
+    ("OOC_Stanton_2b_Daymar", "Daymar", FromId),
+    ("OOC_Stanton_2c_Yela", "Yela", FromId),
+    ("OOC_Stanton_3_ArcCorp", "ArcCorp", FromId),
+    ("OOC_Stanton_3a_Lyria", "Lyria", FromId),
+    ("OOC_Stanton_3b_Wala", "Wala", FromId),
+    ("OOC_Stanton_4_Microtech", "microTech", FromId),
+    ("OOC_Stanton_4a_Calliope", "Calliope", FromId),
+    ("OOC_Stanton_4b_Clio", "Clio", FromId),
+    ("OOC_Stanton_4c_Euterpe", "Euterpe", FromId),
+    // Stanton cities and stations.
+    ("ObjectContainer_Lorville_City", "Lorville", FromId),
+    ("Area18_City_objectContainer", "Area18", FromId),
+    ("NewBabbage_LOC", "New Babbage", FromId),
+    ("Orison_LOC", "Orison", FromId),
+    ("GrimHEX_OC", "GrimHEX", FromId),
+    ("OOC_CovalexShippingHub", "Covalex Shipping Hub", FromId),
+    ("OOC_SecurityPostKareah", "Security Post Kareah", FromId),
+    ("rs_ext_cru-leo1", "Seraphim Station", Known),
+    // Stanton rest stops at the Lagrange points (S1 Hurston, S2 Crusader,
+    // S3 ArcCorp, S4 microTech).
+    ("LOC_RR_S1_L1", "HUR-L1 Green Glade Station", Known),
+    ("LOC_RR_S1_L2", "HUR-L2 Faithful Dream Station", Known),
+    ("LOC_RR_S1_L3", "HUR-L3 Thundering Express Station", Known),
+    ("LOC_RR_S1_L4", "HUR-L4 Melodic Fields Station", Known),
+    ("LOC_RR_S1_L5", "HUR-L5 High Course Station", Known),
+    ("LOC_RR_S2_L1", "CRU-L1 Ambitious Dream Station", Known),
+    ("LOC_RR_S2_L4", "CRU-L4 Shallow Fields Station", Known),
+    ("LOC_RR_S2_L5", "CRU-L5 Beautiful Glen Station", Known),
+    ("LOC_RR_S3_L1", "ARC-L1 Wide Forest Station", Known),
+    ("LOC_RR_S3_L2", "ARC-L2 Lively Pathway Station", Known),
+    ("LOC_RR_S3_L3", "ARC-L3 Modern Express Station", Known),
+    ("LOC_RR_S3_L4", "ARC-L4 Faint Glen Station", Known),
+    ("LOC_RR_S3_L5", "ARC-L5 Yellow Core Station", Known),
+    ("LOC_RR_S4_L1", "MIC-L1 Shallow Frontier Station", Known),
+    ("LOC_RR_S4_L2", "MIC-L2 Long Forest Station", Known),
+    ("LOC_RR_S4_L3", "MIC-L3 Endless Odyssey Station", Known),
+    ("LOC_RR_S4_L4", "MIC-L4 Red Crossroads Station", Known),
+    ("LOC_RR_S4_L5", "MIC-L5 Modern Icarus Station", Known),
+    // Jump point gateways (named for the system they lead to).
+    ("LOC_rs_ext_stan-pyro_jp1", "Pyro Gateway (Stanton)", Known),
+    (
+        "LOC_rs_ext_stan-magnus_jp1",
+        "Magnus Gateway (Stanton)",
+        Known,
+    ),
+    (
+        "LOC_rs_ext_stan-terra_jp1",
+        "Terra Gateway (Stanton)",
+        Known,
+    ),
+    ("rs_ext_pyro-stan_jp1", "Stanton Gateway (Pyro)", Known),
+    ("rs_ext_pyro-nyx_jp", "Nyx Gateway (Pyro)", Known),
+    ("rs_ext_nyx-pyro_jp1", "Pyro Gateway (Nyx)", Known),
+    ("rs_ext_nyx-castra_jp1", "Stanton Gateway (Nyx)", FromLogs),
+    // Pyro.
+    ("pyro1", "Pyro I", FromId),
+    ("pyro2", "Monox (Pyro II)", Known),
+    ("pyro3", "Bloom (Pyro III)", Known),
+    ("pyro4", "Pyro IV", FromId),
+    ("pyro5", "Pyro V", FromId),
+    ("pyro5c", "Adir", FromLogs),
+    ("pyro5e", "Fuego", FromLogs),
+    ("pyro6", "Terminus (Pyro VI)", Known),
+    ("rs_ext_pyro2_l4", "Checkmate", FromLogs),
+    ("rs_ext_pyro3_leo", "Orbituary", Known),
+    ("rs_ext_pyro5_l2", "Gaslight", Known),
+    ("rs_ext_pyro5_l5", "Rat's Nest", Known),
+    ("rs_ext_pyro6_leo", "Ruin Station", Known),
+    // Nyx.
+    ("levski_all-001", "Levski", FromId),
+];
+
+/// Ids that name a kind of place, not one place: every rest stop is
+/// `ObjectContainer_RestStop` in the log, so a time to it says nothing
+/// about which one.
+const GENERIC: &[&str] = &["ObjectContainer_RestStop"];
+
+/// Prefixes of ids that move or belong to one mission or one moment:
+/// party members, dynamic nav points, mission beacons, parked ships.
+const PASSING: &[&str] = &[
+    "PartyMemberMarker_",
+    "NavPoint_Dynamic_",
+    "MISSION_QT_",
+    "UnattendedVehicleMarker_",
+];
+
+/// The built-in name for an id, or `None`.
+pub fn lookup(id: &str) -> Option<(&'static str, Sureness)> {
+    TABLE
+        .iter()
+        .find(|(k, _, _)| k.eq_ignore_ascii_case(id))
+        .map(|&(_, n, s)| (n, s))
+}
+
+/// The name to show for a destination id.
+pub fn name(id: &str) -> Name {
+    match lookup(id) {
+        Some((n, s)) => Name {
+            text: n.to_string(),
+            sure: Some(s),
+        },
+        None => Name {
+            text: tidy(id),
+            sure: None,
+        },
+    }
+}
+
+/// True when trips to this id are worth learning: a fixed, single place.
+/// Not party members, dynamic nav points, mission beacons, parked ships,
+/// rest stops in general, or ids that are only a number.
+pub fn learnable(id: &str) -> bool {
+    let id = id.trim();
+    if id.is_empty() || id.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    if GENERIC.iter().any(|g| g.eq_ignore_ascii_case(id)) {
+        return false;
+    }
+    if PASSING.iter().any(|p| id.starts_with(p)) {
+        return false;
+    }
+    // Anything else ending in a long number is a runtime object.
+    !ends_in_long_number(id)
+}
+
+fn ends_in_long_number(id: &str) -> bool {
+    match id.rsplit_once('_') {
+        Some((_, n)) => n.len() >= 6 && n.bytes().all(|b| b.is_ascii_digit()),
+        None => false,
+    }
+}
+
+/// A readable form of an id the table does not know. Drops the GUID and
+/// file ending of outpost ids, the `LOC_`/`OOC_`/`rs_ext_` markers and
+/// underscores; writes Lagrange stations the way the game's own labels do
+/// (`rs_ext_pyro5_l4` -> `PYR5 L4 station`).
+pub fn tidy(id: &str) -> String {
+    let mut s = id.trim();
+    if let Some(i) = s.find("_{") {
+        s = &s[..i];
+    }
+    s = s.strip_suffix(".socpak").unwrap_or(s);
+    for p in ["LOC_", "OOC_"] {
+        s = s.strip_prefix(p).unwrap_or(s);
+    }
+    if let Some(r) = s.strip_prefix("rs_ext_") {
+        if let Some((body, point)) = r.split_once('_') {
+            if let Some(n) = body.strip_prefix("pyro") {
+                if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
+                    let up = point.to_ascii_uppercase();
+                    return if up == "LEO" {
+                        format!("Pyro {n} orbit station")
+                    } else {
+                        format!("PYR{n} {up} station")
+                    };
+                }
+            }
+        }
+        s = r;
+    }
+    let t = s.replace(['_', '-'], " ");
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.is_empty() {
+        id.to_string()
+    } else {
+        t
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_ids_get_names() {
+        assert_eq!(name("rs_ext_pyro3_leo").text, "Orbituary");
+        assert_eq!(name("LEVSKI_ALL-001").text, "Levski");
+        assert!(!name("levski_all-001").unnamed());
+        assert_eq!(name("OOC_Stanton_2c_Yela").sure, Some(Sureness::FromId));
+    }
+
+    #[test]
+    fn unknown_ids_are_tidied() {
+        let n = name("rs_ext_pyro5_l4");
+        assert!(n.unnamed());
+        assert_eq!(n.text, "PYR5 L4 station");
+        assert_eq!(tidy("rs_ext_pyro1_leo"), "Pyro 1 orbit station");
+        assert_eq!(
+            tidy("hurdyn_cluster_001_sand_red_{F7C6FE12-A504-4AAD-910F-CC9DD059B7E6}.socpak"),
+            "hurdyn cluster 001 sand red"
+        );
+        assert_eq!(tidy("ab_mine_stanton2_med_008"), "ab mine stanton2 med 008");
+        assert_eq!(tidy("OOC_Stanton1b_CommArray"), "Stanton1b CommArray");
+    }
+
+    #[test]
+    fn passing_and_generic_ids_are_not_learned() {
+        for id in [
+            "PartyMemberMarker_123456789012",
+            "NavPoint_Dynamic_123456789012",
+            "MISSION_QT_Quantum_Beacon_123456789012",
+            "UnattendedVehicleMarker_123456789012",
+            "ObjectContainer_RestStop",
+            "123456789012",
+            "Something_Else_123456789012",
+            "",
+        ] {
+            assert!(!learnable(id), "{id}");
+        }
+        for id in [
+            "rs_ext_pyro3_leo",
+            "levski_all-001",
+            "LOC_RR_S2_L4",
+            "pyro5c",
+        ] {
+            assert!(learnable(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn table_has_no_duplicates() {
+        for (i, (a, _, _)) in TABLE.iter().enumerate() {
+            for (b, _, _) in &TABLE[i + 1..] {
+                assert!(!a.eq_ignore_ascii_case(b), "{a}");
+            }
+        }
+    }
+}

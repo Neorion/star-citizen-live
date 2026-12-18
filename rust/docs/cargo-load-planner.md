@@ -78,6 +78,38 @@ rough times (UEX distances plus the wiki quantum-travel formula if licences allo
 replaced by his own timed trips as he flies. Label each time "estimate" or "yours".
 Later this suggests the stop order itself.
 
+**Built 2026-12-18 (crate `gc-travel`; details and the pairing rule in
+`DECISIONS.md`).** Learns trips from the live log and, once, from every
+saved log; keeps them in `data_dir/travel/trips.json` on Neo's PC. The page
+is Cargo > More > Travel times. Read-only check on his logs: 1,034 trips over
+531 pairs (verified). Not built: the seed. No source we may use gives times
+(the wiki page has no formula any more; UEX gives distances only, keyed by its
+own terminal numbers), so nothing is built in, and unflown pairs show no time.
+
+How the route strip and stop-order suggestions call it (`gc_travel`):
+
+```rust
+let travel: gc_travel::TravelHandle = gc_travel::install(data_dir, &mut obs, &mut r);
+// origin: a start as the game names it in the route line ("Checkmate",
+//         "Seraphim Station", "Stanton System"), any case.
+// destination: the game's id ("rs_ext_pyro3_leo") or its readable name
+//         ("Orbituary", "Monox"), any case.
+match travel.estimate("Checkmate", "Orbituary") {
+    Some(e) => { /* e.secs, e.source (Yours or Estimate), e.trips */ }
+    None => { /* no time known: show none */ }
+}
+```
+
+Today `gc_app::assemble` keeps no handle (the page holds its own). The route
+work keeps the handle `install` returns and passes it to the Cargo screen.
+Matching caveats for that work:
+- Starts are names at the game's level of detail: a planet ("Crusader"), a
+  station ("Checkmate") or a whole system ("Nyx System").
+- Contract place names may differ from both. Map them through
+  `gc_travel::names` and `store::dest_matches`.
+- Every rest stop is one id (`ObjectContainer_RestStop`), so trips to rest
+  stops are only learned when the target was a `LOC_RR_S<n>_L<n>` point.
+
 ## 4. Load plan and 3D view
 
 - Drawn **inside the app** (the window uses OpenGL through egui's glow backend, so a

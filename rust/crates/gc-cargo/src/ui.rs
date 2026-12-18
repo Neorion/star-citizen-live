@@ -1614,6 +1614,14 @@ impl CargoScreen {
                     self.watch.restart();
                     cx.prefs.set(PREF_SHOT_WATCH, json!(if on { "on" } else { "off" }));
                 }
+                // Page owned by gc-travel (route "/travel-times").
+                if ui
+                    .button("Travel times")
+                    .on_hover_text("Quantum travel times learned from your game log.")
+                    .clicked()
+                {
+                    cx.actions.push(Action::Navigate("/travel-times".into()));
+                }
                 let full = ui.button("Full resync").on_hover_text(
                     "Re-read every saved game log. Slow; use it if the board still looks wrong after a Resync.",
                 );

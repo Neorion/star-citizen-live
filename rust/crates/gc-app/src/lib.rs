@@ -56,6 +56,7 @@ pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers, ServerFeeds
     gc_screens_fleets::install(data_dir, &mut obs, &mut r);
     gc_screens_files::install(data_dir, &mut obs, &mut r);
     gc_cargo::install(data_dir, &mut obs, &mut r);
+    gc_travel::install(data_dir, &mut obs, &mut r);
     let feeds = ServerFeeds {
         deaths: insights.deaths,
         shards: insights.shards,

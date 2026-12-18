@@ -169,6 +169,8 @@ rust/
   crates/gc-insights     deaths, shards, quiet servers     crates/gc-ledger  ledger, mining
   crates/gc-cargo        hauling board, board by location, suggested cargo route, contract screenshot reading (Cargo tab); every contract type (Game contracts tab, src/contracts)
                          examples/check_logs.rs: read-only check of its rules on real logs
+  crates/gc-travel       quantum travel times learned from Game.log, place names for destination ids, estimate(origin, destination) for route work (page: Cargo > More > Travel times, route /travel-times)
+                         examples/scan.rs: read-only check on real logs
   crates/gc-overlay      in-game overlay    crates/gc-capture screen capture
   crates/gc-ui-kit       design tokens and widgets (ArtCraft-style)
   crates/gc-update       updater and the sign-release binary
@@ -707,6 +709,20 @@ taken on 2026-12-03: yes.)
    or make the fork private.
 
 ## Known gaps and next steps
+
+- Travel times (2026-12-18, crate `gc-travel`, cargo planner step 5, log
+  part):
+  - Built and tested: 29 tests (verified). Read-only check on Neo's logs:
+    1,034 trips over 531 pairs (verified). The page has not been seen in
+    the running app yet.
+  - Waits on Neo: a source for rough times for pairs he has not flown.
+    None is built in; why is in DECISIONS.
+  - Not wired yet: the route strip's use of `TravelHandle::estimate`. See
+    `docs/cargo-load-planner.md` section 3.
+  - Names in `gc_travel::names` are not checked in game. Those marked "from
+    your logs" are the least sure: `rs_ext_pyro2_l4` Checkmate,
+    `rs_ext_nyx-castra_jp1` Stanton Gateway (Nyx), `pyro5c` Adir, `pyro5e`
+    Fuego.
 
 - Passport follow-ups (2026-12-03):
   - Done 2026-12-03 (round 5): `Action::Unlock` and `HostCmd::Unlock`
