@@ -231,7 +231,7 @@ impl State {
     fn save_within(&mut self, every: Duration) {
         let since = self.last_save.map(|t| t.elapsed());
         match since {
-            Some(e) if e < every => self.save_later(every - e),
+            Some(e) if e < every => self.save_later(every.saturating_sub(e)),
             _ => self.maybe_save(true),
         }
     }

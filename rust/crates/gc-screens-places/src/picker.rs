@@ -229,7 +229,7 @@ impl LocationPicker {
                     self.load
                         .ensure(remote, &catalog_path(24, &self.query, props.system));
                 } else {
-                    ui.ctx().request_repaint_after(PICKER_DELAY - waited);
+                    ui.ctx().request_repaint_after(PICKER_DELAY.saturating_sub(waited));
                 }
             }
             self.load.poll();

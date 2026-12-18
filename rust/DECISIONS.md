@@ -4,6 +4,17 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-17 Safe time math in six timers (O8).** Low-hanging item done while Neo
+  was away (his words, relayed: "work the low hanging fruit items"). Six "time
+  left = delay - waited" sums now saturate at zero instead of being able to
+  crash if their guard ever changed. No visible change. Proof: fmt, clippy and
+  tests clean for gc-screens-fleets, gc-screens-places, gc-ledger and
+  gc-screens-local (one new test). The voice view change is checked by GitHub
+  only. Seen in passing: `my_logs_lists_the_fixture_files` in gc-screens-local
+  fails on Neo's PC with or without this change (it passes on GitHub; not
+  looked into).
+
+
 - **2026-12-17 Cargo: compact cards, screenshots matched together, and a
   picture of the contract.** Neo approved the design after a review panel
   (a design reviewer reading this code, and a look at community hauling

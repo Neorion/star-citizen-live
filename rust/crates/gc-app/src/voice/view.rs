@@ -361,7 +361,7 @@ impl VoiceUi {
             if rest >= SAVE_DEBOUNCE {
                 self.flush();
             } else {
-                ctx.request_repaint_after(SAVE_DEBOUNCE - rest);
+                ctx.request_repaint_after(SAVE_DEBOUNCE.saturating_sub(rest));
             }
         }
         // The microphone test lives only while the Voice section is open.

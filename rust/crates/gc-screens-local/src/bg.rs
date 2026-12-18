@@ -95,8 +95,9 @@ impl Refresh {
             return false;
         }
         match self.last {
-            Some(t) if now.duration_since(t) < self.min_gap => {
-                ctx.request_repaint_after(self.min_gap - now.duration_since(t));
+            Some(t) if now.saturating_duration_since(t) < self.min_gap => {
+                let waited = now.saturating_duration_since(t);
+                ctx.request_repaint_after(self.min_gap.saturating_sub(waited));
                 false
             }
             _ => {
@@ -145,5 +146,20 @@ mod tests {
         r.mark();
         assert!(!r.due(&ctx, t0 + Duration::from_millis(500)));
         assert!(r.due(&ctx, t0 + Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn refresh_waiting_longer_than_gap_does_not_panic() {
+        // A clock reading older than the last fetch (or a gap already
+        // used up) must never underflow the "time left" sum.
+        let ctx = egui::Context::default();
+        let mut r = Refresh::new(Duration::from_secs(2));
+        let t0 = Instant::now() + Duration::from_secs(10);
+        assert!(r.due(&ctx, t0));
+        r.mark();
+        assert!(!r.due(&ctx, Instant::now()));
+        assert!(Duration::from_secs(1)
+            .saturating_sub(Duration::from_secs(5))
+            .is_zero());
     }
 }

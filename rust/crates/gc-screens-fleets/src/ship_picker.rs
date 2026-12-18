@@ -89,7 +89,8 @@ impl ShipSearch {
                 self.load
                     .ensure(remote, &ships_path(&self.query, self.limit));
             } else {
-                ui.ctx().request_repaint_after(self.delay - waited);
+                ui.ctx()
+                    .request_repaint_after(self.delay.saturating_sub(waited));
             }
         }
         self.load.poll()

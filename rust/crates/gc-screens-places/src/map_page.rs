@@ -107,7 +107,8 @@ impl MapScreen {
                     self.browse
                         .ensure(cx.remote, &catalog_path(48, &self.query, None));
                 } else {
-                    ui.ctx().request_repaint_after(SEARCH_DELAY - waited);
+                    ui.ctx()
+                        .request_repaint_after(SEARCH_DELAY.saturating_sub(waited));
                 }
             }
             ui.add_space(6.0);
