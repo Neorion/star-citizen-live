@@ -69,6 +69,13 @@ static POSITION: LazyLock<Regex> = LazyLock::new(|| {
 });
 static DIRECTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\|\s*(from|to)\s+(.+?)\s*$").expect("direction pattern"));
+/// "... | Orbituary > Ruin Station": a contract from one place to another
+/// (seen on Neo's log, 2026-12-18, on a "DIRECT" haul).
+static ROUTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\|\s*([^|>]+?)\s*>\s*([^|>]+?)\s*$").expect("route pattern"));
+/// The game's emphasis tags in a title, `<EM3>` and `</EM3>`.
+static MARKUP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"</?EM\d+>").expect("markup pattern"));
 static GUID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"dropoff_([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
@@ -243,7 +250,7 @@ fn accept(raw: &str) -> Option<Accept> {
     if mission_id == ZERO_GUID {
         return None;
     }
-    let title = m.get(1)?.as_str().trim().to_string();
+    let title = strip_markup(m.get(1)?.as_str());
     let (mut pickup, mut dropoff) = (None, None);
     if let Some(d) = DIRECTION.captures(&title) {
         let place = d[2].trim().to_string();
@@ -252,6 +259,9 @@ fn accept(raw: &str) -> Option<Accept> {
         } else {
             dropoff = Some(place);
         }
+    } else if let Some(r) = ROUTE.captures(&title) {
+        pickup = Some(r[1].trim().to_string());
+        dropoff = Some(r[2].trim().to_string());
     }
     Some(Accept {
         mission_id,
@@ -260,6 +270,17 @@ fn accept(raw: &str) -> Option<Accept> {
         pickup,
         dropoff,
     })
+}
+
+/// A title with the game's emphasis tags taken out and their words kept:
+/// "Experienced | <EM3>DIRECT</EM3> Stellar Large Haul" becomes
+/// "Experienced | DIRECT Stellar Large Haul". Runs of spaces become one.
+pub fn strip_markup(title: &str) -> String {
+    MARKUP
+        .replace_all(title, " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn deliver(raw: &str) -> Option<Deliver> {
@@ -384,6 +405,40 @@ mod tests {
         };
         assert_eq!(a.dropoff.as_deref(), Some("Ruin Station"));
         assert_eq!(a.reward, None);
+    }
+
+    #[test]
+    fn reads_an_a_to_b_title_and_takes_the_emphasis_tags_out() {
+        // The shape of a "DIRECT" haul on Neo's log (2026-12-18), made-up places.
+        let raw = format!("<t> [Notice] <SHUDEvent_OnNotification> Added notification \"Contract Accepted:  Experienced | <EM3>DIRECT</EM3> Stellar Large Haul | Placeholder Yard > Placeholder Station <EM4>[50/100 Rep]</EM4>: \" [16] to queue. New queue size: 2, MissionId: [{M1}], ObjectiveId: []");
+        let Some(Line::Accept(a)) = line(&raw) else {
+            panic!("no accept")
+        };
+        assert_eq!(
+            a.title,
+            "Experienced | DIRECT Stellar Large Haul | Placeholder Yard > Placeholder Station"
+        );
+        assert_eq!(a.pickup.as_deref(), Some("Placeholder Yard"));
+        assert_eq!(a.dropoff.as_deref(), Some("Placeholder Station"));
+        assert_eq!(a.reward.as_deref(), Some("50/100 Rep"));
+        // With no tier tag, and a "from" title still reads as before.
+        let bare = raw.replace(" <EM4>[50/100 Rep]</EM4>", "");
+        let Some(Line::Accept(a)) = line(&bare) else {
+            panic!("no accept")
+        };
+        assert_eq!(a.pickup.as_deref(), Some("Placeholder Yard"));
+        assert_eq!(a.reward, None);
+        // A ">" before the last part is not a route.
+        let odd = raw.replace(
+            "Placeholder Yard > Placeholder Station",
+            "Placeholder Yard > Placeholder Station | Extra",
+        );
+        let Some(Line::Accept(a)) = line(&odd) else {
+            panic!("no accept")
+        };
+        assert_eq!((a.pickup, a.dropoff), (None, None));
+        assert_eq!(strip_markup(" A  <EM1>b</EM1>c "), "A b c");
+        assert_eq!(strip_markup("Plain | title"), "Plain | title");
     }
 
     #[test]

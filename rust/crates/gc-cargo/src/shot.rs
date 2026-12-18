@@ -12,7 +12,9 @@
 //!   [`find_all`] matches several at once, each helping to place the
 //!   others;
 //! - [`fill`] writes the amounts and place names in, marked "from
-//!   screenshot".
+//!   screenshot", and the pickup when the log gives none (2026-12-18:
+//!   one pickup place becomes the contract's pickup; several are kept
+//!   as its list of pickups).
 //!
 //! A screenshot never adds a contract (Neo, 2026-12-17): the log decides
 //! which contracts exist, so a contract cannot be duplicated from
@@ -38,7 +40,7 @@
 
 use crate::board::{log_ms, Board, Mission, Parcel};
 use crate::known::{is_placeholder, NameFrom, PlaceBook};
-use crate::parse::same_place;
+use crate::parse::{same_place, Pos};
 use crate::places;
 use crate::reader::Rect;
 use regex::Regex;
@@ -78,8 +80,17 @@ pub struct Panel {
 /// One contract as a screenshot shows it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shot {
-    /// "Collect Waste from Ruin Station".
+    /// The first "Collect Waste from Ruin Station" place: what tells
+    /// screenshots of one contract apart from another's.
     pub pickup: Option<String>,
+    /// Every pickup place the screen lists, without repeats, in screen
+    /// order. A contract with several pickups ("Multi2ToSingle") lists
+    /// one "Collect" line per place (seen on Neo's screenshots,
+    /// 2026-12-18).
+    pub pickups: Vec<String>,
+    /// A "Collect" line could not be read (cut short or misread), so
+    /// `pickups` may be missing a place.
+    pub pickups_cut: bool,
     pub stops: Vec<ShotStop>,
     /// When the newest screenshot of it was taken (ms since 1970, UTC).
     pub taken_ms: Option<f64>,
@@ -111,7 +122,7 @@ pub enum Read {
     Unclear,
     /// A contract whose objectives were read: accepted, or an offer
     /// ([`Shot::offer`]).
-    Contract(Shot),
+    Contract(Box<Shot>),
 }
 
 static DELIVER: LazyLock<Regex> = LazyLock::new(|| {
@@ -119,6 +130,8 @@ static DELIVER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static COLLECT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"Collect\s+.+?\s+from\s+(.+?)\.?\s*$").unwrap());
+/// A pickup objective line, read or not.
+static COLLECT_ANY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bCollect\b").unwrap());
 static LAGRANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bL([IlS])\b").unwrap());
 static NUMERAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(Pyro|Stanton|Nyx|Terra) ([IVl1]{1,4})$").unwrap());
@@ -179,10 +192,21 @@ pub fn read(lines: &[String]) -> Read {
     let mut i = 0;
     while i < lines.len() {
         let l = &lines[i];
-        if shot.pickup.is_none() {
-            if let Some(c) = COLLECT.captures(l) {
-                shot.pickup = Some(tidy_place(&c[1])).filter(|p| !is_placeholder(p));
-            }
+        match COLLECT.captures(l) {
+            Some(c) => match Some(tidy_place(&c[1])).filter(|p| !is_placeholder(p)) {
+                Some(p) => {
+                    if !shot
+                        .pickups
+                        .iter()
+                        .any(|q| same_name(q, &p) || key(q) == key(&p))
+                    {
+                        shot.pickups.push(p);
+                    }
+                }
+                None => shot.pickups_cut = true,
+            },
+            None if COLLECT_ANY.is_match(l) => shot.pickups_cut = true,
+            None => {}
         }
         let Some(c) = DELIVER.captures(l) else {
             i += 1;
@@ -214,6 +238,7 @@ pub fn read(lines: &[String]) -> Read {
         }
         i = j;
     }
+    shot.pickup = shot.pickups.first().cloned();
     if unclear || shot.stops.is_empty() {
         if offer {
             Read::Offer
@@ -221,7 +246,7 @@ pub fn read(lines: &[String]) -> Read {
             Read::Unclear
         }
     } else {
-        Read::Contract(shot)
+        Read::Contract(Box::new(shot))
     }
 }
 
@@ -282,6 +307,12 @@ pub fn merge(shots: Vec<Shot>) -> Vec<Shot> {
             Some(o) => {
                 o.files += s.files;
                 o.sources.extend(s.sources);
+                // The pickup list read in full, else the longer one.
+                let fuller = (!s.pickups_cut, s.pickups.len()) > (!o.pickups_cut, o.pickups.len());
+                if fuller {
+                    o.pickups = s.pickups;
+                    o.pickups_cut = s.pickups_cut;
+                }
                 // The newest screenshot's picture, when it has one.
                 let newer = match (o.taken_ms, s.taken_ms) {
                     (Some(a), Some(b)) => b > a,
@@ -538,11 +569,21 @@ pub fn fit(m: &Mission, book: &PlaceBook, shot: &Shot) -> Option<Fit> {
     if !kept_agree(&m.shot_loose, &shot.stops) {
         return None;
     }
-    if let (Some(a), Some(b)) = (m.pickup.as_deref(), shot.pickup.as_deref()) {
-        if !same_name(a, b) {
+    let names = pickup_names(shot);
+    if let Some(a) = m.pickup.as_deref().filter(|_| !names.is_empty()) {
+        if !names.iter().any(|b| same_name(a, b)) {
             return None;
         }
         score += 1;
+    }
+    // Filled from a screenshot that listed several pickups: this one
+    // lists the same places, or is another contract's.
+    if !m.shot_pickups.is_empty() && !shot.pickups.is_empty() && !shot.pickups_cut {
+        let within =
+            |a: &[String], b: &[String]| a.iter().all(|x| b.iter().any(|y| same_name(x, y)));
+        if !within(&m.shot_pickups, &shot.pickups) || !within(&shot.pickups, &m.shot_pickups) {
+            return None;
+        }
     }
     if let Some(c) = m.commodity.as_deref().filter(|c| !c.is_empty()) {
         if !shot.stops.iter().any(|s| key(&s.commodity) == key(c)) {
@@ -559,11 +600,14 @@ pub fn fit(m: &Mission, book: &PlaceBook, shot: &Shot) -> Option<Fit> {
         .iter()
         .filter(|&&si| !m.shot_loose.contains(stops[si]))
         .count();
+    // The pickup it would put on the contract (a dry run on a copy).
+    let pickup = set_pickup(&mut m.clone(), shot);
     let adds = pairs
         .iter()
         .map(|&(pi, si)| adds(parcels[pi], stops[si], book))
         .sum::<usize>()
-        + new_loose;
+        + new_loose
+        + usize::from(pickup);
     Some(Fit {
         mission_id: m.mission_id.clone(),
         pairs: pairs
@@ -754,20 +798,112 @@ pub fn fill(m: &mut Mission, book: &mut PlaceBook, fit: &Fit, shot: &Shot) -> bo
         m.shot_loose = loose;
         changed = true;
     }
-    // One pickup place: the screen names it.
-    let mut spots = m.pickup_pos.values();
-    if let (Some(pos), Some(name)) = (spots.next().copied(), shot.pickup.as_deref()) {
-        if spots.all(|q| crate::parse::same_place(q, &pos)) {
-            changed |= book.learn(pos, name, NameFrom::Shot);
-        }
-    }
+    changed |= set_pickup(m, shot);
+    changed |= name_pickups(m, book, &pickup_names(shot), shot.pickups_cut);
     changed
 }
 
+/// The pickup places a screenshot names: its list, or for a screenshot
+/// made without one its single pickup.
+pub fn pickup_names(shot: &Shot) -> Vec<String> {
+    if shot.pickups.is_empty() {
+        shot.pickup.iter().cloned().collect()
+    } else {
+        shot.pickups.clone()
+    }
+}
+
+/// Puts the screenshot's pickup on a contract the log gives none for
+/// (Neo, 2026-12-18: the pickup stayed "not in log" after a fill). One
+/// place: it becomes the contract's pickup, marked as from a screenshot,
+/// unless the markers show more than one pickup place (a line was
+/// missed). Several places: they are kept as the contract's list and the
+/// pickup stays empty. A pickup from the log is never changed. True when
+/// the contract changed.
+fn set_pickup(m: &mut Mission, shot: &Shot) -> bool {
+    if m.pickup.is_some() && !m.pickup_shot {
+        return false;
+    }
+    let names = pickup_names(shot);
+    let spots = m.pickup_spots().len();
+    let before = (m.pickup.clone(), m.pickup_shot, m.shot_pickups.clone());
+    match names.as_slice() {
+        // A cut line may hide a second place, unless the markers show one.
+        [one] if spots == 1 || (spots == 0 && !shot.pickups_cut) => {
+            m.pickup = Some(one.clone());
+            m.pickup_shot = true;
+            m.shot_pickups.clear();
+        }
+        [_, _, ..] if !shot.pickups_cut && spots != 1 => {
+            m.pickup = None;
+            m.pickup_shot = false;
+            m.shot_pickups = names;
+        }
+        _ => {}
+    }
+    before != (m.pickup.clone(), m.pickup_shot, m.shot_pickups.clone())
+}
+
+/// Names a contract's pickup places from the names a screenshot lists,
+/// by the rules that place drop-off stops: a place the table already
+/// names is that name, and the one place left is the one name left. Only
+/// when the screen lists as many places as the markers show (a missed or
+/// repeated line would pair the wrong ones), and never when the table
+/// names a place the screen does not list, or has a listed name at
+/// another position (the list is then not this contract's, or misread).
+/// True when the table changed.
+fn name_pickups(m: &Mission, book: &mut PlaceBook, names: &[String], cut: bool) -> bool {
+    let spots = m.pickup_spots();
+    if names.is_empty() || names.len() != spots.len() || (cut && spots.len() > 1) {
+        return false;
+    }
+    if let ([pos], [name]) = (spots.as_slice(), names) {
+        return book.learn(*pos, name, NameFrom::Shot);
+    }
+    let firm = |f: NameFrom| matches!(f, NameFrom::Delivery | NameFrom::Shot);
+    let mut open_names: Vec<&String> = names.iter().collect();
+    let mut open_spots: Vec<Pos> = Vec::new();
+    for pos in spots {
+        let held = book.name(&pos).map(|(n, _)| n.to_string());
+        let hit = held
+            .as_deref()
+            .and_then(|n| open_names.iter().position(|x| same_name(n, x)));
+        match hit {
+            Some(i) => {
+                open_names.remove(i);
+            }
+            None if book.name(&pos).is_some_and(|(_, f)| firm(f)) => return false,
+            None => open_spots.push(pos),
+        }
+    }
+    let known_elsewhere = |n: &str| {
+        book.places
+            .iter()
+            .any(|k| k.from.is_some_and(firm) && k.name.as_deref().is_some_and(|x| same_name(x, n)))
+    };
+    if open_names.iter().any(|n| known_elsewhere(n)) {
+        return false;
+    }
+    match (open_spots.as_slice(), open_names.as_slice()) {
+        ([pos], [name]) => book.learn(*pos, name, NameFrom::Shot),
+        _ => false,
+    }
+}
+
 /// Places kept screenshot stops that can now be told apart (a place got
-/// its name, or one stop is left). True when anything changed.
+/// its name, or one stop is left), and names a pickup place a screenshot
+/// listed once the others are named. True when anything changed.
 pub fn settle(m: &mut Mission, book: &mut PlaceBook) -> bool {
-    if m.shot_loose.is_empty() || m.outcome().is_some() {
+    if m.outcome().is_some() {
+        return false;
+    }
+    let names = m.shot_pickups.clone();
+    let named = !names.is_empty() && name_pickups(m, book, &names, false);
+    named | settle_stops(m, book)
+}
+
+fn settle_stops(m: &mut Mission, book: &mut PlaceBook) -> bool {
+    if m.shot_loose.is_empty() {
         return false;
     }
     let loose = m.shot_loose.clone();

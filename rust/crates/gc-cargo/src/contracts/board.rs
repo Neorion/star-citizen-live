@@ -348,12 +348,25 @@ pub struct Title {
 
 /// Reads the text after `Contract Accepted:`, e.g.
 /// `  Placeholder Run <EM4>[300 Rep] [BP]*</EM4>: `.
+///
+/// An emphasis tag holding a word, not a bracketed tag, is part of the
+/// title: `Experienced | <EM3>DIRECT</EM3> Stellar Large Haul` keeps
+/// "DIRECT" (seen on Neo's log, 2026-12-18). Bracketed tags may follow it.
 pub fn read_title(raw: &str) -> Title {
-    let tags = EM
-        .captures(raw)
+    let tags: String = EM
+        .captures_iter(raw)
         .map(|m| m[1].to_string())
-        .unwrap_or_default();
-    let title = clean(&EM.replace_all(raw, ""));
+        .filter(|t| t.trim_start().starts_with('['))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let kept = EM.replace_all(raw, |m: &regex::Captures<'_>| {
+        if m[1].trim_start().starts_with('[') {
+            String::new()
+        } else {
+            format!(" {} ", &m[1])
+        }
+    });
+    let title = clean(&kept.split_whitespace().collect::<Vec<_>>().join(" "));
     Title {
         title,
         rep: REP.captures(&tags).map(|m| m[1].trim().to_string()),
@@ -717,6 +730,23 @@ mod tests {
         );
         let t = read_title(" X <EM4>[BP]</EM4>: ");
         assert_eq!((t.rep, t.bp), (None, true));
+    }
+
+    #[test]
+    fn a_word_in_an_emphasis_tag_stays_in_the_title() {
+        // The shape of a "DIRECT" haul (Neo's log, 2026-12-18), made-up places.
+        let t = read_title(
+            "  Experienced | <EM3>DIRECT</EM3> Stellar Large Haul | Placeholder Yard > Placeholder Station <EM4>[50/100 Rep]</EM4>: ",
+        );
+        assert_eq!(
+            t.title,
+            "Experienced | DIRECT Stellar Large Haul | Placeholder Yard > Placeholder Station"
+        );
+        // The tier tag after it is still read.
+        assert_eq!(t.rep.as_deref(), Some("50/100 Rep"));
+        let t = read_title("  Experienced | <EM3>DIRECT</EM3> Stellar Large Haul | A > B: ");
+        assert_eq!(t.title, "Experienced | DIRECT Stellar Large Haul | A > B");
+        assert_eq!(t.rep, None);
     }
 
     #[test]

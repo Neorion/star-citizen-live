@@ -4,6 +4,38 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Cargo: a linked screenshot names the pickup; Neo: a
+  screenshot never replaces a log pickup.** From Neo's test: "when I tie a
+  contract screenshot to a log entry, the log entry from location does not
+  update". Cause: a fill only taught the place table the pickup name at one
+  pickup position; it never set the contract's pickup, which the Plan card
+  and Fly read. Two-pickup contracts learned nothing.
+  - **Neo's decision (2026-12-18, his word: "No").** A screenshot fills a
+    pickup the log lacks and never replaces one the log gives. A later log
+    line naming the pickup replaces the screenshot's. Undo takes it back.
+  - **Built.** The pickup from the screenshot shows on Plan, Fly and By
+    location with "from screenshot". Titles in the "A > B" form give
+    pickup A and drop-off B, and `<EMn>` markup is removed from titles
+    (the Game contracts tab also lost the word and the Rep tag before).
+    Contracts with several pickups: every "Collect ... from <place>" line
+    is read; views show "N pickups" with the list; positions are named only
+    when the counts match, no line was cut and the place table does not
+    disagree. Board version 9.
+  - **Checked read-only on Neo's newest 80 screenshots:** 13 contracts read,
+    pickup lists came through; two cut Collect lines were flagged and used
+    for nothing.
+  - **Not done.** Contracts filled before this change are not re-read (their
+    screenshots are marked as read); a Resync fixes the "A > B" one.
+  - **Still ignored on the contract screen, for Neo** (35 screens checked):
+    reward in aUEC (read on 26, commas sometimes read as dots: trust it?),
+    "Contracted by" (35 of 35), container size limit (27), the game's
+    debug contract name (14, would be a strong match key), fuller place
+    names in the description (34). Deadline read only as "N/A"; no
+    on-screen contract id seen.
+  - Proof: 10 new unit and 3 new screen tests; `cargo test -p gc-cargo`
+    117 unit, 50 + 6 screen tests pass (five runs), clippy and fmt clean
+    (verified on Neo's PC). Not seen in the running app.
+
 - **2026-12-18 Cargo: show the whole screenshot.** Neo's words: "build the
   screenshot enlarge button". In the enlarged contract picture (drafts and
   filled cards), "Show the whole screenshot" shows the original screen

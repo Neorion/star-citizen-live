@@ -307,11 +307,12 @@ fn pickup_rows(board: &Board, book: &PlaceBook, m: &Mission, places: &mut Vec<Pl
         };
         let seen = m.pickups.iter().filter(|(id, _)| here(id)).count();
         let done = m.pickups.iter().filter(|(id, d)| here(id) && **d).count();
-        let own = m
-            .pickup
-            .clone()
-            .filter(|_| single)
-            .map(|n| (n, NameSource::Title));
+        let from = if m.pickup_shot {
+            NameSource::Shot
+        } else {
+            NameSource::Title
+        };
+        let own = m.pickup.clone().filter(|_| single).map(|n| (n, from));
         let row = Row {
             mission_id: m.mission_id.clone(),
             drop_key: String::new(),

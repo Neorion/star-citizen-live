@@ -427,11 +427,44 @@ fn drop_names(c: &Card, labels: &HashMap<(String, String), String>) -> Vec<Strin
     out
 }
 
+/// Where a contract's cargo is picked up, short and in full: the
+/// pickup's name, or "2 pickups" for a contract a screenshot listed
+/// several pickups for ("2 pickups: Orbituary, Gaslight" in full).
+/// `None` when neither the log nor a screenshot names it.
+pub(crate) fn pickup_text(c: &Card) -> Option<(String, String)> {
+    if let Some(p) = &c.pickup {
+        return Some((p.clone(), p.clone()));
+    }
+    if c.shot_pickups.is_empty() {
+        return None;
+    }
+    // The markers may show a place the screenshot's text did not.
+    let n = c.shot_pickups.len().max(c.pickup_places);
+    Some((
+        format!("{n} pickups"),
+        format!("{n} pickups: {}", c.shot_pickups.join(", ")),
+    ))
+}
+
+/// True when the card's pickup (or pickups) came from a screenshot.
+pub(crate) fn pickup_from_shot(c: &Card) -> bool {
+    (c.pickup.is_some() && c.pickup_shot) || (c.pickup.is_none() && !c.shot_pickups.is_empty())
+}
+
 /// The second line of a compact card, and the full text for hover: the
 /// pickup, a right arrow, then the first drop-off and "+2" for two more
-/// stops (or "3 stops" when none is named), then the cargo.
+/// stops (or "3 stops" when none is named), then the cargo. A pickup read
+/// from a screenshot says so on hover.
 pub(crate) fn route_line(c: &Card, labels: &HashMap<(String, String), String>) -> (String, String) {
-    let from = c.pickup.as_deref().unwrap_or("Pickup not in log");
+    let (from, from_full) = pickup_text(c).unwrap_or_else(|| {
+        let none = "Pickup not in log".to_string();
+        (none.clone(), none)
+    });
+    let from_full = if pickup_from_shot(c) {
+        format!("{from_full} (pickup from screenshot)")
+    } else {
+        from_full
+    };
     let names = drop_names(c, labels);
     let stops = c.stops_total.max(names.len());
     let (short, full) = match names.first() {
@@ -460,7 +493,7 @@ pub(crate) fn route_line(c: &Card, labels: &HashMap<(String, String), String>) -
         .map_or_else(String::new, |k| format!(" \u{b7} {k}"));
     (
         format!("{from} \u{2192} {short}{cargo}"),
-        format!("From {from} to {full}{cargo}"),
+        format!("From {from_full} to {full}{cargo}"),
     )
 }
 
@@ -474,6 +507,9 @@ pub(crate) fn sample() -> Card {
         contract_type: "Stellar Medium Haul".into(),
         reward: None,
         pickup: Some("Ruin Station".into()),
+        pickup_shot: false,
+        shot_pickups: Vec::new(),
+        pickup_places: 1,
         dropoffs: Vec::new(),
         scu_done: 0,
         scu_total: 0,
@@ -545,6 +581,29 @@ mod tests {
             route_line(&c, &labels).0,
             "Ruin Station \u{2192} Checkmate +2 \u{b7} Waste"
         );
+    }
+
+    #[test]
+    fn route_line_says_a_pickup_is_from_a_screenshot() {
+        let none = HashMap::new();
+        let mut c = card();
+        c.pickup_shot = true;
+        let (line, full) = route_line(&c, &none);
+        assert_eq!(line, "Ruin Station \u{2192} 3 stops \u{b7} Waste");
+        assert!(full.starts_with("From Ruin Station (pickup from screenshot) to"));
+        // Several pickups: counted on the card, listed on hover; the
+        // markers count a place the text missed.
+        c.pickup = None;
+        c.pickup_shot = false;
+        c.shot_pickups = vec!["Placeholder Yard".into(), "Placeholder Dock".into()];
+        c.pickup_places = 3;
+        let (line, full) = route_line(&c, &none);
+        assert_eq!(line, "3 pickups \u{2192} 3 stops \u{b7} Waste");
+        assert!(full.starts_with(
+            "From 3 pickups: Placeholder Yard, Placeholder Dock (pickup from screenshot) to"
+        ));
+        c.shot_pickups.clear();
+        assert!(route_line(&c, &none).0.starts_with("Pickup not in log"));
     }
 
     #[test]

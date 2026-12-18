@@ -10,9 +10,10 @@
 //!   position of the marker with the same mission and drop-off id
 //!   (verified join: same ids on both lines);
 //! - a contract title "... | from <Place>" names the contract's pickup
-//!   position, and "... | to <Place>" its drop-off position, when that side
-//!   of the contract has exactly one position (inferred: the title does not
-//!   carry an id, so a delivery-line name replaces it).
+//!   position, "... | to <Place>" its drop-off position, and
+//!   "... | <Place> > <Place>" both, when that side of the contract has
+//!   exactly one position (inferred: the title does not carry an id, so a
+//!   delivery-line name replaces it).
 //!
 //! The table is saved in `data_dir/cargo/places.json`. Local only: it is
 //! built from the player's own logs, never shipped in the repo and never
@@ -240,8 +241,9 @@ pub struct Learner {
     pos: HashMap<(String, String), Pos>,
     /// (mission, drop-off id) -> place named by its delivery line.
     named: HashMap<(String, String), String>,
-    /// mission -> the side and place its title names.
-    title: HashMap<String, (bool, String)>,
+    /// mission -> each side and place its title names (an
+    /// "<Place> > <Place>" title names both).
+    title: HashMap<String, Vec<(bool, String)>>,
     /// (mission, is pickup) -> distinct positions on that side.
     sides: HashMap<(String, bool), Vec<Pos>>,
     /// Missions whose title rule should be looked at again.
@@ -298,13 +300,12 @@ impl Learner {
                     self.named.insert(key, d.destination);
                 }
                 Some(Line::Accept(a)) => {
-                    let named = match (a.pickup, a.dropoff) {
-                        (Some(p), _) => Some((true, p)),
-                        (None, Some(d)) => Some((false, d)),
-                        (None, None) => None,
-                    };
-                    if let Some(n) = named {
-                        self.title.insert(a.mission_id.clone(), n);
+                    let named: Vec<(bool, String)> = [(true, a.pickup), (false, a.dropoff)]
+                        .into_iter()
+                        .filter_map(|(side, n)| Some((side, n?)))
+                        .collect();
+                    if !named.is_empty() {
+                        self.title.insert(a.mission_id.clone(), named);
                         self.touched.insert(a.mission_id);
                     }
                 }
@@ -329,11 +330,13 @@ impl Learner {
     /// end of a batch of lines, so every marker written at accept is in.
     fn settle(&mut self) {
         for id in std::mem::take(&mut self.touched) {
-            let Some((pickup, name)) = self.title.get(&id) else {
+            let Some(named) = self.title.get(&id) else {
                 continue;
             };
-            if let Some([pos]) = self.sides.get(&(id.clone(), *pickup)).map(Vec::as_slice) {
-                self.out.push((*pos, name.clone(), NameFrom::Title));
+            for (pickup, name) in named {
+                if let Some([pos]) = self.sides.get(&(id.clone(), *pickup)).map(Vec::as_slice) {
+                    self.out.push((*pos, name.clone(), NameFrom::Title));
+                }
             }
         }
     }

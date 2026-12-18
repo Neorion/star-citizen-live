@@ -220,8 +220,16 @@ pub struct Mission {
     pub mission_id: String,
     /// "<Rank> | <Contract type> | from/to <Place>".
     pub title: Option<String>,
+    /// The pickup place: from a "from <Place>" or "<Place> > <Place>"
+    /// title, else read from a contract screenshot ([`Mission::pickup_shot`]).
     pub pickup: Option<String>,
-    /// The drop-off a "to <Place>" title names.
+    /// `pickup` was read from a contract screenshot, not the log. A title
+    /// naming the pickup replaces it.
+    pub pickup_shot: bool,
+    /// The pickup places a contract screenshot showed, when it showed more
+    /// than one (then `pickup` stays empty).
+    pub shot_pickups: Vec<String>,
+    /// The drop-off a "to <Place>" or "<Place> > <Place>" title names.
     pub title_dropoff: Option<String>,
     pub reward: Option<String>,
     /// The log's end line.
@@ -306,29 +314,41 @@ impl Mission {
         self.title.is_some() || self.parcels.values().any(|p| p.scu_need > 0)
     }
 
-    /// Title parts: rank, contract type, direction.
-    pub fn title_parts(&self) -> Vec<&str> {
-        self.title
-            .as_deref()
-            .unwrap_or("")
+    /// Title parts: rank, contract type, direction. The game's emphasis
+    /// tags are taken out (a board saved before they were taken out at
+    /// accept may still have them).
+    pub fn title_parts(&self) -> Vec<String> {
+        parse::strip_markup(self.title.as_deref().unwrap_or(""))
             .split('|')
             .map(str::trim)
             .filter(|s| !s.is_empty())
+            .map(str::to_string)
             .collect()
     }
 
     pub fn contract_type(&self) -> String {
-        let p = self.title_parts();
+        let mut p = self.title_parts();
         match p.len() {
             0 => "Hauling contract".into(),
-            1 => p[0].into(),
-            _ => p[1].into(),
+            1 => p.remove(0),
+            _ => p.remove(1),
         }
     }
 
     pub fn rank(&self) -> Option<String> {
-        let p = self.title_parts();
-        (p.len() >= 3).then(|| p[0].to_string())
+        let mut p = self.title_parts();
+        (p.len() >= 3).then(|| p.remove(0))
+    }
+
+    /// Distinct pickup places by marker position.
+    pub fn pickup_spots(&self) -> Vec<Pos> {
+        let mut spots: Vec<Pos> = Vec::new();
+        for p in self.pickup_pos.values() {
+            if !spots.iter().any(|q| parse::same_place(p, q)) {
+                spots.push(*p);
+            }
+        }
+        spots
     }
 }
 
@@ -401,9 +421,10 @@ pub struct Board {
 /// adds each stop's marker position and the amount typed in by the player;
 /// version 6 adds amounts and loose stops from contract screenshots;
 /// version 7 adds the name of the picture of the contract's panel;
-/// version 8 adds the path of the screenshot a contract was filled from.
+/// version 8 adds the path of the screenshot a contract was filled from;
+/// version 9 adds a pickup read from a screenshot (or several).
 /// Older files load with defaults (a Resync fills in the positions).
-pub const BOARD_VERSION: u32 = 8;
+pub const BOARD_VERSION: u32 = 9;
 
 pub(crate) fn later(a: &mut Option<String>, t: Option<&str>) {
     if let Some(t) = t {
@@ -680,8 +701,11 @@ impl Board {
         if a.reward.is_some() {
             m.reward = a.reward;
         }
+        // The log's pickup replaces one read from a screenshot.
         if a.pickup.is_some() {
             m.pickup = a.pickup;
+            m.pickup_shot = false;
+            m.shot_pickups.clear();
         }
         if a.dropoff.is_some() {
             m.title_dropoff = a.dropoff;

@@ -67,9 +67,14 @@ fn main() {
     let found = shot::find_all(&board, &book, &scan.shots);
     for (n, (s, f)) in scan.shots.iter().zip(&found).enumerate() {
         println!(
-            "{} from {:?} on {} screenshot(s):",
+            "{} from {:?}{} on {} screenshot(s):",
             if s.offer { "offer" } else { "contract" },
-            s.pickup.as_deref().unwrap_or("?"),
+            shot::pickup_names(s),
+            if s.pickups_cut {
+                " (a pickup line not read)"
+            } else {
+                ""
+            },
             s.files
         );
         for st in &s.stops {

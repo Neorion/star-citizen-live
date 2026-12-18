@@ -1354,7 +1354,7 @@ fn a_typed_in_amount_is_kept_apart_and_the_log_replaces_it() {
     // It is saved with the board.
     drop(h);
     let h = CargoHandle::open(dir.path());
-    assert_eq!(h.board().version, 8);
+    assert_eq!(h.board().version, 9);
     assert_eq!(h.board().missions[M1].parcels[&k0].scu_typed, Some(75));
     // Undo and clear.
     assert!(h.set_scu(M1, &k0, Some(80)));
@@ -2507,7 +2507,7 @@ fn a_version_6_file_still_loads() {
     let h = CargoHandle::open(dir.path());
     assert_eq!(h.last_error(), None);
     let b = h.board();
-    assert_eq!(b.version, 8);
+    assert_eq!(b.version, 9);
     let m = &b.missions[M1];
     assert_eq!((m.shot_image.as_deref(), m.shot_loose.len()), (None, 1));
     assert_eq!(m.parcels[&k].amount(), Some((75, AmountFrom::Shot)));
@@ -2544,7 +2544,7 @@ fn a_fill_keeps_where_its_screenshot_is_and_saves_it() {
     drop(h);
     // Saved with the board and read back.
     let again = CargoHandle::open(&data);
-    assert_eq!(again.board().version, 8);
+    assert_eq!(again.board().version, 9);
     assert_eq!(again.shot_source(M2), Some(with_panel));
     assert_eq!(again.shot_source(M1), Some(no_panel));
 }
@@ -2560,10 +2560,269 @@ fn a_version_7_file_still_loads() {
     let h = CargoHandle::open(dir.path());
     assert_eq!(h.last_error(), None);
     let b = h.board();
-    assert_eq!(b.version, 8);
+    assert_eq!(b.version, 9);
     let m = &b.missions[M1];
     assert_eq!(m.shot_image.as_deref(), Some(format!("{M1}.jpg").as_str()));
     assert_eq!(m.shot_source, None);
     assert_eq!(m.parcels[&k].amount(), Some((75, AmountFrom::Shot)));
     assert_eq!(h.shot_source(M1), None);
+}
+
+#[test]
+fn a_version_8_file_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let k = key(G1);
+    let v8 = format!(
+        r#"{{"version":8,"session":1,"sessionKey":"{T0}","missions":{{"{M1}":{{"missionId":"{M1}","session":1,"title":"Experienced | <EM3>DIRECT</EM3> Stellar Large Haul | A > B","stopsKnown":true,"shotSource":"x.png","parcels":{{"{k}":{{"dropKey":"{k}","commodity":"Waste","scuTyped":75,"scuShot":true,"shot":true}}}}}}}},"stations":{{}}}}"#
+    );
+    std::fs::write(dir.path().join(crate::FILE_NAME), v8).unwrap();
+    let h = CargoHandle::open(dir.path());
+    assert_eq!(h.last_error(), None);
+    let b = h.board();
+    assert_eq!(b.version, 9);
+    let m = &b.missions[M1];
+    assert_eq!((m.pickup.as_deref(), m.pickup_shot), (None, false));
+    assert!(m.shot_pickups.is_empty());
+    // A title saved with the game's emphasis tags shows without them.
+    assert_eq!(m.contract_type(), "DIRECT Stellar Large Haul");
+    assert_eq!(m.rank().as_deref(), Some("Experienced"));
+}
+
+// The pickup from a contract screenshot (Neo, 2026-12-18: "the log entry
+// from location does not update"). Made-up places and positions.
+
+const TO_STATION: &str = "Member | Stellar Medium Haul | to Placeholder Station";
+const YARD: &str = "Placeholder Yard";
+const DOCK: &str = "Placeholder Dock";
+
+/// A "to" contract: the log names no pickup. One drop-off, and one pickup
+/// marker per place in `pickups`.
+fn to_contract(pickups: &[[f64; 3]]) -> Vec<ParsedLine> {
+    let mut l = vec![start(T0), marker_at(M1, &key(G1), NEAR, 7)];
+    for (n, at) in pickups.iter().enumerate() {
+        l.push(marker_at(M1, &format!("pickup_{G1}_{n}"), *at, 7));
+    }
+    l.push(accept("2026-06-28T18:01:00.000Z", M1, TO_STATION));
+    l
+}
+
+fn shot_from(pickups: &[&str], scu: u32) -> Shot {
+    Shot {
+        pickup: pickups.first().map(|p| p.to_string()),
+        pickups: pickups.iter().map(|p| p.to_string()).collect(),
+        ..shot_of(&[(scu, "Placeholder Station")])
+    }
+}
+
+#[test]
+fn a_screenshot_gives_the_pickup_the_log_does_not_and_undo_takes_it_back() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&to_contract(&[RUIN]));
+    assert_eq!(h.board().missions[M1].pickup, None);
+    let s = shot_from(&[YARD], 75);
+    // Naming the pickup counts as something to fill in.
+    let Found::One(fit) = h.find_shot(&s) else {
+        panic!("{:?}", h.find_shot(&s));
+    };
+    assert!(fit.adds >= 2, "{fit:?}");
+    assert!(h.fill_from_shot(M1, &s));
+    let b = h.board();
+    let m = &b.missions[M1];
+    assert_eq!((m.pickup.as_deref(), m.pickup_shot), (Some(YARD), true));
+    // Shown wherever the pickup shows, marked as from a screenshot.
+    let c = card(&b, M1);
+    assert_eq!((c.pickup.as_deref(), c.pickup_shot), (Some(YARD), true));
+    let r = route::build_named(&b, None, Some(&h.places()));
+    assert_eq!(r.hubs[0].pickup.as_deref(), Some(YARD));
+    assert!(r.hubs[0].pickup_shot);
+    assert!(!r
+        .notes
+        .iter()
+        .any(|n| n.contains("do not log their pickup")));
+    let places = by_place(&h);
+    assert_eq!(at(&places, YARD).source, NameSource::Shot);
+    assert_eq!(at(&places, YARD).pickups.len(), 1);
+    // The same screenshot again adds nothing.
+    assert!(matches!(h.find_shot(&s), Found::One(f) if f.adds == 0));
+    // Undo puts the contract back as it was.
+    assert_eq!(h.undo(), Some("screenshot fill"));
+    let m = &h.board().missions[M1];
+    assert_eq!((m.pickup.as_deref(), m.pickup_shot), (None, false));
+    // A pickup the log names later replaces the screenshot's.
+    assert!(h.fill_from_shot(M1, &s));
+    h.apply_lines(&[accept(
+        "2026-06-28T18:03:00.000Z",
+        M1,
+        "Member | Stellar Medium Haul | from Placeholder Depot",
+    )]);
+    let m = &h.board().missions[M1];
+    assert_eq!(
+        (m.pickup.as_deref(), m.pickup_shot),
+        (Some("Placeholder Depot"), false)
+    );
+}
+
+#[test]
+fn a_screenshot_never_changes_a_pickup_the_log_gives() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&two_contracts());
+    // Another pickup on the screen: not this contract.
+    let s = shot_from(&[YARD], 60);
+    let b = h.board();
+    let mut book = h.places();
+    assert_eq!(shot::fit(&b.missions[M2], &book, &s), None);
+    // Even made to fit, the log's pickup stays.
+    let same = shot_from(&["Ruin Station"], 60);
+    let mut m = b.missions[M2].clone();
+    let fit = shot::fit(&m, &book, &same).expect("fits");
+    shot::fill(&mut m, &mut book, &fit, &s);
+    assert_eq!(
+        (m.pickup.as_deref(), m.pickup_shot),
+        (Some("Ruin Station"), false)
+    );
+    assert!(m.shot_pickups.is_empty());
+}
+
+#[test]
+fn a_contract_screen_with_several_pickups_lists_them() {
+    let lines = screen(
+        &[
+            "O Deliver 0/141 SCU of Waste to Placeholder Station above",
+            "Pyro VI.",
+            "o Collect Waste from Placeholder Yard.",
+            "O Collect Waste from Placeholder Dock.",
+            "o Collect Waste from Placeholder Yard.",
+        ],
+        true,
+    );
+    let Read::Contract(s) = shot::read(&lines) else {
+        panic!("not read: {:?}", shot::read(&lines));
+    };
+    assert_eq!(s.stops, [stop(141, "Placeholder Station above Pyro VI")]);
+    // Each place once, in screen order; the first is the pickup.
+    assert_eq!(s.pickups, [YARD, DOCK]);
+    assert_eq!(s.pickup.as_deref(), Some(YARD));
+    assert!(!s.pickups_cut);
+    // A "Collect" line cut short or misread: the list may miss a place.
+    for bad in ["Collect W", "O Collect Waste f Gd's Place."] {
+        let mut cut = lines.clone();
+        cut.insert(cut.len() - 1, bad.to_string());
+        let Read::Contract(c) = shot::read(&cut) else {
+            panic!()
+        };
+        assert!(c.pickups_cut, "{bad}");
+        assert_eq!(c.pickups, [YARD, DOCK]);
+    }
+    // Two screenshots of it fold into one, keeping the list read in full.
+    let mut part = (*s).clone();
+    part.pickups = vec![YARD.to_string()];
+    part.pickups_cut = true;
+    let merged = shot::merge(vec![part, (*s).clone()]);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].pickups, [YARD, DOCK]);
+    assert!(!merged[0].pickups_cut);
+}
+
+#[test]
+fn several_pickups_are_listed_and_named_once_they_can_be_told_apart() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&to_contract(&[RUIN, THIRD]));
+    // A screenshot that missed a pickup line: one name for two places.
+    // Nothing is said about the pickups.
+    assert!(h.fill_from_shot(M1, &shot_from(&[YARD], 141)));
+    let m = &h.board().missions[M1];
+    assert_eq!(m.pickup, None);
+    assert!(m.shot_pickups.is_empty());
+    assert_eq!(h.places().name(&[9000, 0, 0]), None);
+    h.undo();
+    // A cut line: the list may be short, so it is not kept.
+    let mut cut = shot_from(&[YARD, DOCK], 141);
+    cut.pickups_cut = true;
+    assert!(h.fill_from_shot(M1, &cut));
+    assert!(h.board().missions[M1].shot_pickups.is_empty());
+    h.undo();
+    // Both read: the contract lists them, its pickup stays empty, and
+    // neither place can be told from the other yet.
+    let s = shot_from(&[YARD, DOCK], 141);
+    assert!(h.fill_from_shot(M1, &s));
+    let b = h.board();
+    let m = &b.missions[M1];
+    assert_eq!((m.pickup.as_deref(), m.pickup_shot), (None, false));
+    assert_eq!(m.shot_pickups, [YARD, DOCK]);
+    let c = card(&b, M1);
+    assert_eq!((c.shot_pickups.len(), c.pickup_places), (2, 2));
+    let r = route::build_named(&b, None, Some(&h.places()));
+    assert_eq!(r.hubs[0].shot_pickups, [YARD, DOCK]);
+    assert!(!r
+        .notes
+        .iter()
+        .any(|n| n.contains("do not log their pickup")));
+    assert_eq!(h.places().name(&[9000, 0, 0]), None);
+    assert_eq!(h.places().name(&[3000, 0, 0]), None);
+    // A screenshot listing other places is another contract's.
+    assert_eq!(
+        shot::fit(
+            &b.missions[M1],
+            &h.places(),
+            &shot_from(&[YARD, "Placeholder Pier"], 141)
+        ),
+        None
+    );
+    // One of them gets its name: the other is the name left.
+    assert!(h.name_place([3000, 0, 0], Some(DOCK)));
+    assert_eq!(h.places().name(&[9000, 0, 0]), Some((YARD, NameFrom::Shot)));
+}
+
+#[test]
+fn several_pickups_are_not_named_against_the_place_table() {
+    // The table names a pickup place the screenshot does not list: the
+    // list is not taken for this contract's places.
+    let h = CargoHandle::in_memory();
+    let mut lines = to_contract(&[RUIN, THIRD]);
+    lines.push(marker_at(M2, &key(G2), [3000.0, 0.0, 0.0], 7));
+    lines.push(deliver(
+        "2026-06-28T18:02:00.000Z",
+        M2,
+        G2,
+        0,
+        5,
+        "Waste",
+        "Placeholder Pier",
+    ));
+    h.apply_lines(&lines);
+    assert_eq!(
+        h.places().name(&[3000, 0, 0]),
+        Some(("Placeholder Pier", NameFrom::Delivery))
+    );
+    assert!(h.fill_from_shot(M1, &shot_from(&[YARD, DOCK], 141)));
+    assert_eq!(h.places().name(&[9000, 0, 0]), None);
+}
+
+#[test]
+fn an_a_to_b_title_names_both_ends() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&[
+        start(T0),
+        marker_at(M1, &format!("pickup_{G1}_0"), RUIN, 7),
+        marker_at(M1, &key(G1), NEAR, 7),
+        accept(
+            "2026-06-28T18:01:00.000Z",
+            M1,
+            "Experienced | <EM3>DIRECT</EM3> Stellar Large Haul | Placeholder Yard > Placeholder Station",
+        ),
+    ]);
+    let b = h.board();
+    let m = &b.missions[M1];
+    assert_eq!(m.pickup.as_deref(), Some(YARD));
+    assert!(!m.pickup_shot);
+    assert_eq!(m.title_dropoff.as_deref(), Some("Placeholder Station"));
+    assert_eq!(m.contract_type(), "DIRECT Stellar Large Haul");
+    let c = card(&b, M1);
+    assert_eq!(c.dropoffs, ["Placeholder Station"]);
+    let book = h.places();
+    assert_eq!(book.name(&[9000, 0, 0]), Some((YARD, NameFrom::Title)));
+    assert_eq!(
+        book.name(&[100, 0, 0]),
+        Some(("Placeholder Station", NameFrom::Title))
+    );
 }

@@ -562,6 +562,15 @@ impl TextReader for FakeReader {
                 "Deliver 0/60 SCU of Waste to Checkmate at the L4 Lagrange of Pyro II.",
                 "o Collect Waste from Ruin Station.",
             ]),
+            "to.png" => contract(&[
+                "Deliver 0/75 SCU of Waste to Placeholder Station.",
+                "o Collect Waste from Placeholder Yard.",
+            ]),
+            "multi.png" => contract(&[
+                "Deliver 0/141 SCU of Waste to Placeholder Station.",
+                "o Collect Waste from Placeholder Yard.",
+                "O Collect Waste from Placeholder Dock.",
+            ]),
             "five.png" => contract(&[
                 "Deliver 0/1 SCU of Waste to Orbituary.",
                 "Deliver 0/2 SCU of Waste to Endgame.",
@@ -1652,7 +1661,7 @@ fn one_stop_shot() -> gc_cargo::shot::Shot {
     .map(|s| s.to_string())
     .collect();
     match gc_cargo::shot::read(&lines) {
-        gc_cargo::shot::Read::Contract(s) => s,
+        gc_cargo::shot::Read::Contract(s) => *s,
         other => panic!("not read as a contract: {other:?}"),
     }
 }
@@ -1762,4 +1771,129 @@ fn rows_stay_inside_a_narrow_window() {
             }
         }
     }
+}
+
+// The pickup from a contract screenshot (Neo, 2026-12-18). Made-up places.
+
+/// A "to" contract: the log names no pickup. One drop-off, one pickup
+/// marker per x in `pickups`.
+fn to_contract(pickups: &[f64]) -> Vec<ParsedLine> {
+    let mut l = vec![
+        p("<2026-06-28T18:00:00.000Z> Log started on Sat Jun 28 18:00:00 2026"),
+        marker_at(M1, "dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0", 100.0),
+    ];
+    for (n, x) in pickups.iter().enumerate() {
+        l.push(marker_at(
+            M1,
+            &format!("pickup_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_{n}"),
+            *x,
+        ));
+    }
+    l.push(p(&format!("<2026-06-28T18:01:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Contract Accepted:  Member | Stellar Medium Haul | to Placeholder Station <EM4>[50/100 Rep]</EM4>: \" [15] to queue. New queue size: 1, MissionId: [{M1}], ObjectiveId: []")));
+    l
+}
+
+/// Reads the folder and fills in its one draft.
+fn fill_the_draft(h: &mut Harness<'static, St>) {
+    h.get_by_label("Read screenshots").click();
+    wait_read(h);
+    assert_eq!(count(h, "Fill in"), 1);
+    h.get_by_label("Fill in").click();
+    h.run();
+}
+
+#[test]
+fn a_screenshots_pickup_shows_on_every_view_and_undo_takes_it_back() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&to_contract(&[9000.0]));
+    let dir = shots(&["to.png"]);
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    let mut h = harness_reading(board.clone(), folder_prefs(&dir), Some(reader));
+    assert!(has(&h, "Pickup not in log \u{2192} Placeholder Station"));
+    fill_the_draft(&mut h);
+    // Plan: the card's route line, and on the open card the source.
+    assert!(has(&h, "Placeholder Yard \u{2192} Placeholder Station"));
+    assert!(!has(&h, "Pickup not in log"));
+    let tags = count(&h, "from screenshot");
+    open_all(&mut h);
+    assert!(has(&h, "From Placeholder Yard"));
+    assert_eq!(count(&h, "from screenshot"), tags + 1);
+    close_all(&mut h);
+    // Fly: the stop group says where the pickup is, and where that came from.
+    h.get_by_label("Fly").click();
+    h.run();
+    assert!(has(
+        &h,
+        "Stop group 1: Pick up at Placeholder Yard (from screenshot)"
+    ));
+    assert!(!has(&h, "do not log their pickup"));
+    // By location: the pickup place has the screenshot's name, and says so.
+    h.get_by_label("By location").click();
+    h.run();
+    assert!(has(&h, "Placeholder Yard"));
+    assert!(has(&h, "name from your contract screenshot"));
+    assert!(has(&h, "Pick up here: 75 SCU (75 from screenshot)"));
+    // Undo puts it back on every view.
+    h.get_by_label("Undo screenshot fill").click();
+    h.run();
+    assert!(!has(&h, "Placeholder Yard"));
+    h.get_by_label("Plan").click();
+    h.run();
+    assert!(has(&h, "Pickup not in log \u{2192} Placeholder Station"));
+}
+
+#[test]
+fn a_pickup_the_log_names_later_replaces_the_screenshots() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&to_contract(&[9000.0]));
+    let dir = shots(&["to.png"]);
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    let mut h = harness_reading(board.clone(), full(folder_prefs(&dir)), Some(reader));
+    fill_the_draft(&mut h);
+    open_all(&mut h);
+    assert!(has(&h, "From Placeholder Yard"));
+    board.apply_lines(&[p(&format!("<2026-06-28T18:05:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Contract Accepted:  Member | Stellar Medium Haul | from Placeholder Depot <EM4>[50/100 Rep]</EM4>: \" [15] to queue. New queue size: 1, MissionId: [{M1}], ObjectiveId: []"))]);
+    h.run();
+    open_all(&mut h);
+    assert!(has(&h, "From Placeholder Depot"));
+    assert!(!has(&h, "Placeholder Yard"));
+    h.get_by_label("Fly").click();
+    h.run();
+    assert!(has(&h, "Stop group 1: Pick up at Placeholder Depot \u{b7}"));
+}
+
+#[test]
+fn a_screenshot_with_several_pickups_shows_them_on_every_view() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&to_contract(&[9000.0, 3000.0]));
+    let dir = shots(&["multi.png"]);
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    let mut h = harness_reading(board.clone(), folder_prefs(&dir), Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert!(has(&h, "Contract from 2 pickups, on 1 screenshot(s)"));
+    h.get_by_label("Fill in").click();
+    h.run();
+    assert!(has(&h, "2 pickups \u{2192} Placeholder Station"));
+    open_all(&mut h);
+    assert!(has(
+        &h,
+        "From 2 pickups: Placeholder Yard, Placeholder Dock"
+    ));
+    close_all(&mut h);
+    h.get_by_label("Fly").click();
+    h.run();
+    assert!(has(
+        &h,
+        "Pick up at 2 places (from screenshot): Placeholder Yard, Placeholder Dock"
+    ));
+    // By location: the two pickup places cannot be told apart yet (the
+    // drop-off is named from the screenshot).
+    h.get_by_label("By location").click();
+    h.run();
+    assert!(has(&h, "Unnamed stop A"));
+    assert!(has(&h, "Unnamed stop B"));
+    assert!(!has(&h, "Placeholder Yard"));
+    let m = &board.board().missions[M1];
+    assert_eq!((m.pickup.as_deref(), m.shot_pickups.len()), (None, 2));
 }

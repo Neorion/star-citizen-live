@@ -487,7 +487,7 @@ pub fn scan(folder: &Path, since_ms: Option<f64>, seen: &Seen, reader: &dyn Text
                     s.sources = vec![key];
                     s.newest = Some(path.clone());
                     s.panel = panel_rect(&page).map(|rect| Panel { file: path, rect });
-                    shots.push(s);
+                    shots.push(*s);
                 }
                 Read::Unclear => out.unclear += 1,
                 Read::Other | Read::Offer => out.others.push(key),

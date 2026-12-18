@@ -40,6 +40,11 @@ pub struct Leg {
 pub struct Hub {
     /// `None` when the log does not name the pickup.
     pub pickup: Option<String>,
+    /// Every contract here has `pickup` from a contract screenshot only.
+    pub pickup_shot: bool,
+    /// Pickup places a contract screenshot listed, for contracts with
+    /// several (`pickup` is then `None`).
+    pub shot_pickups: Vec<String>,
     pub body: Option<String>,
     pub collect_scu: u32,
     pub missions: usize,
@@ -108,11 +113,14 @@ pub fn build_named(board: &Board, ship_scu: Option<u32>, book: Option<&PlaceBook
         if carried {
             r.carried_over += 1;
         }
-        let hub = match hubs.iter().position(|h| h.pickup == m.pickup) {
+        let same = |h: &Hub| h.pickup == m.pickup && h.shot_pickups == m.shot_pickups;
+        let hub = match hubs.iter().position(same) {
             Some(i) => &mut hubs[i],
             None => {
                 hubs.push(Hub {
                     pickup: m.pickup.clone(),
+                    pickup_shot: true,
+                    shot_pickups: m.shot_pickups.clone(),
                     body: m.pickup.as_deref().and_then(places::body_of_station),
                     collect_scu: 0,
                     missions: 0,
@@ -124,6 +132,8 @@ pub fn build_named(board: &Board, ship_scu: Option<u32>, book: Option<&PlaceBook
         };
         hub.missions += 1;
         hub.carried_over &= carried;
+        // The log confirms the name once any contract here has it.
+        hub.pickup_shot &= m.pickup_shot;
         let base = Leg {
             mission_id: m.mission_id.clone(),
             contract_type: m.contract_type(),
@@ -258,7 +268,7 @@ pub fn build_named(board: &Board, ship_scu: Option<u32>, book: Option<&PlaceBook
     }
     let no_pickup: usize = hubs
         .iter()
-        .filter(|h| h.pickup.is_none())
+        .filter(|h| h.pickup.is_none() && h.shot_pickups.is_empty())
         .map(|h| h.missions)
         .sum();
     if no_pickup > 0 {
@@ -318,6 +328,13 @@ pub struct Card {
     pub contract_type: String,
     pub reward: Option<String>,
     pub pickup: Option<String>,
+    /// `pickup` was read from a contract screenshot.
+    pub pickup_shot: bool,
+    /// Pickup places a contract screenshot listed, when it listed several.
+    pub shot_pickups: Vec<String>,
+    /// Distinct pickup places by marker position (0 when the log has no
+    /// pickup marker).
+    pub pickup_places: usize,
     /// Drop-off places, in planet order, without repeats.
     pub dropoffs: Vec<String>,
     pub scu_done: u32,
@@ -428,6 +445,9 @@ pub fn cards(board: &Board) -> Vec<Card> {
                 contract_type: m.contract_type(),
                 reward: m.reward.clone(),
                 pickup: m.pickup.clone(),
+                pickup_shot: m.pickup_shot,
+                shot_pickups: m.shot_pickups.clone(),
+                pickup_places: m.pickup_spots().len(),
                 dropoffs: drops.into_iter().map(|d| d.1).collect(),
                 scu_done: done,
                 scu_total: total,
@@ -507,6 +527,8 @@ pub struct Stop {
     pub tracked: bool,
     /// Parcels to unload here: (mission id, drop key).
     pub parcels: Vec<(String, String)>,
+    /// The place name was read from a contract screenshot.
+    pub shot: bool,
 }
 
 /// Where the player is, from a live source. Nothing fills it yet: the
@@ -545,16 +567,24 @@ pub fn stops_tracked(r: &Route, tracked: Option<&str>) -> Vec<Stop> {
     let mut out: Vec<Stop> = Vec::new();
     for h in r.hubs.iter().filter(|h| !h.carried_over) {
         let waiting: Vec<&Leg> = h.legs.iter().filter(|l| l.awaiting).collect();
-        if let (Some(p), false) = (&h.pickup, waiting.is_empty()) {
-            out.push(Stop {
-                kind: StopKind::Pickup,
-                place: p.clone(),
-                body: h.body.clone(),
-                items: waiting.iter().map(|l| l.contract_type.clone()).collect(),
-                scu: 0,
-                tracked: false,
-                parcels: Vec::new(),
-            });
+        // One pickup, or each place a screenshot listed.
+        let pickups: Vec<(String, bool)> = match &h.pickup {
+            Some(p) => vec![(p.clone(), h.pickup_shot)],
+            None => h.shot_pickups.iter().map(|p| (p.clone(), true)).collect(),
+        };
+        if !waiting.is_empty() {
+            for (p, shot) in pickups {
+                out.push(Stop {
+                    kind: StopKind::Pickup,
+                    body: places::body_of_station(&p),
+                    place: p,
+                    items: waiting.iter().map(|l| l.contract_type.clone()).collect(),
+                    scu: 0,
+                    tracked: false,
+                    parcels: Vec::new(),
+                    shot,
+                });
+            }
         }
         for l in &h.legs {
             let Some(place) = &l.dropoff else { continue };
@@ -584,6 +614,7 @@ pub fn stops_tracked(r: &Route, tracked: Option<&str>) -> Vec<Stop> {
                     scu: l.scu.unwrap_or(0),
                     tracked: false,
                     parcels: parcel.into_iter().collect(),
+                    shot: false,
                 }),
             }
         }

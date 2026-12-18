@@ -849,7 +849,7 @@ impl CargoScreen {
             return "a contract".to_string();
         };
         let mut s = c.contract_type.clone();
-        if let Some(p) = &c.pickup {
+        if let Some((p, _)) = card::pickup_text(c) {
             s.push_str(&format!(" from {p}"));
         }
         let stops: Vec<String> = c
@@ -2048,10 +2048,15 @@ fn place(name: Option<&str>, body: Option<&str>, missing: &str) -> String {
 
 fn hub_title(i: usize, h: &Hub) -> String {
     let from = place(h.pickup.as_deref(), h.body.as_deref(), "Pickup not in log");
-    let from = if h.pickup.is_some() {
-        format!("Pick up at {from}")
-    } else {
-        from
+    let from = match (&h.pickup, h.shot_pickups.as_slice()) {
+        (Some(_), _) if h.pickup_shot => format!("Pick up at {from} (from screenshot)"),
+        (Some(_), _) => format!("Pick up at {from}"),
+        (None, []) => from,
+        (None, names) => format!(
+            "Pick up at {} places (from screenshot): {}",
+            names.len(),
+            names.join(", ")
+        ),
     };
     format!("Stop group {}: {from} \u{b7} {} SCU", i + 1, h.collect_scu)
 }
@@ -2177,6 +2182,9 @@ fn next_card(
                 .strong()
                 .color(theme::INK_STRONG),
         );
+        if s.shot {
+            card::tag(ui, "name from your contract screenshot", theme::SHOT);
+        }
         let verb = match s.kind {
             StopKind::Pickup => "Pick up",
             StopKind::Dropoff => "Drop",
@@ -2598,10 +2606,13 @@ fn whole_button(ui: &mut Ui, source: Option<&Path>) -> bool {
 
 /// "Contract offer from Ruin Station, on 2 screenshot(s)".
 fn draft_title(shot: &Shot) -> String {
-    let from = shot
-        .pickup
-        .as_deref()
-        .map_or_else(String::new, |p| format!(" from {p}"));
+    let from = match shot.pickups.as_slice() {
+        [_, _, ..] => format!(" from {} pickups", shot.pickups.len()),
+        _ => shot
+            .pickup
+            .as_deref()
+            .map_or_else(String::new, |p| format!(" from {p}")),
+    };
     let kind = if shot.offer {
         "Contract offer"
     } else {
@@ -2784,8 +2795,15 @@ fn card_details(ui: &mut Ui, c: &Card, cx: &mut CardCx<'_>) -> Option<Click> {
     if !c.details_known {
         sub(ui, "Active in game; details not in the log yet");
     }
-    if let Some(p) = &c.pickup {
-        sub(ui, format!("From {p}"));
+    if let Some((_, from)) = card::pickup_text(c) {
+        if card::pickup_from_shot(c) {
+            ui.horizontal_wrapped(|ui| {
+                sub(ui, format!("From {from}"));
+                card::tag(ui, "from screenshot", theme::SHOT);
+            });
+        } else {
+            sub(ui, format!("From {from}"));
+        }
     }
     for d in &c.dropoffs {
         sub(ui, format!("To {d}"));
