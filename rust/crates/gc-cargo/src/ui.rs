@@ -55,7 +55,7 @@ use crate::reader::{self, Scan, TextReader};
 use crate::route::{self, Card, Hub, Leg, Position, Route, Stage, Stop, StopKind};
 use crate::shot::{Fit, Found, Shot};
 use crate::{CargoHandle, Health, Manual, OBSERVER};
-use egui::{vec2, Align, Layout, Margin, Rect, RichText, Sense, Stroke, Ui};
+use egui::{vec2, Align, Color32, Layout, Margin, Rect, RichText, Sense, Stroke, Ui};
 use gc_screen::{Action, Cx, PickKind, Screen, ScreenClass, ShellEvent};
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{
@@ -1449,50 +1449,168 @@ fn place_panel(
     click
 }
 
+/// One contract's work at a place, drawn like a Plan card line: the
+/// contract on the left, the amount and where it came from on the right.
+/// A screen reader hears the whole sentence, e.g. "To do: Stellar Medium
+/// Haul, Waste, 75 SCU (typed in)".
 fn place_row(ui: &mut Ui, r: &Row, edit: &mut Option<ScuEdit>) -> Option<Click> {
-    let mut click = None;
-    let mut text = format!("{}: {}", if r.done { "Done" } else { "To do" }, r.contract);
+    let head = format!("{}: {}", if r.done { "Done" } else { "To do" }, r.contract);
+    let mut full = head.clone();
+    let mut words = head;
     if let Some(c) = &r.commodity {
-        text.push_str(&format!(" \u{b7} {c}"));
+        full.push_str(&format!(" \u{b7} {c}"));
+        words.push_str(&format!(" \u{b7} {c}"));
     }
-    text.push_str(&format!(" \u{b7} {}", r.amount_text()));
+    full.push_str(&format!(" \u{b7} {}", r.amount_text()));
+    let mut extra = String::new();
     if let Some((done, seen)) = r.progress.filter(|p| p.1 > 0) {
-        text.push_str(&format!(" \u{b7} picked up {done} of {seen}"));
+        extra.push_str(&format!(" \u{b7} picked up {done} of {seen}"));
     }
     if r.carried_over {
-        text.push_str(" \u{b7} carried over");
+        extra.push_str(" \u{b7} carried over");
     }
-    ui.horizontal_wrapped(|ui| {
+    full.push_str(&extra);
+    words.push_str(&extra);
+    let muted = r.done || r.carried_over;
+    let mut words = RichText::new(words);
+    if muted {
+        words = words.color(theme::MUTED);
+    }
+    let mut bits = Vec::new();
+    if r.tracked {
+        bits.push(Bit::Tag("tracked in game".into(), theme::SUCCESS));
+    }
+    let ink = if muted { theme::MUTED } else { theme::INK };
+    match r.scu {
+        Some(s) => {
+            bits.push(Bit::Amount(format!("{s} SCU"), ink));
+            if r.scu_typed > 0 {
+                let note = not_log_note(r.scu_typed, r.scu_shot);
+                // Only part of it not from the log: say how much.
+                let tag = if r.scu_typed >= s {
+                    note.to_string()
+                } else {
+                    format!("{} {note}", r.scu_typed)
+                };
+                bits.push(Bit::Tag(tag, card::source_color(r.scu_shot)));
+            }
+            if r.no_amount > 0 {
+                bits.push(Bit::Needs(
+                    format!("+ {} stop(s) with no amount", r.no_amount),
+                    None,
+                ));
+            }
+        }
+        None if r.done => bits.push(Bit::Tag("SCU not in the log".into(), theme::MUTED)),
         // A drop-off with no amount at all is for the player to fill in.
-        let needs_amount = r.scu.is_none() && !r.done && !r.drop_key.is_empty();
-        if needs_amount {
-            let (rect, resp) = ui.allocate_exact_size(vec2(8.0, 16.0), Sense::hover());
-            gc_ui_kit::widgets::icons::exclaim(ui.painter(), rect, theme::WARNING);
-            resp.on_hover_text("No amount in the log: type it in from your contract manager.");
-            ui.add_space(4.0);
-        } else {
+        None => bits.push(Bit::Needs(
+            "SCU not in the log".into(),
+            (!r.drop_key.is_empty())
+                .then_some("No amount in the log: type it in from your contract manager."),
+        )),
+    }
+    // Only a drop-off stop has an amount of its own, and the log's wins.
+    let from_log = r.scu.is_some() && r.scu_typed == 0;
+    let control = !r.drop_key.is_empty() && !r.done && !from_log;
+    let editing = edit
+        .as_ref()
+        .is_some_and(|e| e.mission == r.mission_id && e.key == r.drop_key);
+    let typed = r.scu.filter(|_| r.scu_typed > 0);
+    let control =
+        control.then_some(|ui: &mut Ui| scu_control(ui, edit, &r.mission_id, &r.drop_key, typed));
+    list_row(ui, words, &full, &bits, editing, control)
+}
+
+/// Below this width a list row puts its amount and controls on a line of
+/// their own, so they never push its words off the left edge.
+const ROW_STACK_W: f32 = 520.0;
+
+/// One piece at the right of a list row.
+enum Bit {
+    /// "75 SCU", in the ink the Plan cards use for amounts.
+    Amount(String, Color32),
+    /// A small coloured word, as on the cards ("typed in").
+    Tag(String, Color32),
+    /// An amber "!" and words, with an optional hover text.
+    Needs(String, Option<&'static str>),
+}
+
+fn draw_bit(ui: &mut Ui, b: &Bit) {
+    match b {
+        Bit::Amount(t, c) => {
+            ui.label(RichText::new(t).size(13.0).color(*c));
+        }
+        Bit::Tag(t, c) => {
+            card::tag(ui, t, *c);
+        }
+        Bit::Needs(t, hover) => {
+            let r = card::needs_you(ui, t);
+            if let Some(h) = hover {
+                r.on_hover_text(*h);
+            }
+        }
+    }
+}
+
+/// A row of the By location and Fly lists, laid out like a Plan card
+/// line: `words` at the left, cut short when long (the whole of `full`
+/// on hover), then `bits` and `control` at the right. `full` is also the
+/// row's accessible label, so a screen reader hears the whole sentence.
+/// In a narrow column, or while `stacked` (a field being typed in), the
+/// bits and control go on a second line that wraps, left to right.
+fn list_row(
+    ui: &mut Ui,
+    words: impl Into<egui::WidgetText>,
+    full: &str,
+    bits: &[Bit],
+    stacked: bool,
+    control: Option<impl FnOnce(&mut Ui) -> Option<Click>>,
+) -> Option<Click> {
+    let w = ui.available_width();
+    if stacked || w < ROW_STACK_W {
+        ui.horizontal(|ui| {
             ui.add_space(12.0);
+            row_words(ui, words, full);
+        });
+        if bits.is_empty() && control.is_none() {
+            return None;
         }
-        let mut t = RichText::new(text);
-        if r.done || r.carried_over {
-            t = t.color(theme::MUTED);
+        return ui
+            .horizontal_wrapped(|ui| {
+                ui.add_space(12.0);
+                for b in bits {
+                    draw_bit(ui, b);
+                }
+                control.and_then(|c| c(ui))
+            })
+            .inner;
+    }
+    let h = ui.spacing().interact_size.y.max(LINE_H);
+    ui.allocate_ui_with_layout(vec2(w, h), Layout::right_to_left(Align::Center), |ui| {
+        let click = control.and_then(|c| c(ui));
+        for b in bits.iter().rev() {
+            draw_bit(ui, b);
         }
-        ui.label(t);
-        if r.tracked {
-            ui.label(
-                RichText::new("tracked in game")
-                    .size(12.0)
-                    .color(theme::SUCCESS),
-            );
-        }
-        // Only a drop-off stop has an amount of its own, and the log's wins.
-        let from_log = r.scu.is_some() && r.scu_typed == 0;
-        if !r.drop_key.is_empty() && !r.done && !from_log {
-            let typed = r.scu.filter(|_| r.scu_typed > 0);
-            click = scu_control(ui, edit, &r.mission_id, &r.drop_key, typed);
-        }
-    });
-    click
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.add_space(12.0);
+            row_words(ui, words, full);
+        });
+        click
+    })
+    .inner
+}
+
+/// The words of a list row, cut short to fit, with `full` on hover and as
+/// what a screen reader hears.
+fn row_words(ui: &mut Ui, words: impl Into<egui::WidgetText>, full: &str) {
+    let resp = ui
+        .add(
+            egui::Label::new(words)
+                .truncate()
+                .show_tooltip_when_elided(false),
+        )
+        .on_hover_text(full);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, full));
 }
 
 /// "Name this place": a button, then a field with Save and Cancel. Saving
@@ -1633,30 +1751,76 @@ fn leg_row(ui: &mut Ui, n: usize, l: &Leg) {
         l.body.as_deref(),
         "drop-off not in log yet",
     );
-    let text = match (l.scu, &l.commodity) {
-        (Some(scu), Some(c)) if l.typed => {
-            let how = not_log_note(1, u32::from(l.shot));
-            format!("{n}. Drop {scu} SCU {c} at {to} ({how})")
-        }
-        (Some(scu), Some(c)) => format!("{n}. Drop {scu} SCU {c} at {to}"),
-        _ => format!("{n}. {to}: cargo not picked up yet"),
+    // The sentence a screen reader hears; the row shows the amount and
+    // its source at the right instead, as the Plan cards do.
+    let ink = if l.carried_over {
+        theme::MUTED
+    } else {
+        theme::INK
     };
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(12.0);
-        let mut t = RichText::new(text);
-        if l.carried_over {
-            t = t.color(theme::MUTED);
+    let mut bits = Vec::new();
+    let (text, words) = match (l.scu, &l.commodity) {
+        (Some(scu), Some(c)) => {
+            bits.push(Bit::Amount(format!("{scu} SCU"), ink));
+            let mut text = format!("{n}. Drop {scu} SCU {c} at {to}");
+            if l.typed {
+                let how = not_log_note(1, u32::from(l.shot));
+                text.push_str(&format!(" ({how})"));
+                bits.push(Bit::Tag(how.into(), card::source_color(u32::from(l.shot))));
+            }
+            (text, format!("{n}. Drop {c} at {to}"))
         }
-        ui.label(t);
-        let mut tail = l.contract_type.clone();
-        if let Some(rw) = &l.reward {
-            tail.push_str(&format!(" \u{b7} {rw}"));
+        _ => {
+            let text = format!("{n}. {to}: cargo not picked up yet");
+            (text.clone(), text)
         }
-        if l.carried_over {
-            tail.push_str(" \u{b7} carried over");
+    };
+    let mut tail = l.contract_type.clone();
+    if let Some(rw) = &l.reward {
+        tail.push_str(&format!(" \u{b7} {rw}"));
+    }
+    if l.carried_over {
+        tail.push_str(" \u{b7} carried over");
+    }
+    // The words in body text, then the contract in small grey text.
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let words_ink = if l.carried_over {
+        theme::MUTED
+    } else {
+        ui.visuals().text_color()
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(&words, 0.0, egui::TextFormat::simple(body, words_ink));
+    job.append(
+        &tail,
+        8.0,
+        egui::TextFormat::simple(egui::FontId::proportional(12.0), theme::MUTED),
+    );
+    let full = format!("{text} \u{b7} {tail}");
+    list_row(
+        ui,
+        job,
+        &full,
+        &bits,
+        false,
+        None::<fn(&mut Ui) -> Option<Click>>,
+    );
+}
+
+/// Splits "75 SCU Waste (typed in)" into "75 SCU Waste" and "typed in".
+/// The Fly card's items are written that way by [`route::stops`]; an item
+/// with no note from there is from the log.
+fn split_note(item: &str) -> (&str, Option<&str>) {
+    for note in ["typed in or from screenshot", "from screenshot", "typed in"] {
+        if let Some(what) = item
+            .strip_suffix(')')
+            .and_then(|i| i.strip_suffix(note))
+            .and_then(|i| i.strip_suffix(" ("))
+        {
+            return (what, Some(note));
         }
-        sub(ui, tail);
-    });
+    }
+    (item, None)
 }
 
 fn next_card(
@@ -1706,7 +1870,35 @@ fn next_card(
             StopKind::Pickup => "Pick up",
             StopKind::Dropoff => "Drop",
         };
-        ui.label(format!("{verb}: {}", s.items.join(", ")));
+        // Each item's source as a small tag, as on the Plan cards; the
+        // whole sentence is what a screen reader hears.
+        let full = format!("{verb}: {}", s.items.join(", "));
+        let body = egui::TextStyle::Body.resolve(ui.style());
+        let ink = ui.visuals().text_color();
+        let mut job = egui::text::LayoutJob::default();
+        job.append(&format!("{verb}: "), 0.0, egui::TextFormat::simple(body.clone(), ink));
+        for (k, item) in s.items.iter().enumerate() {
+            let (what, note) = split_note(item);
+            let lead = if k > 0 { ", " } else { "" };
+            job.append(
+                &format!("{lead}{what}"),
+                0.0,
+                egui::TextFormat::simple(body.clone(), ink),
+            );
+            if let Some(note) = note {
+                let shot = u32::from(note.contains("screenshot"));
+                job.append(
+                    note,
+                    6.0,
+                    egui::TextFormat::simple(
+                        egui::FontId::proportional(12.0),
+                        card::source_color(shot),
+                    ),
+                );
+            }
+        }
+        let resp = ui.label(job);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &full));
         let left = total.saturating_sub(i + 1);
         sub(
             ui,

@@ -4,6 +4,31 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-17 Cargo: By location and Fly rows match the new cards (H10), and
+  a survey of other contract types.** Built while Neo was away.
+  - **Rows.** Amounts sit at the right with the cards' source tags ("typed
+    in" grey, "from screenshot" violet, none for the log); a stop with no
+    amount shows amber "! SCU not in the log" with "Type in SCU" on the same
+    line; long names are cut with the full name on hover; below 520 px the
+    amount moves to a second line so nothing leaves the window. The old full
+    sentences stay as each row's accessible label. Proof: 5 new screen tests
+    (including 420 and 600 px windows); 88 unit and 41 screen tests pass,
+    clippy and fmt clean (verified on Neo's PC). Not seen on screen.
+  - **Other contract types in the log (read-only survey of Neo's logs,
+    January to December 2026, builds 4.5 to 5.0; counts verified).** Every
+    family has the same lines: accept with title and offered Rep, objective
+    texts and states, end with outcome. 2,491 missions; outcomes known for
+    1,509. Not in the log: payout, Rep earned, kill counts, most place names.
+    So a general Contracts tab can list title, family, difficulty, system,
+    objectives, times and outcome from the log alone; payout needs
+    screenshots. Not built: it needs Neo's design choices.
+  - **Open for Neo.** The CleanAir family (about 550 contracts in his logs)
+    and Shubin mining deliveries use drop-off markers like hauling, but the
+    game files them under other types, so the Cargo board takes no route
+    detail from them. They mix plain deliveries (medical supplies, cryopods)
+    with gather-then-deliver work; which belong on the Cargo board is his
+    call.
+
 - **2026-12-17 Cargo: read new screenshots automatically (H5, folder watching).**
   Third step of the screenshot plan Neo approved; built while he was away
   (his words, relayed: "carry on with as many features in order as possible").

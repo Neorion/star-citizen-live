@@ -55,10 +55,15 @@ fn harness_reading(
 }
 
 fn harness_screen(screen: CargoScreen, prefs: Prefs) -> Harness<'static, St> {
+    harness_sized(screen, prefs, 1100.0)
+}
+
+/// A harness `width` px wide.
+fn harness_sized(screen: CargoScreen, prefs: Prefs, width: f32) -> Harness<'static, St> {
     let mut env = TestEnv::new(FakeLocal::new(), Remote::offline());
     env.prefs = prefs;
     let mut hn = Harness::builder()
-        .with_size(vec2(1100.0, 1000.0))
+        .with_size(vec2(width, 1000.0))
         .build_ui_state(
             |ui, s: &mut St| {
                 if !s.themed {
@@ -1302,4 +1307,167 @@ fn a_missing_screenshot_folder_is_said_once_and_watching_stops() {
         0
     );
     assert!(has(&h, "Watching for new screenshots"));
+}
+
+// By location rows and Fly route rows read like the Plan cards: the
+// amount at the right with a small source tag, the whole sentence kept as
+// the row's label.
+
+const K0: &str = "dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0";
+
+/// Where the nodes labelled exactly `label` are.
+fn rects(h: &Harness<'static, St>, label: &str) -> Vec<egui::Rect> {
+    h.query_all_by_label(label).map(|n| n.rect()).collect()
+}
+
+/// Where the nodes whose label contains `label` are.
+fn rects_containing(h: &Harness<'static, St>, label: &str) -> Vec<egui::Rect> {
+    h.query_all_by_label_contains(label)
+        .map(|n| n.rect())
+        .collect()
+}
+
+/// True when one of `others` is on the same line as `a`, to its right.
+fn right_of(a: egui::Rect, others: &[egui::Rect]) -> bool {
+    others
+        .iter()
+        .any(|b| (b.center().y - a.center().y).abs() < 8.0 && b.left() >= a.right() - 0.5)
+}
+
+/// Nothing on the screen starts left of its left edge.
+fn nothing_off_the_left(h: &Harness<'static, St>) {
+    // Some container nodes have no box: only nodes with one are checked.
+    let off: Vec<String> = h
+        .query_all_by(|n| {
+            n.bounding_box()
+                .is_some_and(|b| b.width() > 0.0 && b.x0 < -0.5)
+        })
+        .map(|n| format!("{n:?} at x = {}", n.rect().left()))
+        .collect();
+    assert!(off.is_empty(), "off the left edge: {off:?}");
+}
+
+/// A screenshot of contract M2's screen: 60 SCU to one named place.
+fn one_stop_shot() -> gc_cargo::shot::Shot {
+    let lines: Vec<String> = [
+        "Contracted By",
+        "PRIMARY OBJECTIVES",
+        "Deliver 0/60 SCU of Waste to Checkmate at the L4 Lagrange of Pyro II.",
+        "o Collect Waste from Ruin Station.",
+        "ABANDON",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    match gc_cargo::shot::read(&lines) {
+        gc_cargo::shot::Read::Contract(s) => s,
+        other => panic!("not read as a contract: {other:?}"),
+    }
+}
+
+#[test]
+fn a_by_location_row_with_a_typed_amount_shows_it_with_a_typed_in_tag() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    board.set_scu(M1, K0, Some(75));
+    let h = harness_with(board, places_prefs());
+    // The whole sentence is still the row's label.
+    let rows = rects_containing(&h, "Waste \u{b7} 75 SCU (typed in)");
+    assert!(!rows.is_empty());
+    let amounts = rects(&h, "75 SCU");
+    let tags = rects(&h, "typed in");
+    for row in rows {
+        assert!(right_of(row, &amounts), "no amount right of the row");
+        assert!(right_of(row, &tags), "no tag right of the row");
+    }
+    // The tag follows the amount, as on the cards.
+    assert!(amounts.iter().any(|a| right_of(*a, &tags)));
+    assert!(has(&h, "Change SCU"));
+}
+
+#[test]
+fn a_by_location_row_with_a_screenshot_amount_says_from_screenshot() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    assert!(board.fill_from_shot(M2, &one_stop_shot()));
+    let h = harness_with(board, places_prefs());
+    let rows = rects_containing(&h, "Waste \u{b7} 60 SCU (from screenshot)");
+    assert!(!rows.is_empty());
+    let amounts = rects(&h, "60 SCU");
+    let tags = rects(&h, "from screenshot");
+    for row in rows {
+        assert!(right_of(row, &amounts), "no amount right of the row");
+        assert!(right_of(row, &tags), "no tag right of the row");
+    }
+}
+
+#[test]
+fn a_by_location_row_with_no_amount_keeps_type_in_scu_on_its_line() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let h = harness_with(board, places_prefs());
+    let rows = rects_containing(&h, "Waste \u{b7} SCU not in the log");
+    let needs = rects(&h, "SCU not in the log");
+    let buttons = rects(&h, "Type in SCU");
+    assert_eq!(buttons.len(), 3);
+    // Every row says so at its right, in amber with a "!".
+    for row in &rows {
+        assert!(
+            right_of(*row, &needs),
+            "no \"SCU not in the log\" on the row"
+        );
+    }
+    // Each drop-off's button sits on its line, after the words.
+    for b in &buttons {
+        assert!(
+            needs
+                .iter()
+                .any(|n| (n.center().y - b.center().y).abs() < 8.0 && n.right() <= b.left()),
+            "a Type in SCU button left its line"
+        );
+    }
+}
+
+#[test]
+fn a_fly_route_row_shows_the_amount_and_its_tag() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    board.set_scu(M1, K0, Some(75));
+    let h = harness(board);
+    assert_eq!(h.state().screen.view(), View::Fly);
+    let rows = rects_containing(&h, "Drop 75 SCU Waste at Unnamed stop A (typed in)");
+    assert!(!rows.is_empty());
+    let amounts = rects(&h, "75 SCU");
+    let tags = rects(&h, "typed in");
+    for row in rows {
+        assert!(right_of(row, &amounts), "no amount right of the row");
+        assert!(right_of(row, &tags), "no tag right of the row");
+    }
+}
+
+#[test]
+fn rows_stay_inside_a_narrow_window() {
+    for width in [420.0, 600.0] {
+        for view in ["places", "fly"] {
+            let board = CargoHandle::in_memory();
+            board.apply_lines(&unnamed_stops());
+            board.set_scu(M1, K0, Some(75));
+            assert!(board.fill_from_shot(M2, &one_stop_shot()));
+            let mut prefs = Prefs::default();
+            prefs.set(PREF_VIEW, serde_json::json!(view));
+            let h = harness_sized(CargoScreen::new(board), prefs, width);
+            nothing_off_the_left(&h);
+            // The sentence and the buttons are all still there.
+            if view == "places" {
+                assert!(has(&h, "75 SCU (typed in)"));
+                assert!(has(&h, "60 SCU (from screenshot)"));
+                assert!(!rects(&h, "Type in SCU").is_empty());
+            } else {
+                // The screenshot named the place both contracts stop at.
+                assert!(has(&h, "Drop 75 SCU Waste at Checkmate"));
+                assert!(has(&h, "(typed in)"));
+                assert!(has(&h, "(from screenshot)"));
+            }
+        }
+    }
 }
