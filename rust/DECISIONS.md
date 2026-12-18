@@ -4,6 +4,20 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Cargo load planner, step 4: live link** (agent's shape,
+  for Neo to review). The Fly view's next-stop card now says what to
+  unload there and where it sits, one line per parcel the load plan
+  placed ("Unload block A (gases, cyan): Grid 1, front, centre"). Each open
+  contract's Plan card details add "Cargo sits: block B (metals, blue),
+  Grid 1, …". A delivered or ended contract drops out of the plan and its
+  blocks clear; every other block keeps its place (the plan file keeps
+  them). Code: `src/ui/load.rs` (`block_words`, `unload_lines`, `sits`),
+  `src/ui.rs` (next-stop card, card details). Proof: 3 egui_kittest tests
+  (unload line on Fly, "Cargo sits" on both Plan cards, a completed
+  contract clears its boxes and the iron keeps its exact boxes in
+  `loadplan.json`). **Not verified:** in the real app or the game. Lines
+  show only for cargo with a known amount and a ship with grids.
+
 - **2026-12-18 Cargo load planner, step 3: load plan in 3D** (agent's
   shape, for Neo to review). A new Cargo view, "Load plan", shows the route
   strip, then the ship's grids in 3D with a suggested place for every open

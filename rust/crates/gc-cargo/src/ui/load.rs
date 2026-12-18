@@ -29,6 +29,8 @@ pub(super) struct LoadState {
     drag: Option<BoxDrag>,
     pub(super) note: Option<String>,
     picked: Option<String>,
+    /// Where each contract's cargo sits, by mission id, for the Plan cards.
+    pub(super) sits: HashMap<String, String>,
 }
 
 /// The view's height in points.
@@ -113,6 +115,19 @@ impl CargoScreen {
         self.load.items = items;
         self.load.unknown = unknown;
         self.load.letters = letters;
+        let mut sits = HashMap::new();
+        for it in &self.load.items {
+            if sits.contains_key(&it.mission_id) {
+                continue;
+            }
+            if let (Some(b), Some(at)) = (
+                self.block_words(&it.mission_id, it.commodity.as_deref()),
+                self.cargo_where(&it.mission_id, None),
+            ) {
+                sits.insert(it.mission_id.clone(), format!("{b}, {at}"));
+            }
+        }
+        self.load.sits = sits;
         if changed && self.load.layout.is_some() {
             self.save_plan();
         }
@@ -129,6 +144,32 @@ impl CargoScreen {
             .filter(|b| b.mission_id == mission_id && drop_key.is_none_or(|k| b.drop_key == k))
             .collect();
         loadplan::where_words(l, &boxes)
+    }
+
+    /// "block B (metals, blue)": a contract's letter and colour in words.
+    pub(super) fn block_words(&self, mission_id: &str, commodity: Option<&str>) -> Option<String> {
+        let l = self.load.letters.get(mission_id)?;
+        let k = loadplan::kind(commodity);
+        Some(format!("block {l} ({}, {})", k.label(), color_name(k)))
+    }
+
+    /// For the next stop: what to unload and where it sits, one line per
+    /// parcel the load plan placed ("Unload block A (gases, cyan): Grid 1,
+    /// by the ramp (rear), centre").
+    pub(super) fn unload_lines(&self, parcels: &[(String, String)]) -> Vec<String> {
+        parcels
+            .iter()
+            .filter_map(|(m, k)| {
+                let it = self
+                    .load
+                    .items
+                    .iter()
+                    .find(|i| &i.mission_id == m && &i.drop_key == k)?;
+                let b = self.block_words(m, it.commodity.as_deref())?;
+                let at = self.cargo_where(m, Some(k))?;
+                Some(format!("Unload {b}: {at}"))
+            })
+            .collect()
     }
 
     pub(super) fn load_view(&mut self, ui: &mut Ui) {

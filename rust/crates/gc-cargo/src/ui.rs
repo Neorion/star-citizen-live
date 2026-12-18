@@ -1687,9 +1687,13 @@ impl CargoScreen {
     fn fly(&self, ui: &mut Ui) -> Option<Click> {
         let r = &self.route;
         let next = route::next_stop(&self.stops, self.position.as_ref());
+        let unload = next
+            .map(|i| self.unload_lines(&self.stops[i].parcels))
+            .unwrap_or_default();
         let click = next_card(
             ui,
             next.map(|i| (&self.stops[i], i)),
+            &unload,
             self.stops.len(),
             self.position.as_ref(),
             self.tracked.as_deref(),
@@ -1772,6 +1776,7 @@ impl CargoScreen {
             pictures: &self.pictures,
             textures: &mut self.textures,
             viewing: &mut self.viewing,
+            sits: &self.load.sits,
         };
         for row in Stage::ALL.chunks(per_row) {
             ui.columns(per_row, |cols| {
@@ -2393,6 +2398,7 @@ fn split_note(item: &str) -> (&str, Option<&str>) {
 fn next_card(
     ui: &mut Ui,
     next: Option<(&Stop, usize)>,
+    unload: &[String],
     total: usize,
     at: Option<&Position>,
     tracked: Option<&str>,
@@ -2469,6 +2475,10 @@ fn next_card(
         }
         let resp = ui.label(job);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &full));
+        // Where the load plan put what comes off here.
+        for u in unload {
+            ui.label(RichText::new(u).color(theme::INK_STRONG));
+        }
         let left = total.saturating_sub(i + 1);
         sub(
             ui,
@@ -2559,6 +2569,8 @@ struct CardCx<'a> {
     textures: &'a mut HashMap<String, Loaded>,
     /// Set when a picture is clicked: it is shown large.
     viewing: &'a mut Option<String>,
+    /// Where each open contract's cargo sits in the load plan.
+    sits: &'a HashMap<String, String>,
 }
 
 fn column(ui: &mut Ui, stage: Stage, cards: &[Card], cx: &mut CardCx<'_>) -> Option<Click> {
@@ -3248,6 +3260,11 @@ fn card_details(ui: &mut Ui, c: &Card, cx: &mut CardCx<'_>) -> Option<Click> {
             sub(ui, format!("Cargo: {cargo}"));
         }
     }
+    if c.outcome.is_none() {
+        if let Some(at) = cx.sits.get(&c.mission_id) {
+            sub(ui, format!("Cargo sits: {at}"));
+        }
+    }
     if c.pickups_total > 0 {
         sub(
             ui,
@@ -3539,6 +3556,7 @@ mod look_tests {
                     let pictures = HashMap::new();
                     let mut textures = HashMap::new();
                     let mut viewing = None;
+                    let sits = HashMap::new();
                     let mut cx = CardCx {
                         labels: &labels,
                         shot: &shot,
@@ -3550,6 +3568,7 @@ mod look_tests {
                         pictures: &pictures,
                         textures: &mut textures,
                         viewing: &mut viewing,
+                        sits: &sits,
                     };
                     contract_card(ui, &card::sample(), look, &mut cx);
                 },

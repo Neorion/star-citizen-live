@@ -300,3 +300,69 @@ fn the_load_plan_without_a_ship_says_how_to_get_one() {
     let h = harness(CargoScreen::new(b), load_prefs());
     assert!(has(&h, "Pick your ship first"), "{:?}", labels(&h));
 }
+
+#[test]
+fn the_next_stop_says_what_to_unload_and_where_it_sits() {
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_VIEW, serde_json::json!("fly"));
+    let h = harness(CargoScreen::new(board_with_ship("ANVL_Asgard")), prefs);
+    let all = labels(&h);
+    assert!(
+        all.iter()
+            .any(|l| l.starts_with("Unload block ") && l.contains("Grid 1")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn plan_cards_say_where_each_contract_sits() {
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_VIEW, serde_json::json!("plan"));
+    prefs.set(gc_cargo::PREF_DENSITY, serde_json::json!("full"));
+    let h = harness(CargoScreen::new(board_with_ship("ANVL_Asgard")), prefs);
+    let all = labels(&h);
+    let sits: Vec<_> = all
+        .iter()
+        .filter(|l| l.starts_with("Cargo sits: block "))
+        .collect();
+    assert_eq!(sits.len(), 2, "{all:?}");
+    assert!(has(&h, "(metals, blue), Grid 1"), "{all:?}");
+}
+
+#[test]
+fn a_delivered_contract_clears_its_blocks_and_keeps_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = CargoHandle::open(dir.path());
+    let mut l = contracts();
+    l.push(ship_line("ANVL_Asgard"));
+    b.apply_lines(&l);
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_VIEW, serde_json::json!("load"));
+    let mut h = harness(CargoScreen::new(b.clone()), prefs);
+    assert!(has(&h, "Everything fits: 23 SCU"), "{:?}", labels(&h));
+    let file = dir.path().join(gc_cargo::loadplan::FILE_NAME);
+    let before: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let iron: Vec<_> = before["boxes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["missionId"] == M1)
+        .cloned()
+        .collect();
+    b.apply_lines(&[p(&format!("<2026-06-28T18:30:00.000Z> [Notice] <EndMission> Ending mission for player. MissionId[{M2}] Player[TestPilot] PlayerId[1] CompletionType[Complete] Reason[Mission Ended] [Team_MissionFeatures][Missions]"))]);
+    for _ in 0..3 {
+        h.step();
+    }
+    assert!(has(&h, "Everything fits: 7 SCU"), "{:?}", labels(&h));
+    let after: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let left = after["boxes"].as_array().unwrap();
+    assert!(left.iter().all(|x| x["missionId"] == M1));
+    let by_n = |v: &[serde_json::Value]| {
+        let mut v = v.to_vec();
+        v.sort_by_key(|x| x["n"].as_u64());
+        v
+    };
+    assert_eq!(by_n(left), by_n(&iron), "the iron stays where it was");
+}
