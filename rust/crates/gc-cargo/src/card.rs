@@ -13,7 +13,7 @@ use crate::route::{Card, Stage};
 use egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Response, RichText, Sense, Stroke, Ui};
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{focus_ring, icons};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Height of one line of a compact card.
 pub(crate) const LINE_H: f32 = 24.0;
@@ -408,20 +408,51 @@ pub(crate) fn volume(c: &Card) -> Volume {
     v
 }
 
-/// A card's drop-off names: the log's, else the stops' place labels.
-fn drop_names(c: &Card, labels: &HashMap<(String, String), String>) -> Vec<String> {
-    if !c.dropoffs.is_empty() {
-        return c.dropoffs.clone();
+/// Stop places, by (mission id, drop-off id).
+pub(crate) type Labels = HashMap<(String, String), String>;
+
+/// Stops whose place a contract screenshot named, by (mission id,
+/// drop-off id).
+pub(crate) type ShotStops = HashSet<(String, String)>;
+
+/// Adds `name` to `out` once; a screenshot mark on any of its stops
+/// marks it.
+fn add_name(out: &mut Vec<(String, bool)>, name: &str, shot: bool) {
+    match out.iter_mut().find(|o| o.0 == name) {
+        Some(o) => o.1 |= shot,
+        None => out.push((name.to_string(), shot)),
     }
-    let mut out: Vec<String> = Vec::new();
+}
+
+/// A card's drop-off names, each with whether a contract screenshot named
+/// it: the log's, else the stops' place labels.
+fn drop_names(c: &Card, labels: &Labels, shot: &ShotStops) -> Vec<(String, bool)> {
+    if !c.dropoffs.is_empty() {
+        return c.dropoffs.iter().map(|d| (d.clone(), false)).collect();
+    }
+    let mut out = Vec::new();
     for s in &c.stops {
-        let name = labels
-            .get(&(c.mission_id.clone(), s.drop_key.clone()))
-            .or(s.station.as_ref());
-        if let Some(n) = name {
-            if !out.contains(n) {
-                out.push(n.clone());
-            }
+        let k = (c.mission_id.clone(), s.drop_key.clone());
+        match (labels.get(&k), &s.station) {
+            (Some(l), _) => add_name(&mut out, l, shot.contains(&k)),
+            (None, Some(st)) => add_name(&mut out, st, false),
+            (None, None) => {}
+        }
+    }
+    out
+}
+
+/// The "To" lines of an open card: the log's drop-off names, then the
+/// places a contract screenshot named for stops the log does not name.
+/// True beside a name read from a screenshot.
+pub(crate) fn drop_lines(c: &Card, labels: &Labels, shot: &ShotStops) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = c.dropoffs.iter().map(|d| (d.clone(), false)).collect();
+    for s in c.stops.iter().filter(|s| s.station.is_none()) {
+        let k = (c.mission_id.clone(), s.drop_key.clone());
+        // A name the log already gives stays the log's.
+        let name = labels.get(&k).filter(|_| shot.contains(&k));
+        if let Some(l) = name.filter(|l| !out.iter().any(|o| &o.0 == *l)) {
+            out.push((l.clone(), true));
         }
     }
     out
@@ -451,39 +482,83 @@ pub(crate) fn pickup_from_shot(c: &Card) -> bool {
     (c.pickup.is_some() && c.pickup_shot) || (c.pickup.is_none() && !c.shot_pickups.is_empty())
 }
 
-/// The second line of a compact card, and the full text for hover: the
-/// pickup, a right arrow, then the first drop-off and "+2" for two more
-/// stops (or "3 stops" when none is named), then the cargo. A pickup read
-/// from a screenshot says so on hover.
-pub(crate) fn route_line(c: &Card, labels: &HashMap<(String, String), String>) -> (String, String) {
+/// The second line of a compact card in parts, so a view can colour what
+/// a contract screenshot filled in: the pickup, a right arrow, then the
+/// first drop-off and "+2" for two more stops (or "3 stops" when none is
+/// named), then the cargo. `full` is the whole route for hover, and says
+/// in words which parts came from a screenshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RouteLine {
+    pub from: String,
+    pub from_shot: bool,
+    pub to: String,
+    pub to_shot: bool,
+    /// " \u{b7} Waste", or empty.
+    pub cargo: String,
+    pub cargo_shot: bool,
+    pub full: String,
+}
+
+impl RouteLine {
+    /// The line as plain text.
+    #[cfg(test)]
+    pub fn short(&self) -> String {
+        format!("{} \u{2192} {}{}", self.from, self.to, self.cargo)
+    }
+}
+
+/// The second line of a compact card (see [`RouteLine`]). A drop-off name
+/// is marked as read from a screenshot when `shot` has its stop.
+pub(crate) fn route_parts(c: &Card, labels: &Labels, shot: &ShotStops) -> RouteLine {
     let (from, from_full) = pickup_text(c).unwrap_or_else(|| {
         let none = "Pickup not in log".to_string();
         (none.clone(), none)
     });
-    let from_full = if pickup_from_shot(c) {
+    let from_shot = pickup_from_shot(c);
+    let from_full = if from_shot {
         format!("{from_full} (pickup from screenshot)")
     } else {
         from_full
     };
-    let names = drop_names(c, labels);
+    let names = drop_names(c, labels, shot);
     let stops = c.stops_total.max(names.len());
-    let (short, full) = match names.first() {
-        Some(first) => {
+    let (to, to_shot, full) = match names.first() {
+        Some((first, first_shot)) => {
             let more = stops.saturating_sub(1);
             let tail = if more > 0 {
                 format!(" +{more}")
             } else {
                 String::new()
             };
-            (format!("{}{tail}", short_place(first)), names.join(", "))
+            let full: Vec<String> = names
+                .iter()
+                .map(|(n, s)| {
+                    if *s {
+                        format!("{n} (name from your contract screenshot)")
+                    } else {
+                        n.clone()
+                    }
+                })
+                .collect();
+            (
+                format!("{}{tail}", short_place(first)),
+                *first_shot,
+                full.join(", "),
+            )
         }
-        None if stops == 1 => ("1 stop".to_string(), "1 stop, not named in the log".into()),
+        None if stops == 1 => (
+            "1 stop".to_string(),
+            false,
+            "1 stop, not named in the log".into(),
+        ),
         None if stops > 1 => (
             format!("{stops} stops"),
+            false,
             format!("{stops} stops, not named in the log"),
         ),
         None => (
             "drop-offs not in the log".to_string(),
+            false,
             "drop-offs not in the log".to_string(),
         ),
     };
@@ -491,10 +566,29 @@ pub(crate) fn route_line(c: &Card, labels: &HashMap<(String, String), String>) -
         .commodity
         .as_deref()
         .map_or_else(String::new, |k| format!(" \u{b7} {k}"));
-    (
-        format!("{from} \u{2192} {short}{cargo}"),
-        format!("From {from_full} to {full}{cargo}"),
-    )
+    let cargo_shot = c.cargo_shot && !cargo.is_empty();
+    let cargo_full = if cargo_shot {
+        format!("{cargo} (cargo from screenshot)")
+    } else {
+        cargo.clone()
+    };
+    RouteLine {
+        full: format!("From {from_full} to {full}{cargo_full}"),
+        from,
+        from_shot,
+        to,
+        to_shot,
+        cargo,
+        cargo_shot,
+    }
+}
+
+/// The second line of a compact card as plain text, and the full text
+/// for hover (see [`route_parts`]).
+#[cfg(test)]
+pub(crate) fn route_line(c: &Card, labels: &Labels, shot: &ShotStops) -> (String, String) {
+    let r = route_parts(c, labels, shot);
+    (r.short(), r.full)
 }
 
 /// A made-up open contract with three stops and no amounts (tests).
@@ -514,6 +608,7 @@ pub(crate) fn sample() -> Card {
         scu_done: 0,
         scu_total: 0,
         commodity: Some("Waste".into()),
+        cargo_shot: false,
         stops_done: 0,
         stops_total: 3,
         pickups_done: 0,
@@ -533,6 +628,7 @@ pub(crate) fn sample() -> Card {
                 station: None,
                 amount: None,
                 done: false,
+                seen: None,
             })
             .collect(),
         scu_typed: 0,
@@ -563,7 +659,7 @@ mod tests {
     fn route_line_counts_unnamed_stops() {
         let c = card();
         let none = HashMap::new();
-        let (line, full) = route_line(&c, &none);
+        let (line, full) = route_line(&c, &none, &HashSet::new());
         assert_eq!(line, "Ruin Station \u{2192} 3 stops \u{b7} Waste");
         assert!(full.contains("not named in the log"));
         let mut c = card();
@@ -571,14 +667,14 @@ mod tests {
             "Endgame".into(),
             "Checkmate at the L4 Lagrange of Pyro II".into(),
         ];
-        let (line, full) = route_line(&c, &none);
+        let (line, full) = route_line(&c, &none, &HashSet::new());
         assert_eq!(line, "Ruin Station \u{2192} Endgame +2 \u{b7} Waste");
         assert!(full.contains("Checkmate at the L4 Lagrange of Pyro II"));
         // A stop named on this PC counts as a name.
         let c = card();
         let labels = HashMap::from([(("m".to_string(), "b".to_string()), "Checkmate".to_string())]);
         assert_eq!(
-            route_line(&c, &labels).0,
+            route_line(&c, &labels, &HashSet::new()).0,
             "Ruin Station \u{2192} Checkmate +2 \u{b7} Waste"
         );
     }
@@ -588,7 +684,7 @@ mod tests {
         let none = HashMap::new();
         let mut c = card();
         c.pickup_shot = true;
-        let (line, full) = route_line(&c, &none);
+        let (line, full) = route_line(&c, &none, &HashSet::new());
         assert_eq!(line, "Ruin Station \u{2192} 3 stops \u{b7} Waste");
         assert!(full.starts_with("From Ruin Station (pickup from screenshot) to"));
         // Several pickups: counted on the card, listed on hover; the
@@ -597,13 +693,51 @@ mod tests {
         c.pickup_shot = false;
         c.shot_pickups = vec!["Placeholder Yard".into(), "Placeholder Dock".into()];
         c.pickup_places = 3;
-        let (line, full) = route_line(&c, &none);
+        let (line, full) = route_line(&c, &none, &HashSet::new());
         assert_eq!(line, "3 pickups \u{2192} 3 stops \u{b7} Waste");
         assert!(full.starts_with(
             "From 3 pickups: Placeholder Yard, Placeholder Dock (pickup from screenshot) to"
         ));
         c.shot_pickups.clear();
-        assert!(route_line(&c, &none).0.starts_with("Pickup not in log"));
+        assert!(route_line(&c, &none, &HashSet::new())
+            .0
+            .starts_with("Pickup not in log"));
+    }
+
+    #[test]
+    fn route_line_marks_what_a_screenshot_named() {
+        let mut c = card();
+        let key = ("m".to_string(), "b".to_string());
+        let labels = HashMap::from([(key.clone(), "Checkmate at the L4 Lagrange".to_string())]);
+        let shot = HashSet::from([key]);
+        let r = route_parts(&c, &labels, &shot);
+        assert_eq!(r.short(), "Ruin Station \u{2192} Checkmate +2 \u{b7} Waste");
+        assert!(r.to_shot && !r.from_shot && !r.cargo_shot);
+        assert!(r
+            .full
+            .contains("Checkmate at the L4 Lagrange (name from your contract screenshot)"));
+        // Not named by a screenshot: no mark.
+        let plain = route_parts(&c, &labels, &HashSet::new());
+        assert!(!plain.to_shot);
+        assert!(!plain.full.contains("screenshot"));
+        // Cargo read from a screenshot says so on hover.
+        c.cargo_shot = true;
+        let r = route_parts(&c, &labels, &HashSet::new());
+        assert!(r.cargo_shot);
+        assert!(r.full.ends_with("Waste (cargo from screenshot)"));
+        // The open card lists the screenshot's name after the log's.
+        c.dropoffs = vec!["Endgame".into()];
+        assert_eq!(
+            drop_lines(&c, &labels, &shot),
+            [
+                ("Endgame".to_string(), false),
+                ("Checkmate at the L4 Lagrange".to_string(), true)
+            ]
+        );
+        assert_eq!(
+            drop_lines(&c, &labels, &HashSet::new()),
+            [("Endgame".to_string(), false)]
+        );
     }
 
     #[test]

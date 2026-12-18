@@ -4,6 +4,25 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Cargo: typed amounts are kept, and everything a screenshot
+  filled is violet.** Neo's words: "I assume it will write the SCU in also?
+  It can highlight where things have been updated using screenshots as a
+  seperate color". Screenshot fills already wrote the SCU the log lacks.
+  - **Fix.** A fill used to overwrite an amount Neo typed in himself. Now a
+    typed amount stays (same rule as places: fill only what is missing). When
+    the screenshot disagrees, the stop shows amber "! Screenshot shows N SCU"
+    with "Use screenshot amount" (undoable). A typed amount that matches
+    stays "typed in". A log amount still wins over both.
+  - **One violet mark.** Pickup, drop-off names, cargo and amounts a
+    screenshot filled are violet with words on the Plan card (compact line
+    and open card), By location and Fly; a key "Violet: filled from your
+    contract screenshots" shows on Plan and By location when relevant.
+    Screenshots do not feed the Game contracts tab, so nothing there.
+    Board version 10.
+  - Proof: 3 new unit and 4 new screen tests; `cargo test -p gc-cargo`
+    120 unit, 54 + 6 screen tests pass (five runs), clippy and fmt clean
+    (verified on Neo's PC). Not seen in the running app.
+
 - **2026-12-18 Cargo: a linked screenshot names the pickup; Neo: a
   screenshot never replaces a log pickup.** From Neo's test: "when I tie a
   contract screenshot to a log entry, the log entry from location does not

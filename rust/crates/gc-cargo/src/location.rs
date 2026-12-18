@@ -65,6 +65,8 @@ pub struct Row {
     pub drop_key: String,
     pub contract: String,
     pub commodity: Option<String>,
+    /// `commodity` was read from a contract screenshot.
+    pub cargo_shot: bool,
     /// SCU here, where known (a pickup: the sum of the contract's stops).
     pub scu: Option<u32>,
     /// How much of `scu` is not from the log (typed in, or read from a
@@ -72,6 +74,9 @@ pub struct Row {
     pub scu_typed: u32,
     /// How much of `scu_typed` was read from a screenshot.
     pub scu_shot: u32,
+    /// The amount a screenshot showed, when it differs from the one the
+    /// player typed in (which is kept). Drop-off rows only.
+    pub scu_seen: Option<u32>,
     /// Stops of this row with no amount in the log or typed in.
     pub no_amount: usize,
     pub done: bool,
@@ -300,6 +305,7 @@ fn pickup_rows(board: &Board, book: &PlaceBook, m: &Mission, places: &mut Vec<Pl
         .map(|a| a.0)
         .sum();
     let unknown = amounts.iter().filter(|a| a.is_none()).count();
+    let cargo = m.parcels.values().find(|p| !p.commodity.is_empty());
     for (i, pos) in spots.iter().enumerate() {
         let here = |id: &String| match m.pickup_pos.get(id) {
             Some(p) => pos.as_ref().is_some_and(|q| same_place(p, q)),
@@ -317,16 +323,15 @@ fn pickup_rows(board: &Board, book: &PlaceBook, m: &Mission, places: &mut Vec<Pl
             mission_id: m.mission_id.clone(),
             drop_key: String::new(),
             contract: m.contract_type(),
-            commodity: m
-                .parcels
-                .values()
+            commodity: cargo
                 .map(|p| p.commodity.clone())
-                .find(|c| !c.is_empty())
                 .or_else(|| m.commodity.clone()),
+            cargo_shot: cargo.is_some_and(|p| p.cargo_shot),
             // The log does not split a contract's cargo between pickups.
             scu: (single && scu > 0).then_some(scu),
             scu_typed: if single { typed } else { 0 },
             scu_shot: if single { shot } else { 0 },
+            scu_seen: None,
             no_amount: if single {
                 unknown.max(usize::from(amounts.is_empty()))
             } else {
@@ -368,11 +373,13 @@ pub fn by_place(board: &Board, book: &PlaceBook) -> Vec<Place> {
                 commodity: Some(p.commodity.clone())
                     .filter(|c| !c.is_empty())
                     .or_else(|| m.commodity.clone()),
+                cargo_shot: !p.commodity.is_empty() && p.cargo_shot,
                 scu: amount.map(|a| a.0),
                 scu_typed: amount.filter(|a| a.1 != AmountFrom::Log).map_or(0, |a| a.0),
                 scu_shot: amount
                     .filter(|a| a.1 == AmountFrom::Shot)
                     .map_or(0, |a| a.0),
+                scu_seen: p.shot_differs(),
                 no_amount: usize::from(amount.is_none()),
                 done: p.done(),
                 progress: None,
@@ -407,6 +414,20 @@ pub fn stop_labels(places: &[Place]) -> std::collections::HashMap<(String, Strin
             p.dropoffs
                 .iter()
                 .map(|r| ((r.mission_id.clone(), r.drop_key.clone()), p.label.clone()))
+        })
+        .collect()
+}
+
+/// The drop-off stops whose place a contract screenshot named:
+/// (mission id, drop-off id).
+pub fn shot_stops(places: &[Place]) -> std::collections::HashSet<(String, String)> {
+    places
+        .iter()
+        .filter(|p| p.source == NameSource::Shot)
+        .flat_map(|p| {
+            p.dropoffs
+                .iter()
+                .map(|r| (r.mission_id.clone(), r.drop_key.clone()))
         })
         .collect()
 }

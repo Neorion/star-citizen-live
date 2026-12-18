@@ -341,6 +341,8 @@ pub struct Card {
     pub scu_total: u32,
     /// The cargo, from a delivery line or (inferred) the contract name.
     pub commodity: Option<String>,
+    /// `commodity` was read from a contract screenshot.
+    pub cargo_shot: bool,
     /// Stops delivered, and stops known (0 when the log lists none).
     pub stops_done: usize,
     pub stops_total: usize,
@@ -380,6 +382,9 @@ pub struct CardStop {
     /// The amount and whether the log or the player gave it.
     pub amount: Option<(u32, AmountFrom)>,
     pub done: bool,
+    /// The amount a screenshot showed, when it differs from the one the
+    /// player typed in (which is kept).
+    pub seen: Option<u32>,
 }
 
 impl Card {
@@ -414,11 +419,10 @@ pub fn cards(board: &Board) -> Vec<Card> {
             } else {
                 Stage::Accepted
             };
-            let commodity = m
-                .parcels
-                .values()
+            let cargo = m.parcels.values().find(|p| !p.commodity.is_empty());
+            let cargo_shot = cargo.is_some_and(|p| p.cargo_shot);
+            let commodity = cargo
                 .map(|p| p.commodity.clone())
-                .find(|c| !c.is_empty())
                 .or_else(|| m.commodity.clone());
             let mut drops: Vec<(usize, String)> = m
                 .parcels
@@ -452,6 +456,7 @@ pub fn cards(board: &Board) -> Vec<Card> {
                 scu_done: done,
                 scu_total: total,
                 commodity,
+                cargo_shot,
                 stops_done,
                 stops_total: m.parcels.len(),
                 pickups_done,
@@ -480,6 +485,7 @@ pub fn cards(board: &Board) -> Vec<Card> {
                         station: p.station.clone(),
                         amount: p.amount(),
                         done: p.done(),
+                        seen: p.shot_differs(),
                     })
                     .collect(),
                 loose: m

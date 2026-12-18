@@ -154,6 +154,11 @@ pub struct CargoScreen {
     names_learned: usize,
     /// (mission id, drop-off id) -> place label, for the Plan cards.
     stop_labels: HashMap<(String, String), String>,
+    /// Drop-off stops whose place a contract screenshot named.
+    shot_stops: HashSet<(String, String)>,
+    /// Some value on the board was filled from a contract screenshot: the
+    /// Plan and By location views show the violet legend.
+    any_shot: bool,
     /// The stop whose SCU is being typed in.
     scu_edit: Option<ScuEdit>,
     /// The place whose name is being typed in.
@@ -410,6 +415,9 @@ enum Click {
     Restore(String),
     /// Mission id, drop-off id, the amount typed in (`None` clears it).
     Scu(String, String, Option<u32>),
+    /// Mission id, drop-off id: take the screenshot's amount in place of
+    /// the one typed in.
+    UseShot(String, String),
     /// A place's position and the name typed in (`None` clears it).
     Name(Pos, Option<String>),
     /// Fill the contract with this id from draft number `.0`.
@@ -445,6 +453,8 @@ impl CargoScreen {
             places: Vec::new(),
             names_learned: 0,
             stop_labels: HashMap::new(),
+            shot_stops: HashSet::new(),
+            any_shot: false,
             scu_edit: None,
             name_edit: None,
             reader: reader::system(),
@@ -1056,6 +1066,8 @@ impl CargoScreen {
             self.undo = self.h.undo_label();
             self.places = location::by_place(&board, &book);
             self.stop_labels = location::stop_labels(&self.places);
+            self.shot_stops = location::shot_stops(&self.places);
+            self.any_shot = any_shot(&self.cards, &self.places);
             self.names_learned = book.named();
             self.position = self.h.position();
             self.built_for = Some((v, self.ship_scu));
@@ -1297,6 +1309,13 @@ impl CargoScreen {
                 (true, None) => "Typed-in amount cleared.".to_string(),
                 (false, _) => "Nothing changed.".to_string(),
             },
+            Click::UseShot(id, key) => {
+                if self.h.use_shot_scu(&id, &key) {
+                    "Now using the screenshot's amount. Undo puts your typed one back.".to_string()
+                } else {
+                    "Nothing changed.".to_string()
+                }
+            }
             Click::Name(pos, name) => match (self.h.name_place(pos, name.as_deref()), name) {
                 (true, Some(n)) => format!(
                     "Named \"{n}\", by you. A name from a delivery line in the game log replaces it; Undo takes it back."
@@ -1561,11 +1580,13 @@ impl CargoScreen {
                     if i > 0 {
                         ui.add_space(6.0);
                     }
-                    let mut title = RichText::new(hub_title(i, h)).strong();
-                    if h.carried_over {
-                        title = title.color(theme::MUTED);
-                    }
-                    ui.label(title);
+                    let ink = if h.carried_over {
+                        theme::MUTED
+                    } else {
+                        ui.visuals().strong_text_color()
+                    };
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    ui.label(hub_job(&hub_title(i, h), font, ink));
                     for l in &h.legs {
                         n += 1;
                         leg_row(ui, n, l);
@@ -1581,6 +1602,9 @@ impl CargoScreen {
     fn plan(&mut self, ui: &mut Ui) -> Option<Click> {
         let mut click = None;
         let r = &self.route;
+        if self.any_shot {
+            shot_legend(ui);
+        }
         ui.horizontal_wrapped(|ui| {
             stat_tile(ui, &r.missions.to_string(), "Active contracts", None);
             stat_tile(ui, &r.hubs.len().to_string(), "Pickups", None);
@@ -1615,6 +1639,7 @@ impl CargoScreen {
         });
         let mut cx = CardCx {
             labels: &self.stop_labels,
+            shot: &self.shot_stops,
             edit: &mut self.scu_edit,
             open: &mut self.open_cards,
             full: self.density == Density::Full,
@@ -1661,6 +1686,9 @@ impl CargoScreen {
         let pick: u32 = open.iter().map(|p| p.pickup_totals().scu).sum();
         let drop: u32 = open.iter().map(|p| p.dropoff_totals().scu).sum();
         let unknown: usize = open.iter().map(|p| p.dropoff_totals().no_amount).sum();
+        if self.any_shot {
+            shot_legend(ui);
+        }
         ui.horizontal_wrapped(|ui| {
             stat_tile(ui, &open.len().to_string(), "Places to visit", None);
             stat_tile(ui, &pick.to_string(), "SCU to pick up", None);
@@ -1731,7 +1759,9 @@ fn place_panel(
         match p.source {
             NameSource::Delivery => {}
             NameSource::Hand => sub(ui, "named by you"),
-            NameSource::Shot => sub(ui, "name from your contract screenshot"),
+            NameSource::Shot => {
+                card::tag(ui, "name from your contract screenshot", theme::SHOT);
+            }
             NameSource::Title => sub(ui, "name from a contract title (inferred)"),
             NameSource::Unnamed => sub(ui, "no name in the log for this place yet"),
             NameSource::NotInLog => sub(
@@ -1791,6 +1821,9 @@ fn place_row(ui: &mut Ui, r: &Row, edit: &mut Option<ScuEdit>) -> Option<Click> 
     if r.tracked {
         bits.push(Bit::Tag("tracked in game".into(), theme::SUCCESS));
     }
+    if r.cargo_shot {
+        bits.push(Bit::Tag("cargo from screenshot".into(), theme::SHOT));
+    }
     let ink = if muted { theme::MUTED } else { theme::INK };
     match r.scu {
         Some(s) => {
@@ -1829,7 +1862,81 @@ fn place_row(ui: &mut Ui, r: &Row, edit: &mut Option<ScuEdit>) -> Option<Click> 
     let typed = r.scu.filter(|_| r.scu_typed > 0);
     let control =
         control.then_some(|ui: &mut Ui| scu_control(ui, edit, &r.mission_id, &r.drop_key, typed));
-    list_row(ui, words, &full, &bits, editing, control)
+    let click = list_row(ui, words, &full, &bits, editing, control);
+    let note = r
+        .scu_seen
+        .filter(|_| !r.done)
+        .and_then(|n| shot_note(ui, n, &r.mission_id, &r.drop_key));
+    click.or(note)
+}
+
+/// Under a stop whose typed-in amount a contract screenshot disagrees
+/// with: an amber "Screenshot shows N SCU" and "Use screenshot amount".
+/// The typed amount stays until the player picks the other.
+fn shot_note(ui: &mut Ui, scu: u32, mission: &str, key: &str) -> Option<Click> {
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(12.0);
+        card::needs_you(ui, &format!("Screenshot shows {scu} SCU")).on_hover_text(
+            "Your typed-in amount is kept. Your contract screenshot shows a different one;              check the contract manager.",
+        );
+        let b = card::small_button(ui, "Use screenshot amount", theme::SHOT, false)
+            .on_hover_text("Use the screenshot's amount for this stop. Undo takes it back.");
+        b.clicked()
+            .then(|| Click::UseShot(mission.to_string(), key.to_string()))
+    })
+    .inner
+}
+
+/// "Violet: filled from your contract screenshots", with a violet dot.
+fn shot_legend(ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+        ui.painter().circle_filled(rect.center(), 4.0, theme::SHOT);
+        ui.label(
+            RichText::new("Violet: filled from your contract screenshots")
+                .size(12.0)
+                .color(theme::MUTED),
+        );
+    });
+    ui.add_space(4.0);
+}
+
+/// True when some value on the board came from a contract screenshot: a
+/// pickup, a place name, an amount, cargo, or a stop not placed yet.
+fn any_shot(cards: &[Card], places: &[Place]) -> bool {
+    let card = |c: &Card| {
+        card::pickup_from_shot(c)
+            || c.cargo_shot
+            || !c.loose.is_empty()
+            || c.stops
+                .iter()
+                .any(|s| matches!(s.amount, Some((_, AmountFrom::Shot))))
+    };
+    let place = |p: &Place| {
+        p.source == NameSource::Shot
+            || p.pickups
+                .iter()
+                .chain(&p.dropoffs)
+                .any(|r| r.scu_shot > 0 || r.cargo_shot)
+    };
+    cards.iter().filter(|c| c.outcome.is_none()).any(card) || places.iter().any(place)
+}
+
+/// A compact card's route line: the parts a contract screenshot filled in
+/// are violet (the hover says so in words), the rest `ink`.
+fn route_job(lead: &str, r: &card::RouteLine, size: f32, ink: Color32) -> egui::text::LayoutJob {
+    let font = egui::FontId::proportional(size);
+    let mut job = egui::text::LayoutJob::default();
+    let mut add = |text: &str, shot: bool| {
+        let color = if shot { theme::SHOT } else { ink };
+        job.append(text, 0.0, egui::TextFormat::simple(font.clone(), color));
+    };
+    add(lead, false);
+    add(&r.from, r.from_shot);
+    add(" \u{2192} ", false);
+    add(&r.to, r.to_shot);
+    add(&r.cargo, r.cargo_shot);
+    job
 }
 
 /// Below this width a list row puts its amount and controls on a line of
@@ -2044,6 +2151,26 @@ fn place(name: Option<&str>, body: Option<&str>, missing: &str) -> String {
         (Some(n), _) => n.to_string(),
         (None, _) => missing.to_string(),
     }
+}
+
+/// A stop group's title, strong, with "(from screenshot)" in violet.
+fn hub_job(title: &str, font: egui::FontId, ink: Color32) -> egui::text::LayoutJob {
+    const NOTE: &str = "(from screenshot)";
+    let mut job = egui::text::LayoutJob::default();
+    let mut add = |text: &str, color: Color32| {
+        if !text.is_empty() {
+            job.append(text, 0.0, egui::TextFormat::simple(font.clone(), color));
+        }
+    };
+    match title.find(NOTE) {
+        Some(at) => {
+            add(&title[..at], ink);
+            add(NOTE, theme::SHOT);
+            add(&title[at + NOTE.len()..], ink);
+        }
+        None => add(title, ink),
+    }
+    job
 }
 
 fn hub_title(i: usize, h: &Hub) -> String {
@@ -2291,6 +2418,8 @@ struct Look {
 /// What the Plan cards share while they are drawn.
 struct CardCx<'a> {
     labels: &'a HashMap<(String, String), String>,
+    /// Drop-off stops whose place a contract screenshot named.
+    shot: &'a HashSet<(String, String)>,
     edit: &'a mut Option<ScuEdit>,
     /// Cards the player opened.
     open: &'a mut HashSet<String>,
@@ -2424,16 +2553,15 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     card::status_shape(ui, c.stage, c.outcome);
                     if done {
-                        let (route, full) = card::route_line(c, cx.labels);
+                        let r = card::route_parts(c, cx.labels, cx.shot);
+                        let size = egui::TextStyle::Body.resolve(ui.style()).size;
+                        let lead = format!("{} \u{b7} ", c.contract_type);
                         ui.add(
-                            egui::Label::new(
-                                RichText::new(format!("{} \u{b7} {route}", c.contract_type))
-                                    .color(theme::MUTED),
-                            )
-                            .truncate()
-                            .show_tooltip_when_elided(false),
+                            egui::Label::new(route_job(&lead, &r, size, theme::MUTED))
+                                .truncate()
+                                .show_tooltip_when_elided(false),
                         )
-                        .on_hover_text(full);
+                        .on_hover_text(r.full);
                     } else {
                         ui.add(
                             egui::Label::new(
@@ -2511,13 +2639,13 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.add_space(18.0);
-                        let (route, full) = card::route_line(c, cx.labels);
+                        let r = card::route_parts(c, cx.labels, cx.shot);
                         ui.add(
-                            egui::Label::new(RichText::new(route).size(12.0).color(theme::MUTED))
+                            egui::Label::new(route_job("", &r, 12.0, theme::MUTED))
                                 .truncate()
                                 .show_tooltip_when_elided(false),
                         )
-                        .on_hover_text(full);
+                        .on_hover_text(r.full);
                     });
                 },
             );
@@ -2805,11 +2933,25 @@ fn card_details(ui: &mut Ui, c: &Card, cx: &mut CardCx<'_>) -> Option<Click> {
             sub(ui, format!("From {from}"));
         }
     }
-    for d in &c.dropoffs {
-        sub(ui, format!("To {d}"));
+    for (d, shot) in card::drop_lines(c, cx.labels, cx.shot) {
+        if shot {
+            ui.horizontal_wrapped(|ui| {
+                sub(ui, format!("To {d}"));
+                card::tag(ui, "name from your contract screenshot", theme::SHOT);
+            });
+        } else {
+            sub(ui, format!("To {d}"));
+        }
     }
     if let Some(cargo) = &c.commodity {
-        sub(ui, format!("Cargo: {cargo}"));
+        if c.cargo_shot {
+            ui.horizontal_wrapped(|ui| {
+                sub(ui, format!("Cargo: {cargo}"));
+                card::tag(ui, "from screenshot", theme::SHOT);
+            });
+        } else {
+            sub(ui, format!("Cargo: {cargo}"));
+        }
     }
     if c.pickups_total > 0 {
         sub(
@@ -2920,18 +3062,25 @@ fn stop_amount_row(
         return click;
     }
     let h = ui.spacing().interact_size.y;
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), h),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            let click = scu_control(ui, edit, &c.mission_id, &s.drop_key, typed);
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).truncate());
-            });
-            click
-        },
-    )
-    .inner
+    let click = ui
+        .allocate_ui_with_layout(
+            vec2(ui.available_width(), h),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                let click = scu_control(ui, edit, &c.mission_id, &s.drop_key, typed);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(text).size(12.0).color(color)).truncate(),
+                    );
+                });
+                click
+            },
+        )
+        .inner;
+    let note = s
+        .seen
+        .and_then(|n| shot_note(ui, n, &c.mission_id, &s.drop_key));
+    click.or(note)
 }
 
 fn notes(ui: &mut Ui, r: &Route) {
@@ -3062,6 +3211,7 @@ mod look_tests {
                         return;
                     }
                     let labels = HashMap::new();
+                    let shot = HashSet::new();
                     let mut edit = None;
                     let mut open = HashSet::new();
                     let pictures = HashMap::new();
@@ -3069,6 +3219,7 @@ mod look_tests {
                     let mut viewing = None;
                     let mut cx = CardCx {
                         labels: &labels,
+                        shot: &shot,
                         edit: &mut edit,
                         open: &mut open,
                         full: false,

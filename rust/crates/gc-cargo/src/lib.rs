@@ -99,6 +99,8 @@ enum Edit {
         key: String,
         prev: Option<u32>,
         prev_shot: bool,
+        /// Set by "Use screenshot amount", not typed.
+        by_shot: bool,
     },
     /// A contract filled from a screenshot: the contract and the place
     /// table as they were.
@@ -120,6 +122,7 @@ impl Edit {
             Edit::Took { removed: true, .. } => "remove",
             Edit::Took { removed: false, .. } => "clear",
             Edit::Restored { .. } => "restore",
+            Edit::Scu { by_shot: true, .. } => "screenshot amount",
             Edit::Scu { .. } => "typed SCU",
             Edit::Shot { .. } => "screenshot fill",
             Edit::Named { .. } => "place name",
@@ -593,6 +596,36 @@ impl CargoHandle {
             key: key.to_string(),
             prev,
             prev_shot,
+            by_shot: false,
+        });
+        st.changed();
+        true
+    }
+
+    /// Takes the amount a screenshot showed for a stop in place of the one
+    /// typed in, as a screenshot amount (Undo puts the typed one back).
+    /// False when the stop has no such amount.
+    pub fn use_shot_scu(&self, id: &str, key: &str) -> bool {
+        let mut st = self.lock();
+        let Some(p) = st
+            .board
+            .missions
+            .get_mut(id)
+            .and_then(|m| m.parcels.get_mut(key))
+        else {
+            return false;
+        };
+        let Some(n) = p.shot_differs() else {
+            return false;
+        };
+        let prev = p.scu_typed.replace(n);
+        let prev_shot = std::mem::replace(&mut p.scu_shot, true);
+        st.push(Edit::Scu {
+            id: id.to_string(),
+            key: key.to_string(),
+            prev,
+            prev_shot,
+            by_shot: true,
         });
         st.changed();
         true
@@ -822,6 +855,7 @@ impl CargoHandle {
                 key,
                 prev,
                 prev_shot,
+                ..
             } => {
                 if let Some(p) = b
                     .missions

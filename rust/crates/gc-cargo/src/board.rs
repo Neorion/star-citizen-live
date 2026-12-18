@@ -133,6 +133,12 @@ pub struct Parcel {
     pub scu_shot: bool,
     /// A stop on a contract screenshot was matched to this stop.
     pub shot: bool,
+    /// The amount a contract screenshot showed when it differs from the
+    /// one the player typed in. The typed one is kept; this is only shown
+    /// beside it (see [`Parcel::shot_differs`]).
+    pub scu_seen: Option<u32>,
+    /// `commodity` was read from a contract screenshot, not the log.
+    pub cargo_shot: bool,
 }
 
 /// Where a stop's amount came from.
@@ -203,6 +209,19 @@ impl Parcel {
         } else {
             self.scu_typed.unwrap_or(0)
         }
+    }
+
+    /// True when the stop's amount was typed in by the player: not from
+    /// the log, not read from a screenshot.
+    pub fn typed_by_hand(&self) -> bool {
+        self.scu_need == 0 && self.scu_typed.is_some() && !self.scu_shot
+    }
+
+    /// The amount a screenshot showed, when it differs from the one the
+    /// player typed in (which is kept).
+    pub fn shot_differs(&self) -> Option<u32> {
+        self.scu_seen
+            .filter(|s| self.typed_by_hand() && self.scu_typed != Some(*s))
     }
 
     pub fn remaining(&self) -> u32 {
@@ -422,9 +441,11 @@ pub struct Board {
 /// version 6 adds amounts and loose stops from contract screenshots;
 /// version 7 adds the name of the picture of the contract's panel;
 /// version 8 adds the path of the screenshot a contract was filled from;
-/// version 9 adds a pickup read from a screenshot (or several).
+/// version 9 adds a pickup read from a screenshot (or several);
+/// version 10 adds a screenshot's amount that differs from a typed one,
+/// and cargo read from a screenshot.
 /// Older files load with defaults (a Resync fills in the positions).
-pub const BOARD_VERSION: u32 = 9;
+pub const BOARD_VERSION: u32 = 10;
 
 pub(crate) fn later(a: &mut Option<String>, t: Option<&str>) {
     if let Some(t) = t {
@@ -752,6 +773,7 @@ impl Board {
         // gives none.
         let typed = old.and_then(|o| o.scu_typed).filter(|_| d.scu_need == 0);
         let scu_shot = typed.is_some() && old.is_some_and(|o| o.scu_shot);
+        let scu_seen = old.and_then(|o| o.scu_seen).filter(|_| d.scu_need == 0);
         let shot = old.is_some_and(|o| o.shot);
         // A stop the game completed stays completed, whatever this line counts.
         let done = old.is_some_and(|o| o.log_delivered);
@@ -776,6 +798,9 @@ impl Board {
                 scu_typed: typed,
                 scu_shot,
                 shot,
+                scu_seen,
+                // The delivery line names the cargo itself.
+                cargo_shot: false,
             },
         );
         before.as_ref() != Some(m)

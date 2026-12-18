@@ -1897,3 +1897,101 @@ fn a_screenshot_with_several_pickups_shows_them_on_every_view() {
     let m = &board.board().missions[M1];
     assert_eq!((m.pickup.as_deref(), m.shot_pickups.len()), (None, 2));
 }
+
+// Screenshot marks and typed amounts (Neo, 2026-12-18). Made-up places.
+
+const K2: &str = "dropoff_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb_0";
+const LEGEND: &str = "Violet: filled from your contract screenshots";
+
+#[test]
+fn a_screenshot_never_replaces_a_typed_amount_and_offers_its_own() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    assert!(board.set_scu(M2, K2, Some(55)));
+    assert!(board.fill_from_shot(M2, &one_stop_shot()));
+    // By location: the typed amount stays, with the screenshot's beside it.
+    let mut h = harness_with(board.clone(), places_prefs());
+    assert!(has(&h, "55 SCU (typed in)"));
+    assert!(has(&h, "Screenshot shows 60 SCU"));
+    assert_eq!(count(&h, "Use screenshot amount"), 1);
+    h.get_by_label("Use screenshot amount").click();
+    h.run();
+    assert!(has(&h, "60 SCU (from screenshot)"));
+    assert!(!has(&h, "Screenshot shows 60 SCU"));
+    assert!(has(&h, "Now using the screenshot's amount"));
+    h.get_by_label("Undo screenshot amount").click();
+    h.run();
+    assert!(has(&h, "55 SCU (typed in)"));
+    assert!(has(&h, "Screenshot shows 60 SCU"));
+    // The open Plan card says the same, and its button works too.
+    h.get_by_label("Plan").click();
+    h.run();
+    open_all(&mut h);
+    assert!(has(&h, "55 SCU, typed in"));
+    assert!(has(&h, "Screenshot shows 60 SCU"));
+    h.get_by_label("Use screenshot amount").click();
+    h.run();
+    assert!(!has(&h, "Screenshot shows 60 SCU"));
+    let p = board.board().missions[M2].parcels[K2].clone();
+    assert_eq!(p.scu_typed, Some(60));
+    assert!(p.scu_shot);
+}
+
+#[test]
+fn a_typed_amount_that_matches_the_screenshot_has_no_note() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    assert!(board.set_scu(M2, K2, Some(60)));
+    board.fill_from_shot(M2, &one_stop_shot());
+    let h = harness_with(board, places_prefs());
+    assert!(has(&h, "60 SCU (typed in)"));
+    assert!(!has(&h, "Screenshot shows"));
+    assert_eq!(count(&h, "Use screenshot amount"), 0);
+}
+
+#[test]
+fn a_place_a_screenshot_named_is_violet_tagged_on_every_view() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    // No screenshot value yet: no legend.
+    let mut h = harness_with(board.clone(), full(plan_prefs()));
+    assert!(!has(&h, LEGEND));
+    h.get_by_label("By location").click();
+    h.run();
+    assert!(!has(&h, LEGEND));
+    assert!(board.fill_from_shot(M2, &one_stop_shot()));
+    h.run();
+    // By location: the legend, and each place's tag (no longer grey
+    // text): the drop-off, and the pickup the screenshot also names.
+    assert!(has(&h, LEGEND));
+    assert_eq!(count(&h, "name from your contract screenshot"), 2);
+    // Plan: the legend, and each open card's drop-off line is tagged.
+    h.get_by_label("Plan").click();
+    h.run();
+    assert!(has(&h, LEGEND));
+    assert!(has(&h, "To Checkmate at the L4 Lagrange of Pyro II"));
+    assert_eq!(count(&h, "name from your contract screenshot"), 2);
+    // Fly has its own tag, and no legend.
+    h.get_by_label("Fly").click();
+    h.run();
+    assert!(!has(&h, LEGEND));
+    // Undo: the marks go with the fill.
+    h.get_by_label("Undo screenshot fill").click();
+    h.run();
+    h.get_by_label("Plan").click();
+    h.run();
+    assert!(!has(&h, LEGEND));
+    assert!(!has(&h, "name from your contract screenshot"));
+}
+
+#[test]
+fn a_compact_card_keeps_its_route_words_when_a_screenshot_named_a_stop() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    assert!(board.fill_from_shot(M2, &one_stop_shot()));
+    let h = harness_with(board, plan_prefs());
+    // The compact line keeps its words (the screenshot name is violet,
+    // and its hover says so in words).
+    assert!(has(&h, "Ruin Station \u{2192} Checkmate"));
+    assert!(has(&h, LEGEND));
+}

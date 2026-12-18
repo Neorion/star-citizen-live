@@ -1354,7 +1354,7 @@ fn a_typed_in_amount_is_kept_apart_and_the_log_replaces_it() {
     // It is saved with the board.
     drop(h);
     let h = CargoHandle::open(dir.path());
-    assert_eq!(h.board().version, 9);
+    assert_eq!(h.board().version, 10);
     assert_eq!(h.board().missions[M1].parcels[&k0].scu_typed, Some(75));
     // Undo and clear.
     assert!(h.set_scu(M1, &k0, Some(80)));
@@ -1737,6 +1737,107 @@ fn a_screenshot_fills_a_contract_on_the_board_and_never_adds_one() {
     let b = h.board();
     let p1 = &b.missions[M1].parcels[&format!("dropoff_{G1}_1")];
     assert_eq!(p1.amount(), Some((40, AmountFrom::Shot)));
+}
+
+#[test]
+fn a_screenshot_never_replaces_an_amount_typed_in() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&two_contracts());
+    let k = format!("dropoff_{G2}_0");
+    assert!(h.set_scu(M2, &k, Some(55)));
+    let one = shot_of(&[(60, CHECKMATE)]);
+    let Found::One(fit) = h.find_shot(&one) else {
+        panic!("{:?}", h.find_shot(&one));
+    };
+    assert_eq!(fit.mission_id, M2);
+    assert!(h.fill_from_shot(M2, &one));
+    // The typed amount stays; the screenshot's is kept to show beside it.
+    let b = h.board();
+    let p = &b.missions[M2].parcels[&k];
+    assert_eq!(p.amount(), Some((55, AmountFrom::Typed)));
+    assert_eq!(p.shot_differs(), Some(60));
+    assert_eq!(card(&b, M2).stops[0].seen, Some(60));
+    let places = by_place(&h);
+    let rows = &at(&places, CHECKMATE).dropoffs;
+    let row = rows.iter().find(|r| r.mission_id == M2).unwrap();
+    assert_eq!(
+        (row.scu_seen, row.amount_text().as_str()),
+        (Some(60), "55 SCU (typed in)")
+    );
+    // The note was the news; the same screenshot again adds nothing.
+    assert!(matches!(h.find_shot(&one), Found::One(f) if f.adds == 0));
+    assert!(!h.fill_from_shot(M2, &one));
+    // "Use screenshot amount" takes it, as a screenshot amount; Undo puts
+    // the typed one back, with its note.
+    assert!(h.use_shot_scu(M2, &k));
+    let p = h.board().missions[M2].parcels[&k].clone();
+    assert_eq!(
+        (p.amount(), p.shot_differs()),
+        (Some((60, AmountFrom::Shot)), None)
+    );
+    assert!(!h.use_shot_scu(M2, &k), "nothing left to use");
+    assert_eq!(h.undo(), Some("screenshot amount"));
+    let p = h.board().missions[M2].parcels[&k].clone();
+    assert_eq!(
+        (p.amount(), p.shot_differs()),
+        (Some((55, AmountFrom::Typed)), Some(60))
+    );
+    // A typed amount that matches the screenshot has no note and stays
+    // "typed in", also when the screenshot is filled in again.
+    assert!(h.set_scu(M2, &k, Some(60)));
+    let p = h.board().missions[M2].parcels[&k].clone();
+    assert_eq!(
+        (p.amount(), p.shot_differs()),
+        (Some((60, AmountFrom::Typed)), None)
+    );
+    assert!(matches!(h.find_shot(&one), Found::One(f) if f.adds == 0));
+    h.fill_from_shot(M2, &one);
+    let p = h.board().missions[M2].parcels[&k].clone();
+    assert_eq!(
+        (p.amount(), p.shot_differs(), p.scu_seen),
+        (Some((60, AmountFrom::Typed)), None, None)
+    );
+    // An amount from the log wins over both.
+    h.apply_lines(&[deliver(
+        "2026-06-28T18:05:00.000Z",
+        M2,
+        G2,
+        0,
+        70,
+        "Waste",
+        "Checkmate",
+    )]);
+    let p = h.board().missions[M2].parcels[&k].clone();
+    assert_eq!(
+        (p.amount(), p.shot_differs()),
+        (Some((70, AmountFrom::Log)), None)
+    );
+}
+
+#[test]
+fn cargo_a_screenshot_fills_in_is_marked() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&two_contracts());
+    let k = format!("dropoff_{G2}_0");
+    // A contract the log gives no cargo for.
+    let mut b = h.board();
+    let m = b.missions.get_mut(M2).unwrap();
+    m.commodity = None;
+    m.parcels.get_mut(&k).unwrap().commodity.clear();
+    let mut book = h.places();
+    let one = shot_of(&[(60, CHECKMATE)]);
+    let fit = crate::shot::fit(m, &book, &one).expect("fits");
+    assert!(crate::shot::fill(m, &mut book, &fit, &one));
+    let p = &m.parcels[&k];
+    assert_eq!((p.commodity.as_str(), p.cargo_shot), ("Waste", true));
+    let c = card(&b, M2);
+    assert_eq!(
+        (c.commodity.as_deref(), c.cargo_shot),
+        (Some("Waste"), true)
+    );
+    // Cargo the log gives is never marked.
+    let c = card(&h.board(), M2);
+    assert!(!c.cargo_shot);
 }
 
 #[test]
@@ -2507,7 +2608,7 @@ fn a_version_6_file_still_loads() {
     let h = CargoHandle::open(dir.path());
     assert_eq!(h.last_error(), None);
     let b = h.board();
-    assert_eq!(b.version, 9);
+    assert_eq!(b.version, 10);
     let m = &b.missions[M1];
     assert_eq!((m.shot_image.as_deref(), m.shot_loose.len()), (None, 1));
     assert_eq!(m.parcels[&k].amount(), Some((75, AmountFrom::Shot)));
@@ -2544,7 +2645,7 @@ fn a_fill_keeps_where_its_screenshot_is_and_saves_it() {
     drop(h);
     // Saved with the board and read back.
     let again = CargoHandle::open(&data);
-    assert_eq!(again.board().version, 9);
+    assert_eq!(again.board().version, 10);
     assert_eq!(again.shot_source(M2), Some(with_panel));
     assert_eq!(again.shot_source(M1), Some(no_panel));
 }
@@ -2560,7 +2661,7 @@ fn a_version_7_file_still_loads() {
     let h = CargoHandle::open(dir.path());
     assert_eq!(h.last_error(), None);
     let b = h.board();
-    assert_eq!(b.version, 9);
+    assert_eq!(b.version, 10);
     let m = &b.missions[M1];
     assert_eq!(m.shot_image.as_deref(), Some(format!("{M1}.jpg").as_str()));
     assert_eq!(m.shot_source, None);
@@ -2579,7 +2680,7 @@ fn a_version_8_file_still_loads() {
     let h = CargoHandle::open(dir.path());
     assert_eq!(h.last_error(), None);
     let b = h.board();
-    assert_eq!(b.version, 9);
+    assert_eq!(b.version, 10);
     let m = &b.missions[M1];
     assert_eq!((m.pickup.as_deref(), m.pickup_shot), (None, false));
     assert!(m.shot_pickups.is_empty());

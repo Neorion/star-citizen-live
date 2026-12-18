@@ -347,7 +347,9 @@ pub struct Fit {
     /// screenshot also has), plus [`OFFER_SCORE`] for an offer matched
     /// by its time.
     pub score: u32,
-    /// How many amounts and place names it would add.
+    /// How many amounts and place names it would add (a new note of a
+    /// screenshot amount that differs from a typed one counts; replacing a
+    /// typed one never happens).
     pub adds: usize,
 }
 
@@ -523,9 +525,15 @@ fn kept_agree(kept: &[ShotStop], stops: &[ShotStop]) -> bool {
     })
 }
 
-/// What pairing `p` with `s` would add: an amount, a place name.
+/// What pairing `p` with `s` would add: an amount, a place name. An
+/// amount the player typed in is never replaced, so it is no add; a note
+/// that the screenshot shows a different one is, the first time.
 fn adds(p: &Parcel, s: &ShotStop, book: &PlaceBook) -> usize {
-    let amount = p.scu_need == 0 && p.scu_typed != Some(s.scu);
+    let amount = if p.typed_by_hand() {
+        p.scu_typed != Some(s.scu) && p.scu_seen != Some(s.scu)
+    } else {
+        p.scu_need == 0 && p.scu_typed != Some(s.scu)
+    };
     let named = p.pos.as_ref().is_some_and(|pos| book.name(pos).is_some());
     usize::from(amount) + usize::from(!named && p.pos.is_some() && !s.place.is_empty())
 }
@@ -764,13 +772,22 @@ pub fn find_all(board: &Board, book: &PlaceBook, shots: &[Shot]) -> Vec<Found> {
 fn write(p: &mut Parcel, s: &ShotStop, book: &mut PlaceBook) -> bool {
     let mut changed = !p.shot;
     p.shot = true;
-    if p.scu_need == 0 && p.scu_typed != Some(s.scu) {
+    if p.typed_by_hand() {
+        // The player's own amount stays. One the screenshot shows that
+        // differs is kept to show beside it.
+        let seen = Some(s.scu).filter(|n| p.scu_typed != Some(*n));
+        if p.scu_seen != seen {
+            p.scu_seen = seen;
+            changed = true;
+        }
+    } else if p.scu_need == 0 && p.scu_typed != Some(s.scu) {
         p.scu_typed = Some(s.scu);
         p.scu_shot = true;
         changed = true;
     }
     if p.commodity.is_empty() {
         p.commodity = s.commodity.clone();
+        p.cargo_shot = !s.commodity.is_empty();
         changed = true;
     }
     if let Some(pos) = p.pos {
