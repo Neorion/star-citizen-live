@@ -11,8 +11,15 @@
 //!   rest stops and stations), not checked in game by us.
 //! - `FromLogs`: inferred from Neo's own logs (the start location the game
 //!   reports right after arriving there), not checked in game.
+//! - `GameText`: the game's own contract text names the station with its
+//!   Lagrange point or orbit ("Endgame at the L3 Lagrange of Pyro VI",
+//!   "Ruin Station above Pyro VI"), and the id names that same point
+//!   (`rs_ext_pyro6_l3`, `rs_ext_pyro6_leo`, "leo" being low orbit). For
+//!   Checkmate and Gaslight the start name the game gives after arriving
+//!   agrees too (8 of 15 and 8 of 8 arrivals in Neo's logs).
 //!
-//! An id not in the table is tidied ([`tidy`]) and marked unnamed.
+//! An id not in the table is tidied ([`tidy`]) and marked unnamed. The
+//! game's long forms of a name are in [`aliases`].
 
 /// How sure a built-in name is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +27,7 @@ pub enum Sureness {
     FromId,
     Known,
     FromLogs,
+    GameText,
 }
 
 /// A destination's name for display.
@@ -100,8 +108,8 @@ const TABLE: &[(&str, &str, Sureness)] = &[
     ),
     ("rs_ext_pyro-stan_jp1", "Stanton Gateway (Pyro)", Known),
     ("rs_ext_pyro-nyx_jp", "Nyx Gateway (Pyro)", Known),
-    ("rs_ext_nyx-pyro_jp1", "Pyro Gateway (Nyx)", Known),
-    ("rs_ext_nyx-castra_jp1", "Stanton Gateway (Nyx)", FromLogs),
+    ("rs_ext_nyx-pyro_jp1", "Nyx - Pyro Jump Point", FromId),
+    ("rs_ext_nyx-castra_jp1", "Nyx - Castra Jump Point", FromId),
     // Pyro.
     ("pyro1", "Pyro I", FromId),
     ("pyro2", "Monox (Pyro II)", Known),
@@ -111,11 +119,14 @@ const TABLE: &[(&str, &str, Sureness)] = &[
     ("pyro5c", "Adir", FromLogs),
     ("pyro5e", "Fuego", FromLogs),
     ("pyro6", "Terminus (Pyro VI)", Known),
-    ("rs_ext_pyro2_l4", "Checkmate", FromLogs),
-    ("rs_ext_pyro3_leo", "Orbituary", Known),
-    ("rs_ext_pyro5_l2", "Gaslight", Known),
+    ("rs_ext_pyro2_l4", "Checkmate", GameText),
+    ("rs_ext_pyro3_leo", "Orbituary", GameText),
+    ("rs_ext_pyro5_l2", "Gaslight", GameText),
+    ("rs_ext_pyro5_l4", "Rod's Fuel 'N Supplies", GameText),
     ("rs_ext_pyro5_l5", "Rat's Nest", Known),
-    ("rs_ext_pyro6_leo", "Ruin Station", Known),
+    ("rs_ext_pyro6_leo", "Ruin Station", GameText),
+    ("rs_ext_pyro6_l3", "Endgame", GameText),
+    ("rs_ext_pyro6_l5", "Megumi Refueling", GameText),
     // Nyx.
     ("levski_all-001", "Levski", FromId),
 ];
@@ -133,6 +144,47 @@ const PASSING: &[&str] = &[
     "MISSION_QT_",
     "UnattendedVehicleMarker_",
 ];
+
+/// Other names the game itself uses for a place in the table: the long form
+/// in its contract and objective text. Matched whole, ignoring case, like
+/// the main name, never in part. Each was read in Neo's logs (2026-12-18)
+/// in lines such as "Deliver N SCU of Waste to Endgame at the L3 Lagrange of
+/// Pyro VI".
+const ALIASES: &[(&str, &str)] = &[
+    ("rs_ext_pyro2_l4", "Checkmate at the L4 Lagrange of Pyro II"),
+    ("rs_ext_pyro3_leo", "Orbituary above Pyro III"),
+    ("rs_ext_pyro5_l2", "Gaslight at the L2 Lagrange of Pyro V"),
+    (
+        "rs_ext_pyro5_l4",
+        "Rod's Fuel 'N Supplies at the L4 Lagrange of Pyro V",
+    ),
+    ("rs_ext_pyro6_leo", "Ruin Station above Pyro VI"),
+    ("rs_ext_pyro6_l3", "Endgame at the L3 Lagrange of Pyro VI"),
+    (
+        "rs_ext_pyro6_l5",
+        "Megumi Refueling at the L5 Lagrange of Pyro VI",
+    ),
+];
+
+/// The game's other names for `id` ([`ALIASES`]).
+pub fn aliases(id: &str) -> impl Iterator<Item = &'static str> + '_ {
+    ALIASES
+        .iter()
+        .filter(move |(k, _)| k.eq_ignore_ascii_case(id))
+        .map(|&(_, a)| a)
+}
+
+/// The table name for one of the game's long forms ([`ALIASES`]):
+/// `Ruin Station above Pyro VI` gives `Ruin Station`. `None` for anything
+/// else.
+pub fn short_of(long: &str) -> Option<&'static str> {
+    let long = long.trim();
+    ALIASES
+        .iter()
+        .find(|(_, a)| a.eq_ignore_ascii_case(long))
+        .and_then(|(id, _)| lookup(id))
+        .map(|(n, _)| n)
+}
 
 /// The built-in name for an id, or `None`.
 pub fn lookup(id: &str) -> Option<(&'static str, Sureness)> {
@@ -184,7 +236,7 @@ fn ends_in_long_number(id: &str) -> bool {
 /// A readable form of an id the table does not know. Drops the GUID and
 /// file ending of outpost ids, the `LOC_`/`OOC_`/`rs_ext_` markers and
 /// underscores; writes Lagrange stations the way the game's own labels do
-/// (`rs_ext_pyro5_l4` -> `PYR5 L4 station`).
+/// (`rs_ext_pyro4_l1` -> `PYR4 L1 station`).
 pub fn tidy(id: &str) -> String {
     let mut s = id.trim();
     if let Some(i) = s.find("_{") {
@@ -228,13 +280,33 @@ mod tests {
         assert_eq!(name("LEVSKI_ALL-001").text, "Levski");
         assert!(!name("levski_all-001").unnamed());
         assert_eq!(name("OOC_Stanton_2c_Yela").sure, Some(Sureness::FromId));
+        assert_eq!(name("rs_ext_pyro6_l3").text, "Endgame");
+        assert_eq!(name("rs_ext_pyro6_l3").sure, Some(Sureness::GameText));
+        assert_eq!(
+            name("rs_ext_nyx-castra_jp1").text,
+            "Nyx - Castra Jump Point"
+        );
+    }
+
+    #[test]
+    fn aliases_belong_to_table_ids_and_spell_their_point() {
+        for (id, alias) in ALIASES {
+            let (n, _) = lookup(id).unwrap_or_else(|| panic!("{id} not in the table"));
+            // The long form starts with the short name.
+            assert!(alias.starts_with(n), "{id}: {alias}");
+        }
+        assert_eq!(
+            aliases("RS_EXT_PYRO6_LEO").collect::<Vec<_>>(),
+            ["Ruin Station above Pyro VI"]
+        );
+        assert_eq!(aliases("levski_all-001").count(), 0);
     }
 
     #[test]
     fn unknown_ids_are_tidied() {
-        let n = name("rs_ext_pyro5_l4");
+        let n = name("rs_ext_pyro4_l1");
         assert!(n.unnamed());
-        assert_eq!(n.text, "PYR5 L4 station");
+        assert_eq!(n.text, "PYR4 L1 station");
         assert_eq!(tidy("rs_ext_pyro1_leo"), "Pyro 1 orbit station");
         assert_eq!(
             tidy("hurdyn_cluster_001_sand_red_{F7C6FE12-A504-4AAD-910F-CC9DD059B7E6}.socpak"),

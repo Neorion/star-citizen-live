@@ -4,6 +4,40 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Travel times: board place names match the learned trips.**
+  Asked by the load-planner work (its route strip matches names whole,
+  ignoring case). Checked read-only on the test app's board places: 6 of
+  12 matched before, 11 of 12 after.
+  - **Names from the game's own text** (new kind "game text"). Contract and
+    objective lines in Neo's logs name stations with their point, for
+    example "Deliver N SCU of Waste to Endgame at the L3 Lagrange of Pyro
+    VI". The quantum id names the same point (`rs_ext_pyro6_l3`). Added
+    this way:
+    - Endgame (`rs_ext_pyro6_l3`)
+    - Megumi Refueling (`rs_ext_pyro6_l5`)
+    - Rod's Fuel 'N Supplies (`rs_ext_pyro5_l4`)
+    Upgraded to "game text":
+    - Checkmate (`rs_ext_pyro2_l4`)
+    - Gaslight (`rs_ext_pyro5_l2`)
+    - Ruin Station (`rs_ext_pyro6_leo`, "above Pyro VI")
+    - Orbituary (`rs_ext_pyro3_leo`, "above Pyro III")
+  - **Long forms** ("Ruin Station above Pyro VI") are a short alias list in
+    `gc_travel::names`. They are matched whole, never in part, both as
+    destination and as start.
+  - **Corrected:** `rs_ext_nyx-castra_jp1` and `rs_ext_nyx-pyro_jp1` are now
+    "Nyx - Castra Jump Point" and "Nyx - Pyro Jump Point", as the game's
+    objective text names them and the ids spell them. The earlier gateway
+    names were guesses.
+  - **Still unmatched or uncertain:**
+    - "Endgame at the L3 Lagrange of Pyro VI": named, but no timed trip yet.
+    - "Starlight Service Station": known as a start only; which quantum id
+      it is, is not certain from the logs.
+    - "Stanton Gateway": the game uses it for a station in both Nyx and
+      Pyro, so a start of that name mixes the two.
+  - Proof: 32 tests (`cargo test -p gc-travel`), gc-cargo tests pass,
+    clippy and fmt clean; `scan --labels` run read-only (verified on Neo's
+    PC).
+
 - **2026-12-18 Load plan: load from any side (answers L3).** Neo's words:
   "give an option to load from any direction, the ironclad and railen load
   uniquely". Each grid now has a loading side: the ship's ramp by default

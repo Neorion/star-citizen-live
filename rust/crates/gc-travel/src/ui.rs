@@ -77,6 +77,10 @@ fn sure_hover(s: Option<Sureness>, id: &str) -> String {
         Some(Sureness::FromLogs) => {
             format!("Game id: {id}. Name inferred from your logs, not checked in game.")
         }
+        Some(Sureness::GameText) => format!(
+            "Game id: {id}. Name from the game's own contract text, which gives the same \
+             Lagrange point or orbit as the id."
+        ),
         None => format!("Game id: {id}. Not in the built-in name table yet."),
     }
 }
@@ -276,7 +280,7 @@ mod tests {
             for (at, d, s) in [
                 ("2030-01-01T10:00:00.000Z", "rs_ext_pyro3_leo", 100.0),
                 ("2030-01-01T11:00:00.000Z", "rs_ext_pyro3_leo", 140.0),
-                ("2030-01-01T12:00:00.000Z", "rs_ext_pyro5_l4", 60.0),
+                ("2030-01-01T12:00:00.000Z", "rs_ext_pyro4_l1", 60.0),
             ] {
                 sh.store.add(Trip {
                     at: at.into(),
@@ -292,7 +296,7 @@ mod tests {
         let hs = harness(h);
         hs.get_by_label("Orbituary");
         hs.get_by_label("2 min 00 s");
-        hs.get_by_label("PYR5 L4 station (unnamed)");
+        hs.get_by_label("PYR4 L1 station (unnamed)");
         assert_eq!(hs.get_all_by_label("yours").count(), 2);
         assert!(hs.state().env.actions.is_empty());
     }

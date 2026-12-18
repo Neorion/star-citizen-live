@@ -105,8 +105,12 @@ work keeps the handle `install` returns and passes it to the Cargo screen.
 Matching caveats for that work:
 - Starts are names at the game's level of detail: a planet ("Crusader"), a
   station ("Checkmate") or a whole system ("Nyx System").
-- Contract place names may differ from both. Map them through
-  `gc_travel::names` and `store::dest_matches`.
+- Contract place names may differ from both. `store::dest_matches` and
+  `store::start_matches` also take the game's long forms listed in the
+  `gc_travel::names` aliases ("Endgame at the L3 Lagrange of Pyro VI"), whole
+  names only. 11 of 12 of Neo's board place names match (2026-12-18).
+- "Stanton Gateway" is two places (one in Nyx, one in Pyro); a start of that
+  name cannot be told apart.
 - Every rest stop is one id (`ObjectContainer_RestStop`), so trips to rest
   stops are only learned when the target was a `LOC_RR_S<n>_L<n>` point.
 

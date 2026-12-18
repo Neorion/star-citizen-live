@@ -227,7 +227,9 @@ impl TripStore {
     /// The travel time from `origin` to `destination`.
     ///
     /// - `origin`: a start as the game names it in the route line
-    ///   (`Checkmate`, `Seraphim Station`, `Stanton System`), any case.
+    ///   (`Checkmate`, `Seraphim Station`, `Stanton System`), or the game's
+    ///   long form of that name (`Checkmate at the L4 Lagrange of Pyro II`,
+    ///   see [`start_matches`]), any case.
     /// - `destination`: the game's id (`rs_ext_pyro3_leo`) or its readable
     ///   name (`Orbituary`, `Monox`), any case.
     ///
@@ -240,7 +242,7 @@ impl TripStore {
         let secs: Vec<f64> = self
             .trips
             .iter()
-            .filter(|t| t.origin.eq_ignore_ascii_case(o) && dest_matches(&t.dest, destination))
+            .filter(|t| start_matches(&t.origin, o) && dest_matches(&t.dest, destination))
             .map(|t| t.secs)
             .collect();
         if !secs.is_empty() {
@@ -258,9 +260,24 @@ impl TripStore {
     }
 }
 
+/// True when a trip's start name `start` (as the route line gives it) is what
+/// `query` means: the same name, or a long form the game uses for it
+/// ([`names::aliases`]: `Endgame at the L3 Lagrange of Pyro VI` is the
+/// start `Endgame`). Whole names only, ignoring case.
+pub fn start_matches(start: &str, query: &str) -> bool {
+    let q = query.trim();
+    if q.is_empty() {
+        return false;
+    }
+    start.eq_ignore_ascii_case(q)
+        || names::short_of(q).is_some_and(|s| start.eq_ignore_ascii_case(s))
+}
+
 /// True when the destination id `id` is what `query` means: the id itself,
-/// its readable name, or that name without the part in brackets
-/// (`Monox (Pyro II)` answers to `Monox`).
+/// its readable name, that name without the part in brackets (`Monox
+/// (Pyro II)` answers to `Monox`), or one of the game's long forms of it
+/// ([`names::aliases`], e.g. `Endgame at the L3 Lagrange of Pyro VI`). Whole
+/// names only, ignoring case.
 pub fn dest_matches(id: &str, query: &str) -> bool {
     let q = query.trim();
     if q.is_empty() {
@@ -274,6 +291,7 @@ pub fn dest_matches(id: &str, query: &str) -> bool {
         || n.split(" (")
             .next()
             .is_some_and(|s| s.eq_ignore_ascii_case(q))
+        || names::aliases(id).any(|a| a.eq_ignore_ascii_case(q))
 }
 
 /// The middle value; the mean of the two middle values for an even count.
@@ -317,6 +335,45 @@ mod tests {
             secs,
             model: "DRAK_Ironclad".into(),
         }
+    }
+
+    #[test]
+    fn game_long_forms_match_whole_only() {
+        assert!(dest_matches("rs_ext_pyro6_l3", "Endgame"));
+        assert!(dest_matches(
+            "rs_ext_pyro6_l3",
+            "endgame at the L3 Lagrange of Pyro VI"
+        ));
+        assert!(dest_matches(
+            "rs_ext_pyro6_leo",
+            "Ruin Station above Pyro VI"
+        ));
+        assert!(dest_matches(
+            "rs_ext_nyx-castra_jp1",
+            "Nyx - Castra Jump Point"
+        ));
+        // No partial words, and a long form only for its own id.
+        assert!(!dest_matches("rs_ext_pyro6_l3", "Endgame at the L3"));
+        assert!(!dest_matches(
+            "rs_ext_pyro6_l5",
+            "Endgame at the L3 Lagrange of Pyro VI"
+        ));
+    }
+
+    #[test]
+    fn a_long_form_finds_trips_from_the_short_start() {
+        let mut s = TripStore::memory();
+        s.add(trip(
+            "2030-01-01T10:00:00.000Z",
+            "Ruin Station",
+            "pyro2",
+            80.0,
+        ));
+        let e = s.estimate("Ruin Station above Pyro VI", "Monox").unwrap();
+        assert_eq!(e.secs, 80.0);
+        assert!(start_matches("Ruin Station", "ruin station"));
+        assert!(!start_matches("Ruin Station", "Ruin"));
+        assert!(!start_matches("Checkmate", "Ruin Station above Pyro VI"));
     }
 
     #[test]

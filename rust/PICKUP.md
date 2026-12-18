@@ -747,9 +747,13 @@ taken on 2026-12-03: yes.)
   - Wired 2026-12-18: the route strip shows these times between stops and
     "Suggest order" uses them (`gc-cargo` `src/legs.rs`).
   - Names in `gc_travel::names` are not checked in game. Those marked "from
-    your logs" are the least sure: `rs_ext_pyro2_l4` Checkmate,
-    `rs_ext_nyx-castra_jp1` Stanton Gateway (Nyx), `pyro5c` Adir, `pyro5e`
-    Fuego.
+    your logs" are the least sure: `pyro5c` Adir, `pyro5e` Fuego.
+  - Board place match (2026-12-18, read-only on the test app's board): 11
+    of 12 place names match learned trips (was 6). Still unmatched:
+    "Endgame at the L3 Lagrange of Pyro VI" (named now, but no timed trip
+    there yet). "Starlight Service Station" matches only as a start: its
+    quantum id is not known for certain. "Stanton Gateway" is ambiguous:
+    the game uses that name in both Nyx and Pyro.
 
 - Passport follow-ups (2026-12-03):
   - Done 2026-12-03 (round 5): `Action::Unlock` and `HostCmd::Unlock`
