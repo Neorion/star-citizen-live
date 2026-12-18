@@ -75,6 +75,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod ship;
 mod zoom;
 
 /// Preference: the ship's hold size in SCU (0 or missing: not set).
@@ -140,7 +141,14 @@ pub struct CargoScreen {
     wake_set: bool,
     loaded: bool,
     view: View,
+    /// The hold size typed in (0: none typed; the ship's is used).
     ship_scu: u32,
+    /// The ship the cargo goes in, refreshed with the board.
+    ship: Option<crate::ShipNow>,
+    /// Ship data fetched online.
+    fetch: ship::Fetch,
+    /// The ship layout being corrected.
+    layout_edit: Option<ship::LayoutEdit>,
     route: Route,
     cards: Vec<Card>,
     stops: Vec<Stop>,
@@ -474,6 +482,9 @@ impl CargoScreen {
             loaded: false,
             view: View::Fly,
             ship_scu: 0,
+            ship: None,
+            fetch: ship::Fetch::default(),
+            layout_edit: None,
             route: Route::default(),
             cards: Vec::new(),
             stops: Vec::new(),
@@ -1078,9 +1089,12 @@ impl CargoScreen {
             };
         }
         let v = self.h.version();
-        if self.built_for != Some((v, self.ship_scu)) {
+        if self.built_for.map(|b| b.0) != Some(v) {
+            self.ship = self.h.current_ship();
+        }
+        if self.built_for != Some((v, self.hold())) {
             let board = self.h.board();
-            let hold = (self.ship_scu > 0).then_some(self.ship_scu);
+            let hold = (self.hold() > 0).then_some(self.hold());
             let book = self.h.places();
             self.route = route::build_named(&board, hold, Some(&book));
             self.cards = route::cards(&board);
@@ -1105,7 +1119,7 @@ impl CargoScreen {
             self.any_shot = any_shot(&self.cards, &self.places);
             self.names_learned = book.named();
             self.position = self.h.position();
-            self.built_for = Some((v, self.ship_scu));
+            self.built_for = Some((v, self.hold()));
             self.find_pictures();
             self.recheck_drafts();
         }
@@ -1519,17 +1533,20 @@ impl CargoScreen {
             }
             ui.add_space(16.0);
             let label = ui.label("Ship hold (SCU)").id;
+            // Shows the hold in use; changing it types one in.
+            let mut hold = self.hold();
             let r = ui
-                .add(
-                    egui::DragValue::new(&mut self.ship_scu)
-                        .range(0..=10_000)
-                        .speed(1.0),
-                )
+                .add(egui::DragValue::new(&mut hold).range(0..=10_000).speed(1.0))
                 .labelled_by(label);
             if r.changed() {
+                self.ship_scu = hold;
                 cx.prefs.set(PREF_SHIP_SCU, json!(self.ship_scu));
             }
-            sub(ui, "0 = not set");
+            self.hold_note(ui, cx);
+            if self.ship.is_none() {
+                ui.add_space(16.0);
+                self.ship_inline(ui);
+            }
             ui.add_space(16.0);
             if self.route.carried_over > 0 && secondary_button(ui, "Clear carried over").clicked() {
                 let n = self.h.clear_carried_over();
@@ -1653,7 +1670,7 @@ impl CargoScreen {
             self.tracked.as_deref(),
         );
         ui.add_space(8.0);
-        hold_bar(ui, route::carrying_scu(r), self.ship_scu);
+        hold_bar(ui, route::carrying_scu(r), self.hold());
         ui.add_space(8.0);
         if !r.hubs.is_empty() {
             panel(ui, "Route", |ui| {
@@ -3370,6 +3387,8 @@ impl Screen for CargoScreen {
         );
         ui.add_space(6.0);
         self.toolbar(ui, cx);
+        self.fetch_tick(ui, cx);
+        self.ship_row(ui);
         self.watch_line(ui, cx.now);
         if let Some(m) = &self.message {
             sub(ui, m.clone());

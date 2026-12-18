@@ -167,7 +167,7 @@ rust/
   crates/gc-screen       Screen trait, Registry, Action, Cx
   crates/gc-screens-*    local, identity, social, places, fleets, files
   crates/gc-insights     deaths, shards, quiet servers     crates/gc-ledger  ledger, mining
-  crates/gc-cargo        hauling board, board by location, suggested cargo route, contract screenshot reading (Cargo tab); every contract type (Game contracts tab, src/contracts)
+  crates/gc-cargo        hauling board, board by location, suggested cargo route, contract screenshot reading (Cargo tab); ships, grids and load planner (src/ships.rs, layouts.rs); every contract type (Game contracts tab, src/contracts)
                          examples/check_logs.rs: read-only check of its rules on real logs
   crates/gc-travel       quantum travel times learned from Game.log, place names for destination ids, estimate(origin, destination) for route work (page: Cargo > More > Travel times, route /travel-times)
                          examples/scan.rs: read-only check on real logs
@@ -476,6 +476,27 @@ his PC (ask him for the path; it is not kept in the repo): 380 PNG files
 on 2026-12-17, about 8 MB each, 14 from the 2026-12-16 session. It is a
 mix of everything he captures, so the reader must first pick out the
 contract screens. Read-only, and nothing from them goes in the repo.
+
+### Cargo load planner (design `docs/cargo-load-planner.md`)
+
+Neo agreed the design 2026-12-18; steps 1 to 4 built while he was away
+(details and proof in DECISIONS). Code: `gc-cargo` `src/ships.rs`,
+`src/layouts.rs`, `src/ui/ship.rs`.
+
+| Step | State |
+|---|---|
+| 1. Ships and grids | **Built 2026-12-18.** Ship from the live log, "I'm crewing a" picker (one game launch), hold size filled from the ship with its source (never over a typed one), wiki data fetched online and kept in `cargo/ships.json` (no built-in copy: no redistribution grant), built-in hold sizes, our layouts for Asgard, MOTH, Railen, Hermes, Hull B ("not checked in game"), layout correction saved in `cargo/layouts.json` |
+| 2. Route strip | Not started |
+| 3. Load planner in 3D | Not started |
+| 4. Live link | Not started |
+| 5. Learned travel times | Built 2026-12-18 by another session: crate `gc-travel` (see its DECISIONS entry) |
+
+Open questions for Neo (record answers in DECISIONS):
+
+- **L1.** Built-in hold sizes: one number per ship, checked against the
+  wiki. Fine as facts, or drop them and rely on the online fetch only?
+- **L2.** Check our five layouts in game, Railen and Hull B first (rough
+  guesses), and the largest box per grid where Erec and the wiki disagree.
 
 ### Feature candidates (research 2026-12-12, not requested yet)
 

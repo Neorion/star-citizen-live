@@ -64,12 +64,13 @@ fn harness_screen(screen: CargoScreen, prefs: Prefs) -> Harness<'static, St> {
     harness_sized(screen, prefs, 1100.0)
 }
 
-/// A harness `width` px wide.
+/// A harness `width` px wide (1100 px high: the ship line under the
+/// toolbar took the room the third card picture needs at 1000).
 fn harness_sized(screen: CargoScreen, prefs: Prefs, width: f32) -> Harness<'static, St> {
     let mut env = TestEnv::new(FakeLocal::new(), Remote::offline());
     env.prefs = prefs;
     let mut hn = Harness::builder()
-        .with_size(vec2(width, 1000.0))
+        .with_size(vec2(width, 1100.0))
         .build_ui_state(
             |ui, s: &mut St| {
                 if !s.themed {

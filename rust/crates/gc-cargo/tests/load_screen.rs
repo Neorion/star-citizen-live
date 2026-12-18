@@ -1,0 +1,184 @@
+//! Headless screen tests (egui_kittest) for the ship line, route strip and
+//! load planner of the Cargo tab. Placeholder ids.
+
+use egui::vec2;
+use egui_kittest::kittest::Queryable;
+use egui_kittest::Harness;
+use gc_cargo::{ships, CargoHandle, CargoScreen, PREF_SHIP_SCU, PREF_SHOT_WATCH, PREF_VIEW};
+use gc_model::ParsedLine;
+use gc_screen::testing::{FakeLocal, TestEnv};
+use gc_screen::{Prefs, Remote, Screen};
+use std::sync::Arc;
+
+const M1: &str = "11111111-1111-4111-8111-111111111111";
+const M2: &str = "22222222-2222-4222-8222-222222222222";
+
+fn p(line: &str) -> ParsedLine {
+    gc_parse::parse_line(line).expect("parses")
+}
+
+fn ship_line(model: &str) -> ParsedLine {
+    p(&format!("<2026-06-28T18:05:00.000Z> [Notice] <Vehicle Control Flow> CVehicleMovementBase::ClearDriver: Local client node [100] releasing control token for '{model}_1234567' [1234567] [Team_CGP4][Vehicle]"))
+}
+
+fn contracts() -> Vec<ParsedLine> {
+    vec![
+        p("<2026-06-28T18:00:00.000Z> Log started on Sat Jun 28 18:00:00 2026"),
+        p(&format!("<2026-06-28T18:01:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Contract Accepted:  Junior | Stellar Small Haul | from Seraphim Station <EM4>[50/100 Rep]</EM4>: \" [15] to queue. New queue size: 1, MissionId: [{M1}], ObjectiveId: []")),
+        p(&format!("<2026-06-28T18:02:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"New Objective: Deliver 0/7 SCU of Iron to HUR-L2 Faithful Dream Station: \" [8] to queue. New queue size: 2, MissionId: [{M1}], ObjectiveId: [dropoff_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_0] [Team_CoreGameplayFeatures][Missions][Comms]")),
+        p(&format!("<2026-06-28T18:03:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"New Objective: Deliver 0/16 SCU of Hydrogen to ARC-L1 Wide Forest Station: \" [9] to queue. New queue size: 2, MissionId: [{M2}], ObjectiveId: [dropoff_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb_0] [Team_CoreGameplayFeatures][Missions][Comms]")),
+    ]
+}
+
+struct St {
+    screen: CargoScreen,
+    env: TestEnv,
+    themed: bool,
+}
+
+fn harness(screen: CargoScreen, prefs: Prefs) -> Harness<'static, St> {
+    let mut prefs = prefs;
+    if prefs.str(PREF_SHOT_WATCH).is_none() {
+        prefs.set(PREF_SHOT_WATCH, serde_json::json!("off"));
+    }
+    let mut env = TestEnv::new(FakeLocal::new(), Remote::offline());
+    env.prefs = prefs;
+    let mut hn = Harness::builder()
+        .with_size(vec2(1200.0, 1400.0))
+        .build_ui_state(
+            |ui, s: &mut St| {
+                if !s.themed {
+                    gc_ui_kit::theme::apply(ui.ctx());
+                    s.themed = true;
+                    return;
+                }
+                let mut cx = s.env.cx();
+                s.screen.show(ui, &mut cx);
+            },
+            St {
+                screen,
+                env,
+                themed: false,
+            },
+        );
+    hn.run();
+    hn
+}
+
+fn has(h: &Harness<'static, St>, needle: &str) -> bool {
+    h.query_all_by_label_contains(needle).next().is_some()
+}
+
+fn board_with_ship(model: &str) -> CargoHandle {
+    let b = CargoHandle::in_memory();
+    let mut l = contracts();
+    l.push(ship_line(model));
+    b.apply_lines(&l);
+    b
+}
+
+#[test]
+fn the_ship_from_the_log_fills_the_hold_with_its_source() {
+    let h = harness(
+        CargoScreen::new(board_with_ship("ANVL_Asgard")),
+        Prefs::default(),
+    );
+    assert!(has(&h, "Ship: Asgard"));
+    assert!(has(&h, "from your game log"));
+    assert!(has(&h, "Asgard's hold, built into the app"));
+    assert!(has(&h, "Hold: about"));
+    assert!(has(&h, "/ 180 SCU"));
+    assert!(has(&h, "our layout, not checked in game"));
+}
+
+#[test]
+fn a_typed_hold_is_kept_and_the_ship_offers_its_own() {
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_SHIP_SCU, serde_json::json!(100));
+    let mut h = harness(CargoScreen::new(board_with_ship("ANVL_Asgard")), prefs);
+    assert!(has(&h, "typed in; Asgard holds 180 SCU"));
+    assert!(has(&h, "/ 100 SCU"));
+    h.get_by_label("Use ship's hold").click();
+    h.run();
+    assert!(has(&h, "/ 180 SCU"));
+}
+
+#[test]
+fn crewing_picks_another_ship_for_this_launch() {
+    let b = board_with_ship("ANVL_Asgard");
+    b.set_crew(Some("RSI_Hermes"));
+    let h = harness(CargoScreen::new(b), Prefs::default());
+    assert!(has(&h, "Ship: Hermes"));
+    assert!(has(&h, "picked by you (crewing)"));
+    assert!(has(&h, "/ 288 SCU"));
+}
+
+#[test]
+fn online_data_replaces_the_built_in_hold_and_says_so() {
+    let fetcher: ships::Fetcher = Arc::new(|model: &str| {
+        Ok(format!(
+            r#"{{"data":[{{"class_name":"{model}","name":"Asgard","cargo_capacity":200,
+            "cargo_grids":[{{"width":6.25,"length":11.25,"height":5,"scu":180,"max_scu_box":16}}]}}]}}"#
+        ))
+    });
+    let screen = CargoScreen::new(board_with_ship("ANVL_Asgard")).with_ship_fetcher(Some(fetcher));
+    let mut h = harness(screen, Prefs::default());
+    for _ in 0..50 {
+        h.step();
+        if has(&h, "online (star-citizen.wiki)") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(has(&h, "Asgard's hold, online (star-citizen.wiki)"));
+    assert!(has(&h, "/ 200 SCU"));
+}
+
+#[test]
+fn a_failed_fetch_says_so_and_keeps_the_built_in_hold() {
+    let fetcher: ships::Fetcher = Arc::new(|_: &str| Err("offline".into()));
+    let screen = CargoScreen::new(board_with_ship("ANVL_Asgard")).with_ship_fetcher(Some(fetcher));
+    let mut h = harness(screen, Prefs::default());
+    for _ in 0..50 {
+        h.step();
+        if has(&h, "Could not fetch ship data") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(has(&h, "Could not fetch ship data for Asgard: offline"));
+    assert!(has(&h, "built into the app"));
+}
+
+#[test]
+fn a_corrected_layout_is_saved_on_this_pc() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = CargoHandle::open(dir.path());
+    let mut l = contracts();
+    l.push(ship_line("RSI_Hermes"));
+    b.apply_lines(&l);
+    let mut h = harness(CargoScreen::new(b), Prefs::default());
+    h.get_by_label("Correct the layout").click();
+    h.run();
+    assert!(has(&h, "Correct the layout: Hermes"));
+    h.get_by_label("Save layout").click();
+    h.run();
+    assert!(has(&h, "layout corrected by you"));
+    let again = CargoHandle::open(dir.path());
+    let ship = again.current_ship().unwrap();
+    assert_eq!(ship.layout.unwrap().1, gc_cargo::layouts::LayoutFrom::You);
+    // The ship file holds models only, never the entity id.
+    let saved = std::fs::read_to_string(dir.path().join(ships::FILE_NAME)).unwrap();
+    assert!(saved.contains("RSI_Hermes") && !saved.contains("1234567"));
+}
+
+#[test]
+fn with_no_ship_line_it_says_how_the_ship_is_found() {
+    let b = CargoHandle::in_memory();
+    b.apply_lines(&contracts());
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_VIEW, serde_json::json!("fly"));
+    let h = harness(CargoScreen::new(b), prefs);
+    assert!(has(&h, "Ship: not known yet"));
+    assert!(has(&h, "I'm crewing a:"));
+}

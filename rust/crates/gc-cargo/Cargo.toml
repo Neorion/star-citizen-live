@@ -19,6 +19,9 @@ serde.workspace = true
 serde_json.workspace = true
 # Cuts the contract panel out of a screenshot (`reader::crop_panel`).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Ship cargo data from the Star Citizen Wiki API (`ships::wiki_fetcher`), as
+# gc-update uses it.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 # The text reader built into Windows, for contract screenshots (`reader`).
 [target.'cfg(windows)'.dependencies]

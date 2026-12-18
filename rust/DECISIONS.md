@@ -4,6 +4,54 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Cargo load planner, step 1: ships and grids** (design:
+  `docs/cargo-load-planner.md`). Built while Neo was away, so the shape is
+  the agent's for him to review.
+  - **Which ship.** Read from the raw log line in `gc-cargo` (not
+    `gc-parse`, which stays matching upstream): the pilot-seat release
+    (`ClearDriver ... releasing control token for '<MODEL>_<id>'`) and the
+    quantum target line (`<MODEL>_<id>[<id>]|CSCItemNavigation::OnPlayerSelectedQuantumTarget`).
+    Live log only. The entity id is dropped at once; `cargo/ships.json`
+    keeps class names only (tested). "I'm crewing a: [ship]" picks a ship
+    for one game launch (it clears when the game starts again).
+  - **Hold size.** "Ship hold (SCU)" now shows the ship's hold when Neo has
+    typed none, with its source ("Asgard's hold, built into the app" or
+    "online (star-citizen.wiki)" or "saved copy ..., fetched <date>"). A
+    typed value is never overwritten; when it differs from the ship's, the
+    tab says so and offers "Use ship's hold".
+  - **Licence of the wiki data (checked 2026-12-18).** The Star Citizen Wiki
+    API's code is MIT (its GitHub README and LICENSE). Its vehicle data
+    comes from `scunpacked-data`, unpacked from the game files by a third
+    party; the README says to "verify licensing independently". No grant to
+    redistribute was found. So **no copy of the wiki's data is built in**:
+    the app fetches it online (one HTTPS GET per ship, the class name only,
+    20 s timeout, 8 MiB cap, not in Offline Mode), keeps the cargo fields in
+    `cargo/ships.json`, and refetches after 30 days. Built in instead: a
+    table of hold sizes for Neo's hauling ships (one public number per
+    ship, checked against the wiki; agent's judgement that single numbers
+    are facts, not a copy of the dataset; Neo may say otherwise).
+  - **Neo's hauling ships** (read-only count of `ClearDriver` lines in his
+    657 logs, 2026-12-18): Asgard 325, MOTH 129, Railen 126, Hermes 85,
+    Hull B 75 (then Constellation Mk V Centaurus 62). Our own layout
+    descriptions for those five are in `src/layouts.rs`, read from the
+    5.0 community fork of Erec's Cargo Grid Reference Guide (GitHub
+    `frosty024/Cargo_Grid_Reference_Guide`, no licence stated; credit Erec;
+    no image copied; the PDF was rendered only on Neo's PC to read it).
+    Each is marked "not checked in game". Railen and the place of the Hull
+    B's four sets are rough guesses. Where Erec's drawn box sizes disagree
+    with the wiki's `max_scu_box` (Asgard 32 vs 16, MOTH 24 vs 8, Hermes 32
+    vs 1), our layout uses Erec's and says so; Neo can correct it.
+  - **Correct the layout** (in the tab): ramp face, and each grid's size,
+    place (cells: across from port, up, along from the stern), largest box
+    and a note. Saved in `cargo/layouts.json`, "corrected by you", with
+    "Back to our layout". A ship with no layout shows its online grids side
+    by side, "bow unknown".
+  - Proof: 10 new unit tests and 7 new screen tests (`tests/load_screen.rs`,
+    with a fake fetcher, so the tests never go online); `cargo test -p
+    gc-cargo` passes, clippy and fmt clean (verified on Neo's PC). The Cargo
+    screen tests now use a 1100 px high window (the ship line takes one
+    row). Not seen in the running app; the real wiki fetch was tried by
+    hand with curl only.
 - **2026-12-18 Travel times learned from the log (cargo planner step 5).**
   New crate `gc-travel`, its own observer `travel`; gc-parse unchanged.
   Opened from the Cargo tab: More > Travel times (route `/travel-times`).

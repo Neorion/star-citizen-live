@@ -33,11 +33,13 @@ pub mod board;
 mod card;
 pub mod contracts;
 pub mod known;
+pub mod layouts;
 pub mod location;
 pub mod parse;
 pub mod places;
 pub mod reader;
 pub mod route;
+pub mod ships;
 pub mod shot;
 mod ui;
 
@@ -130,6 +132,20 @@ impl Edit {
     }
 }
 
+/// The ship the cargo goes in this game launch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShipNow {
+    pub model: String,
+    pub name: String,
+    pub from: ships::ShipFrom,
+    /// Log time of the line that named it (none for a crew pick).
+    pub at: Option<String>,
+    /// Its cargo data and where that came from.
+    pub spec: Option<(ships::Spec, ships::DataFrom)>,
+    /// Its grids in place, and where the layout came from.
+    pub layout: Option<(layouts::Layout, layouts::LayoutFrom)>,
+}
+
 /// How well the board is keeping up with the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Health {
@@ -178,6 +194,17 @@ struct State {
     /// The next Resync reads every log file (cleared when it ends).
     full_resync: bool,
     repaint: Option<Repaint>,
+    /// Ship data, the ship last flown and the crew pick
+    /// ([`ships::FILE_NAME`]).
+    ships: ships::ShipFile,
+    ships_file: Option<PathBuf>,
+    /// Ship models fetched online during this run.
+    fresh: Vec<String>,
+    /// Layouts corrected by the player ([`layouts::FILE_NAME`]).
+    fixes: layouts::Corrections,
+    fixes_file: Option<PathBuf>,
+    /// The folder the board is saved in (none in memory).
+    dir: Option<PathBuf>,
 }
 
 impl State {
@@ -224,6 +251,22 @@ impl State {
         }
     }
 
+    fn save_ships(&mut self) {
+        if let Some(f) = &self.ships_file {
+            if let Err(e) = save(f, &self.ships) {
+                self.error = Some(format!("could not save the ship data ({e})"));
+            }
+        }
+    }
+
+    fn save_fixes(&mut self) {
+        if let Some(f) = &self.fixes_file {
+            if let Err(e) = save(f, &self.fixes) {
+                self.error = Some(format!("could not save the ship layout ({e})"));
+            }
+        }
+    }
+
     fn wake(&self) {
         if let Some(f) = &self.repaint {
             f();
@@ -267,6 +310,14 @@ fn load(file: &Path) -> (Board, Option<String>) {
         },
         Err(_) => (Board::default(), None),
     }
+}
+
+/// A saved file, or the default when it is missing or cannot be read.
+fn read_json<T: serde::de::DeserializeOwned + Default>(file: &Path) -> T {
+    std::fs::read(file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 fn save<T: serde::Serialize>(file: &Path, board: &T) -> std::io::Result<()> {
@@ -340,6 +391,13 @@ impl CargoHandle {
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .unwrap_or_default();
             st.seen_file = Some(seen_file);
+            let ships_file = dir.join(ships::FILE_NAME);
+            st.ships = read_json(&ships_file);
+            st.ships_file = Some(ships_file);
+            let fixes_file = dir.join(layouts::FILE_NAME);
+            st.fixes = read_json(&fixes_file);
+            st.fixes_file = Some(fixes_file);
+            st.dir = Some(dir.to_path_buf());
         }
         h
     }
@@ -384,6 +442,12 @@ impl CargoHandle {
                 resync_files: None,
                 full_resync: false,
                 repaint: None,
+                ships: ships::ShipFile::default(),
+                ships_file: None,
+                fresh: Vec::new(),
+                fixes: layouts::Corrections::new(),
+                fixes_file: None,
+                dir: None,
             })),
         }
     }
@@ -468,9 +532,29 @@ impl CargoHandle {
             st.last_live = Some(now);
         }
         let mut changed = false;
+        let mut ship_seen = false;
         for l in lines {
             changed |= st.board.apply_from(l, src);
             st.learner.line(l);
+            if src == Source::Live {
+                if let Some(model) = ships::model_from_line(&l.raw) {
+                    let session = st.board.session;
+                    *st.ships.seen.entry(model.clone()).or_insert(0) += 1;
+                    st.ships.flown = Some(ships::Flown {
+                        model,
+                        at: l.timestamp.clone(),
+                        session,
+                    });
+                    ship_seen = true;
+                }
+            }
+        }
+        if ship_seen {
+            st.save_ships();
+            if !changed {
+                st.version += 1;
+                st.wake();
+            }
         }
         // Names are learned from every log read, old ones included.
         let mut learned = false;
@@ -803,6 +887,82 @@ impl CargoHandle {
 
     /// Makes the next Resync read every log file, not only those since the
     /// oldest open contract.
+    /// Ship data, the ship last flown and the crew pick.
+    pub fn ships(&self) -> ships::ShipFile {
+        self.lock().ships.clone()
+    }
+
+    /// The ship in use for this game launch, why, its data and where the
+    /// data came from.
+    pub fn current_ship(&self) -> Option<ShipNow> {
+        let st = self.lock();
+        let (model, from) = st.ships.current(st.board.session)?;
+        let spec = st.ships.spec(&model, &st.fresh);
+        let layout = layouts::for_ship(&model, spec.as_ref().map(|s| &s.0), &st.fixes);
+        let at = st
+            .ships
+            .flown
+            .as_ref()
+            .filter(|f| f.model == model)
+            .and_then(|f| f.at.clone());
+        Some(ShipNow {
+            name: ships::display_name(&model, spec.as_ref().map(|s| &s.0)),
+            model,
+            from,
+            at,
+            spec,
+            layout,
+        })
+    }
+
+    /// "I'm crewing a": `Some` picks a ship for this game launch, `None`
+    /// goes back to the ship in the log.
+    pub fn set_crew(&self, model: Option<&str>) {
+        let mut st = self.lock();
+        let session = st.board.session;
+        st.ships.crew = model.map(|m| ships::Crew {
+            model: m.into(),
+            session,
+        });
+        st.save_ships();
+        st.version += 1;
+        st.wake();
+    }
+
+    /// Keeps ship data fetched online.
+    pub fn save_spec(&self, spec: ships::Spec) {
+        let mut st = self.lock();
+        if !st.fresh.contains(&spec.model) {
+            st.fresh.push(spec.model.clone());
+        }
+        st.ships.specs.insert(spec.model.clone(), spec);
+        st.save_ships();
+        st.version += 1;
+        st.wake();
+    }
+
+    /// Saves the player's layout for `model` (`None`: back to ours).
+    pub fn set_layout(&self, model: &str, layout: Option<layouts::Layout>) {
+        let mut st = self.lock();
+        match layout {
+            Some(mut l) => {
+                l.by_you = true;
+                st.fixes.insert(model.into(), l);
+            }
+            None => {
+                st.fixes.remove(model);
+            }
+        }
+        st.save_fixes();
+        st.version += 1;
+        st.wake();
+    }
+
+    /// The folder the board is saved in (`None` for a board in memory).
+    pub fn data_dir(&self) -> Option<PathBuf> {
+        self.lock().dir.clone()
+    }
+
     pub fn full_resync_next(&self) {
         self.lock().full_resync = true;
     }
@@ -958,7 +1118,10 @@ impl LineObserver for CargoObserver {
 pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) -> CargoHandle {
     let h = CargoHandle::open(&data_dir.join(FOLDER));
     observers.add(h.observer());
-    r.tab(CARGO_TAB_ORDER, CargoScreen::new(h.clone()));
+    r.tab(
+        CARGO_TAB_ORDER,
+        CargoScreen::new(h.clone()).with_ship_fetcher(Some(ships::wiki_fetcher())),
+    );
     let c = contracts::ContractsHandle::open(&data_dir.join(contracts::FOLDER));
     observers.add(c.observer());
     r.tab(
