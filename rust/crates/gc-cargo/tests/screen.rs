@@ -1308,6 +1308,118 @@ fn a_drafts_enlarged_picture_can_show_the_whole_screenshot() {
     assert!(has(&h, "Fill in"));
 }
 
+// Zooming the enlarged picture.
+
+const ZOOM_PANEL: &str = "Zoom to contract panel";
+
+/// The zoom the enlarged view shows, as "Zoom: 253%".
+fn zoom_shown(h: &Harness<'static, St>) -> String {
+    let labels: Vec<String> = h
+        .query_all(
+            egui_kittest::kittest::By::new()
+                .role(egui::accesskit::Role::Label)
+                .label_contains("Zoom: "),
+        )
+        .filter_map(|n| n.accesskit_node().value())
+        .collect();
+    assert_eq!(labels.len(), 1, "{labels:?}");
+    labels[0].clone()
+}
+
+#[test]
+fn the_whole_screenshot_can_be_zoomed() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let dir = grey_shot();
+    let reader: Arc<dyn TextReader> = Arc::new(PanelReader);
+    let mut h = harness_reading(board, folder_prefs(&dir), Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert_eq!(count(&h, "Zoom in"), 0);
+    h.get_by_label(SHOT_THUMB).click();
+    h.run();
+    // The cut panel zooms too, but is the panel already.
+    for b in ["Fit", "100%", "Zoom in", "Zoom out"] {
+        assert_eq!(count(&h, b), 1, "{b}");
+    }
+    assert_eq!(count(&h, ZOOM_PANEL), 0);
+    h.get_by_label(WHOLE).click();
+    wait_whole(&mut h);
+    assert!(has(&h, WHOLE_LARGE));
+    for b in ["Fit", "100%", "Zoom in", "Zoom out", ZOOM_PANEL] {
+        assert_eq!(count(&h, b), 1, "{b}");
+    }
+    // Fitted at first: the whole picture is in view.
+    let fitted = zoom_shown(&h);
+    let whole = rects(&h, WHOLE_LARGE)[0];
+    // Zoom in: more zoom, and the picture shown is cut to the view.
+    h.get_by_label("Zoom in").click();
+    h.run();
+    let zoomed = zoom_shown(&h);
+    assert_ne!(zoomed, fitted);
+    let r = rects(&h, WHOLE_LARGE)[0];
+    assert!(r.width() <= whole.width() + 0.5, "{r:?} {whole:?}");
+    // Fit puts it back.
+    h.get_by_label("Fit").click();
+    h.run();
+    assert_eq!(zoom_shown(&h), fitted);
+    assert_eq!(rects(&h, WHOLE_LARGE)[0], whole);
+    // Zoom out stops at fitted.
+    h.get_by_label("Zoom out").click();
+    h.run();
+    assert_eq!(zoom_shown(&h), fitted);
+    // Zoom to the contract panel: zoomed in on it.
+    h.get_by_label(ZOOM_PANEL).click();
+    h.run();
+    assert_ne!(zoom_shown(&h), fitted);
+    // The keys: 0 fits, + zooms in, - zooms out.
+    h.key_press(egui::Key::Num0);
+    h.run();
+    assert_eq!(zoom_shown(&h), fitted);
+    h.key_press(egui::Key::Plus);
+    h.run();
+    assert_eq!(zoom_shown(&h), zoomed);
+    h.key_press(egui::Key::Minus);
+    h.run();
+    assert_eq!(zoom_shown(&h), fitted);
+    // Going back to the panel and closing start fitted again.
+    h.get_by_label("Zoom in").click();
+    h.run();
+    h.get_by_label(BACK_TO_PANEL).click();
+    h.run();
+    assert!(has(&h, SHOT_LARGE));
+    let panel_fitted = zoom_shown(&h);
+    h.get_by_label("Zoom in").click();
+    h.run();
+    assert_ne!(zoom_shown(&h), panel_fitted);
+    h.get_by_label("Close").click();
+    h.run();
+    assert_eq!(count(&h, "Zoom in"), 0);
+    h.get_by_label(SHOT_THUMB).click();
+    h.run();
+    assert_eq!(zoom_shown(&h), panel_fitted);
+}
+
+#[test]
+fn no_zoom_to_the_panel_when_no_panel_was_found() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&look_alikes(5000.0));
+    let dir = grey_shot();
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    let mut h = harness_reading(board, folder_prefs(&dir), Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    h.get_by_label(WHOLE).click();
+    wait_whole(&mut h);
+    assert!(has(&h, WHOLE_LARGE));
+    assert_eq!(count(&h, "Zoom in"), 1);
+    assert_eq!(count(&h, ZOOM_PANEL), 0);
+    let fitted = zoom_shown(&h);
+    h.get_by_label("Zoom in").click();
+    h.run();
+    assert_ne!(zoom_shown(&h), fitted);
+}
+
 #[test]
 fn a_draft_with_no_panel_offers_the_whole_screenshot() {
     let board = CargoHandle::in_memory();

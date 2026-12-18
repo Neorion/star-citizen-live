@@ -4,6 +4,24 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Cargo: zoom in the enlarged screenshot.** Neo's words: "we
+  need a zoom function for the whole screen screenshot, its really small"
+  (his screenshots are 5120x1440). The enlarged view now uses about 95% of
+  the window. Mouse wheel zooms about the pointer, drag pans, double-click
+  toggles Fit and 100%; buttons Fit, 100%, Zoom in, Zoom out, and "Zoom to
+  contract panel" when a draft's panel was found; keys + - 0 and arrows.
+  100% is one original screenshot pixel per screen point. Limits: Fit to
+  400%; the picture cannot be dragged out of view. Pure maths in
+  `ui/zoom.rs` with unit tests.
+  - **Panel not cut out (read-only check, not changed).** On one of Neo's
+    screenshots Windows OCR drops the TRACK button word every time, so
+    `panel_rect` gives up. 12 of 13 recent contract screens were cut out.
+    Proposed for Neo: when TRACK is missing but SHARE is read, estimate the
+    right edge from SHARE (about 8.5 text heights). Waiting on his choice.
+  - Proof: 5 new unit and 2 new screen tests; `cargo test -p gc-cargo`
+    125 unit, 56 + 6 screen tests pass (five runs), clippy and fmt clean
+    (verified on Neo's PC). Not seen at his window size.
+
 - **2026-12-18 Cargo: typed amounts are kept, and everything a screenshot
   filled is violet.** Neo's words: "I assume it will write the SCU in also?
   It can highlight where things have been updated using screenshots as a

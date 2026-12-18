@@ -75,6 +75,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod zoom;
+
 /// Preference: the ship's hold size in SCU (0 or missing: not set).
 pub const PREF_SHIP_SCU: &str = "cargo.shipScu";
 /// Preference: the last view, `fly`, `plan` or `places`.
@@ -202,6 +204,32 @@ pub struct CargoScreen {
     viewing_draft: Option<u64>,
     /// The whole screenshot shown large instead of the contract panel.
     whole: Option<Whole>,
+    /// How far the enlarged picture is zoomed in, and where.
+    zoom: Zoom,
+}
+
+/// The zoom of the enlarged picture. Starts fitted, and starts again when
+/// the view opens or shows another picture.
+#[derive(Default)]
+struct Zoom {
+    /// The picture it is for.
+    image: Option<egui::TextureId>,
+    /// Zoomed by the player: the scale (screen points per pixel held) and
+    /// where the picture's top left sits in the viewport. `None` while
+    /// the whole picture is fitted, which follows the window's size.
+    manual: Option<(f32, egui::Vec2)>,
+}
+
+/// What the player asked of the zoom.
+enum ZoomAsk {
+    Fit,
+    /// One original pixel per screen point.
+    Full,
+    /// Zoom by this factor about this viewport point.
+    By(f32, egui::Vec2),
+    /// Fit the contract panel (in pixels held).
+    Part(Rect),
+    Pan(egui::Vec2),
 }
 
 /// The whole original screenshot, shown large on request in place of the
@@ -219,12 +247,18 @@ struct Whole {
 enum WholeState {
     /// Asked for: loading starts at the next draw.
     Wanted,
-    /// Being read and scaled on a helper thread.
-    Loading(mpsc::Receiver<Result<image::RgbaImage, String>>),
-    Ready(egui::TextureHandle),
+    /// Being read and scaled on a helper thread, with the screenshot's
+    /// own size when it could be read.
+    Loading(mpsc::Receiver<WholeLoad>),
+    /// Shown; with the screenshot's own size in pixels, before it was
+    /// scaled down to be held.
+    Ready(egui::TextureHandle, egui::Vec2),
     /// Why it could not be shown.
     Failed(String),
 }
+
+/// A whole screenshot read on the helper thread, and its own size.
+type WholeLoad = Result<(image::RgbaImage, Option<(u32, u32)>), String>;
 
 /// What the player pressed in the enlarged view.
 enum ViewPress {
@@ -477,6 +511,7 @@ impl CargoScreen {
             cut_rx: None,
             viewing_draft: None,
             whole: None,
+            zoom: Zoom::default(),
         }
     }
 
@@ -1101,31 +1136,42 @@ impl CargoScreen {
         }
     }
 
-    /// The picture of contract `id`, or of a draft, shown large, fitted to
-    /// the window. "Close", Escape or a click beside it closes it. "Show
+    /// The picture of contract `id`, or of a draft, shown large in most
+    /// of the window, fitted at first and zoomable ([`zoom_picture`]).
+    /// "Close", Escape or a click beside it closes it. "Show
     /// the whole screenshot" swaps in the whole original screenshot
     /// ([`Whole`]), and "Show the contract panel" goes back.
     fn picture_view(&mut self, ctx: &egui::Context) {
-        // The cut picture (and its label), the title, and the screenshot
-        // it came from.
-        type Crop = Option<(egui::TextureHandle, &'static str)>;
-        let shown: Option<(String, Crop, Option<PathBuf>)> = if let Some(id) = &self.viewing {
+        // The cut picture (its label, and how many of the screenshot's
+        // pixels each pixel held stands for), the title, the screenshot
+        // it came from, and where the contract panel is on it.
+        type Crop = Option<(egui::TextureHandle, &'static str, f32)>;
+        type Shown = (String, Crop, Option<PathBuf>, Option<reader::Rect>);
+        let shown: Option<Shown> = if let Some(id) = &self.viewing {
+            // A saved picture: one of its pixels is one pixel.
             let crop = self
                 .textures
                 .get(id)
                 .and_then(|l| l.texture.clone())
-                .map(|t| (t, "Contract screen, enlarged"));
-            Some((self.contract_label(id), crop, self.h.shot_source(id)))
+                .map(|t| (t, "Contract screen, enlarged", 1.0));
+            Some((self.contract_label(id), crop, self.h.shot_source(id), None))
         } else if let Some(n) = self.viewing_draft {
             self.drafts.iter().find(|d| d.id == n).map(|d| {
+                let rect = d.shot.panel.as_ref().map(|p| p.rect);
                 let crop = match &d.picture {
-                    DraftPicture::Ready(t) => Some((t.clone(), "Contract screenshot, enlarged")),
+                    DraftPicture::Ready(t) => {
+                        // Cut from the panel's rectangle, maybe scaled down.
+                        let full =
+                            rect.map_or(1.0, |r| r.w as f32 / t.resolution_vec2().x.max(1.0));
+                        Some((t.clone(), "Contract screenshot, enlarged", full))
+                    }
                     _ => None,
                 };
                 (
                     format!("From your screenshot: {}", draft_title(&d.shot)),
                     crop,
                     draft_source(&d.shot),
+                    rect,
                 )
             })
         } else {
@@ -1133,7 +1179,8 @@ impl CargoScreen {
             return;
         };
         let whole_on = self.whole.is_some();
-        let Some((title, crop, source)) = shown.filter(|(_, crop, _)| crop.is_some() || whole_on)
+        let Some((title, crop, source, panel)) =
+            shown.filter(|(_, crop, _, _)| crop.is_some() || whole_on)
         else {
             self.close_view();
             return;
@@ -1141,14 +1188,26 @@ impl CargoScreen {
         self.whole_tick(ctx);
         let screen = ctx.content_rect().size();
         let whole = self.whole.as_ref().map(|w| &w.state);
+        let zoom = &mut self.zoom;
         let modal = egui::Modal::new(egui::Id::unique("gc-cargo-picture")).show(ctx, |ui| {
             ui.label(RichText::new(title).strong().color(theme::INK_STRONG));
             ui.add_space(6.0);
-            // Room for the frame, the title and the button row.
-            let room = vec2(screen.x * 0.92 - 32.0, screen.y * 0.92 - 96.0).max(vec2(1.0, 1.0));
+            // Most of the window, less room for the frame, the title, the
+            // zoom row and the button row.
+            let room = vec2(screen.x * 0.95 - 32.0, screen.y * 0.95 - 140.0).max(vec2(1.0, 1.0));
             match (whole, &crop) {
-                (Some(WholeState::Ready(t)), _) => {
-                    big_picture(ui, t, room, "Whole screenshot, enlarged");
+                (Some(WholeState::Ready(t, own)), _) => {
+                    let held = t.resolution_vec2();
+                    // The screenshot's pixels per pixel held: 2 for a
+                    // 5120 wide one held at 2560.
+                    let per = vec2(own.x / held.x.max(1.0), own.y / held.y.max(1.0));
+                    let part = panel.map(|r| {
+                        Rect::from_min_size(
+                            egui::pos2(r.x as f32 / per.x, r.y as f32 / per.y),
+                            vec2(r.w as f32 / per.x, r.h as f32 / per.y),
+                        )
+                    });
+                    zoom_picture(ui, t, room, "Whole screenshot, enlarged", zoom, per.x, part);
                 }
                 (Some(WholeState::Failed(e)), _) => {
                     ui.label(format!("Could not open the screenshot: {e}"));
@@ -1159,7 +1218,9 @@ impl CargoScreen {
                         ui.label("Loading the screenshot");
                     });
                 }
-                (None, Some((t, label))) => big_picture(ui, t, room, label),
+                (None, Some((t, label, full))) => {
+                    zoom_picture(ui, t, room, label, zoom, *full, None);
+                }
                 (None, None) => {}
             }
             ui.add_space(6.0);
@@ -1205,6 +1266,7 @@ impl CargoScreen {
         self.viewing = None;
         self.viewing_draft = None;
         self.whole = None;
+        self.zoom = Zoom::default();
     }
 
     /// Starts loading a whole screenshot asked for, on a helper thread
@@ -1222,8 +1284,15 @@ impl CargoScreen {
                 let spawned = std::thread::Builder::new()
                     .name("gc-cargo-whole-screenshot".into())
                     .spawn(move || {
+                        // Its own size, from the file's header only: the
+                        // picture held is scaled down.
+                        let own = image::ImageReader::open(&file)
+                            .and_then(|r| r.with_guessed_format())
+                            .ok()
+                            .and_then(|r| r.into_dimensions().ok());
+                        let load = reader::whole_image(&file).map(|img| (img, own));
                         // Closed meanwhile: nothing waits for it.
-                        if tx.send(reader::whole_image(&file)).is_ok() {
+                        if tx.send(load).is_ok() {
                             wake.request_repaint();
                         }
                     });
@@ -1234,15 +1303,20 @@ impl CargoScreen {
             }
             WholeState::Loading(rx) => match rx.try_recv() {
                 Ok(img) => {
-                    w.state = match img.and_then(|img| {
+                    w.state = match img.and_then(|(img, own)| {
+                        let (ow, oh) = own.unwrap_or((img.width(), img.height()));
                         let max = ctx.input(|i| i.max_texture_side);
                         color_image(image::DynamicImage::ImageRgba8(img), max)
+                            .map(|img| (img, vec2(ow as f32, oh as f32)))
                     }) {
-                        Ok(img) => WholeState::Ready(ctx.load_texture(
-                            "cargo-whole-screenshot",
-                            img,
-                            egui::TextureOptions::LINEAR,
-                        )),
+                        Ok((img, own)) => WholeState::Ready(
+                            ctx.load_texture(
+                                "cargo-whole-screenshot",
+                                img,
+                                egui::TextureOptions::LINEAR,
+                            ),
+                            own,
+                        ),
                         Err(e) => WholeState::Failed(e),
                     };
                 }
@@ -1251,7 +1325,7 @@ impl CargoScreen {
                     w.state = WholeState::Failed("loading it stopped".into());
                 }
             },
-            WholeState::Ready(_) | WholeState::Failed(_) => {}
+            WholeState::Ready(..) | WholeState::Failed(_) => {}
         }
     }
 
@@ -2687,18 +2761,189 @@ fn thumbnail(ui: &mut Ui, id: &str, cx: &mut CardCx<'_>) {
     }
 }
 
-/// A picture fitted into `room`, labelled `label` for screen readers.
-fn big_picture(ui: &mut Ui, t: &egui::TextureHandle, room: egui::Vec2, label: &str) {
-    let size = t.resolution_vec2();
-    let scale = (room.x / size.x).min(room.y / size.y);
-    let (rect, resp) = ui.allocate_exact_size(size * scale, Sense::hover());
-    ui.painter().image(
+/// A picture shown large in a viewport of `room`, labelled `label` for
+/// screen readers, that can be zoomed and moved:
+///
+/// - a row of buttons above it: "Fit" (the whole picture), "100%" (one of
+///   the screenshot's own pixels per screen point), "Zoom in", "Zoom
+///   out", and "Zoom to contract panel" when `part` (where the panel is,
+///   in pixels held) is known; and how far it is zoomed;
+/// - the mouse wheel (or Ctrl and the wheel, or a pinch) zooms about the
+///   pointer, a drag moves it, a double click goes between Fit and 100%;
+/// - keys: + and - zoom, 0 fits, the arrow keys move it.
+///
+/// `full` is the scale at 100%: how many of the screenshot's pixels each
+/// pixel held stands for (a 5120 wide screenshot is held at 2560, so 2).
+/// It zooms from fitted up to [`zoom::MAX_ZOOM`] times that, and cannot
+/// be moved out of view.
+fn zoom_picture(
+    ui: &mut Ui,
+    t: &egui::TextureHandle,
+    room: egui::Vec2,
+    label: &str,
+    z: &mut Zoom,
+    full: f32,
+    part: Option<Rect>,
+) {
+    if z.image != Some(t.id()) {
+        *z = Zoom {
+            image: Some(t.id()),
+            manual: None,
+        };
+    }
+    let image = t.resolution_vec2().max(vec2(1.0, 1.0));
+    let full = if full.is_finite() && full > 0.0 {
+        full
+    } else {
+        1.0
+    };
+    let fit = zoom::fit_scale(image, room);
+    let limits = zoom::limits(fit, full);
+    let mut asks = Vec::new();
+    // The row above the picture.
+    ui.horizontal(|ui| {
+        if secondary_button(ui, "Fit")
+            .on_hover_text("Shows the whole picture (0 key or a double click)")
+            .clicked()
+        {
+            asks.push(ZoomAsk::Fit);
+        }
+        if secondary_button(ui, "100%")
+            .on_hover_text("One pixel of your screenshot per screen point (a double click)")
+            .clicked()
+        {
+            asks.push(ZoomAsk::Full);
+        }
+        if secondary_button(ui, "Zoom in")
+            .on_hover_text("Zooms in (+ key or the mouse wheel)")
+            .clicked()
+        {
+            asks.push(ZoomAsk::By(zoom::STEP, room / 2.0));
+        }
+        if secondary_button(ui, "Zoom out")
+            .on_hover_text("Zooms out (- key or the mouse wheel)")
+            .clicked()
+        {
+            asks.push(ZoomAsk::By(1.0 / zoom::STEP, room / 2.0));
+        }
+        if let Some(p) = part {
+            if secondary_button(ui, "Zoom to contract panel")
+                .on_hover_text("Fills the view with the contract panel")
+                .clicked()
+            {
+                asks.push(ZoomAsk::Part(p));
+            }
+        }
+        // How far it is zoomed. A change shows at the next frame, asked
+        // for below.
+        let scale = z.manual.map_or(fit, |(s, _)| s);
+        ui.label(format!("Zoom: {}%", (scale / full * 100.0).round()))
+            .on_hover_text("100% is one pixel of your screenshot per screen point");
+    });
+    let (view, resp) = ui.allocate_exact_size(room, Sense::click_and_drag());
+    // The wheel, a pinch and the keys: only while the view is open, which
+    // is while this is drawn.
+    let pointer = ui
+        .input(|i| i.pointer.hover_pos())
+        .filter(|p| view.contains(*p))
+        .map(|p| p - view.min);
+    if let Some(at) = pointer {
+        let (wheel, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
+        let by = pinch * (wheel / 200.0).exp();
+        if (by - 1.0).abs() > 1e-4 {
+            asks.push(ZoomAsk::By(by, at));
+        }
+    }
+    if resp.double_clicked() {
+        let at = pointer.unwrap_or(room / 2.0);
+        asks.push(if z.manual.is_none() {
+            ZoomAsk::By(full / fit, at)
+        } else {
+            ZoomAsk::Fit
+        });
+    } else if resp.dragged() {
+        asks.push(ZoomAsk::Pan(resp.drag_delta()));
+    }
+    if resp.hovered() || resp.dragged() {
+        ui.ctx().set_cursor_icon(if resp.dragged() {
+            egui::CursorIcon::Grabbing
+        } else {
+            egui::CursorIcon::Grab
+        });
+    }
+    ui.input(|i| {
+        if i.modifiers.command {
+            return;
+        }
+        if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) {
+            asks.push(ZoomAsk::By(zoom::STEP, room / 2.0));
+        }
+        if i.key_pressed(egui::Key::Minus) {
+            asks.push(ZoomAsk::By(1.0 / zoom::STEP, room / 2.0));
+        }
+        if i.key_pressed(egui::Key::Num0) {
+            asks.push(ZoomAsk::Fit);
+        }
+        const STEP: f32 = 80.0;
+        for (key, by) in [
+            (egui::Key::ArrowLeft, vec2(STEP, 0.0)),
+            (egui::Key::ArrowRight, vec2(-STEP, 0.0)),
+            (egui::Key::ArrowUp, vec2(0.0, STEP)),
+            (egui::Key::ArrowDown, vec2(0.0, -STEP)),
+        ] {
+            if i.key_pressed(key) {
+                asks.push(ZoomAsk::Pan(by));
+            }
+        }
+    });
+    if !asks.is_empty() {
+        ui.ctx().request_repaint();
+    }
+    for ask in asks {
+        let (scale, offset) = z.manual.unwrap_or((fit, zoom::centred(image, fit, room)));
+        let next = match ask {
+            ZoomAsk::Fit => None,
+            ZoomAsk::Full => {
+                let to = full.clamp(limits.0, limits.1);
+                Some((to, zoom::zoom_about(offset, scale, to, room / 2.0)))
+            }
+            ZoomAsk::By(by, at) => {
+                let to = (scale * by).clamp(limits.0, limits.1);
+                Some((to, zoom::zoom_about(offset, scale, to, at)))
+            }
+            ZoomAsk::Part(p) => Some(zoom::fit_part(p, image, room, limits)),
+            ZoomAsk::Pan(by) => Some((scale, offset + by)),
+        };
+        z.manual = next
+            // Back at fitted: fitted again, so it follows the window.
+            .filter(|(s, _)| (s - fit).abs() > fit * 1e-4)
+            .map(|(s, o)| (s, zoom::clamp_offset(o, image * s, room)));
+    }
+    // The window may have changed size since.
+    let (scale, offset) = match z.manual {
+        Some((s, o)) => {
+            let s = s.clamp(limits.0, limits.1);
+            (s, zoom::clamp_offset(o, image * s, room))
+        }
+        None => (fit, zoom::centred(image, fit, room)),
+    };
+    if z.manual.is_some() {
+        z.manual = Some((scale, offset));
+    }
+    let shown = Rect::from_min_size(view.min + offset, image * scale);
+    ui.painter_at(view).image(
         t.id(),
-        rect,
+        shown,
         Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
         egui::Color32::WHITE,
     );
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
+    // The picture as seen, for screen readers (and tests).
+    ui.interact(
+        shown.intersect(view),
+        resp.id.with("picture"),
+        Sense::hover(),
+    )
+    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
 }
 
 /// The screenshot a draft was read from: the one its panel was found on,
