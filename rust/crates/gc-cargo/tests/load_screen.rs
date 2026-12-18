@@ -104,6 +104,97 @@ fn a_typed_hold_is_kept_and_the_ship_offers_its_own() {
 }
 
 #[test]
+fn a_hold_set_for_one_ship_wins_until_reset_and_stays_with_that_ship() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = CargoHandle::open(dir.path());
+    let mut l = contracts();
+    l.push(ship_line("ANVL_Asgard"));
+    b.apply_lines(&l);
+    b.set_hold("ANVL_Asgard", Some(150));
+    let mut h = harness(CargoScreen::new(b), Prefs::default());
+    let all = labels(&h);
+    assert!(
+        has(
+            &h,
+            "Asgard's hold, changed by you; the ship's is 180 SCU, built into the app"
+        ),
+        "{all:?}"
+    );
+    assert!(has(&h, "/ 150 SCU"));
+    // Kept on this PC, and only for the Asgard.
+    let again = CargoHandle::open(dir.path());
+    assert_eq!(again.current_ship().unwrap().my_hold, Some(150));
+    again.set_crew(Some("RSI_Hermes"));
+    assert_eq!(again.current_ship().unwrap().my_hold, None);
+    h.get_by_label("Use ship's hold").click();
+    h.run();
+    h.run();
+    assert!(
+        has(&h, "Asgard's hold, built into the app"),
+        "{:?}",
+        labels(&h)
+    );
+    assert!(has(&h, "/ 180 SCU"));
+}
+
+#[test]
+fn typing_a_hold_with_a_ship_known_keeps_it_for_that_ship() {
+    let b = board_with_ship("ANVL_Asgard");
+    let mut h = harness(CargoScreen::new(b.clone()), Prefs::default());
+    let field = h
+        .query_all_by_label("Ship hold (SCU)")
+        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::SpinButton)
+        .expect("the hold field");
+    field.click();
+    h.run();
+    let field = h
+        .query_all_by_label("Ship hold (SCU)")
+        .find(|n| n.accesskit_node().role() != egui::accesskit::Role::Label)
+        .expect("the hold field, editing");
+    field.type_text("150");
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(
+        b.current_ship().unwrap().my_hold,
+        Some(150),
+        "{:?}",
+        labels(&h)
+    );
+    assert!(has(&h, "Asgard's hold, changed by you"), "{:?}", labels(&h));
+}
+
+#[test]
+fn a_ship_with_no_layout_of_ours_gets_one_from_online_sizes() {
+    let fetcher: ships::Fetcher = Arc::new(|model: &str| {
+        Ok(format!(
+            r#"{{"data":[{{"class_name":"{model}","name":"Cutter","cargo_capacity":4,
+            "cargo_grids":[{{"width":2.5,"length":2.5,"height":1.25,"scu":4,"max_scu_box":1}}]}}]}}"#
+        ))
+    });
+    let screen = CargoScreen::new(board_with_ship("DRAK_Cutter")).with_ship_fetcher(Some(fetcher));
+    let mut h = harness(screen, Prefs::default());
+    for _ in 0..50 {
+        h.step();
+        if has(&h, "placement guessed") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let all = labels(&h);
+    assert!(
+        has(
+            &h,
+            "layout from online sizes, placement guessed (online (star-citizen.wiki))"
+        ),
+        "{all:?}"
+    );
+    assert!(has(&h, "1 cargo grid (4 SCU)"), "{all:?}");
+    assert!(has(&h, "Cutter's hold, online (star-citizen.wiki)"));
+}
+
+#[test]
 fn crewing_picks_another_ship_for_this_launch() {
     let b = board_with_ship("ANVL_Asgard");
     b.set_crew(Some("RSI_Hermes"));
@@ -163,7 +254,7 @@ fn a_corrected_layout_is_saved_on_this_pc() {
     assert!(has(&h, "Correct the layout: Hermes"));
     h.get_by_label("Save layout").click();
     h.run();
-    assert!(has(&h, "layout corrected by you"));
+    assert!(has(&h, "layout changed by you"));
     let again = CargoHandle::open(dir.path());
     let ship = again.current_ship().unwrap();
     assert_eq!(ship.layout.unwrap().1, gc_cargo::layouts::LayoutFrom::You);
@@ -478,6 +569,45 @@ fn suggest_order_says_so_when_nothing_is_known() {
         has(&h, "No leg between these stops has a time yet"),
         "{:?}",
         labels(&h)
+    );
+}
+
+#[test]
+fn the_loading_side_can_be_set_in_correct_the_layout_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = CargoHandle::open(dir.path());
+    let mut l = contracts();
+    l.push(ship_line("ANVL_Asgard"));
+    b.apply_lines(&l);
+    let mut h = harness(CargoScreen::new(b), load_prefs());
+    h.get_by_label("Correct the layout").click();
+    h.run();
+    side_combo(&h, "Loads from").click();
+    h.run();
+    h.get_by_label("front (bow)").click();
+    h.run();
+    h.get_by_label("Save layout").click();
+    h.run();
+    h.run();
+    let all = labels(&h);
+    assert!(has(&h, "layout changed by you"), "{all:?}");
+    assert_eq!(
+        side_combo(&h, "Grid 1 loads from")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("front (bow)"),
+        "{all:?}"
+    );
+    // The same choice is kept for the ship on this PC.
+    let again = CargoHandle::open(dir.path());
+    let h2 = harness(CargoScreen::new(again), load_prefs());
+    assert_eq!(
+        side_combo(&h2, "Grid 1 loads from")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("front (bow)")
     );
 }
 

@@ -170,9 +170,9 @@ pub enum LayoutFrom {
 impl LayoutFrom {
     pub fn label(self) -> &'static str {
         match self {
-            LayoutFrom::You => "layout corrected by you",
+            LayoutFrom::You => "layout changed by you",
             LayoutFrom::Ours => "our layout, not checked in game",
-            LayoutFrom::SideBySide => "no layout yet: grids side by side, bow unknown",
+            LayoutFrom::SideBySide => "layout from online sizes, placement guessed",
         }
     }
 }
@@ -302,8 +302,9 @@ pub fn side_by_side(spec: &Spec) -> Layout {
     Layout {
         ramp: Ramp::Unknown,
         grids,
-        note: "No layout for this ship yet: the grids are shown side by side. Correct it to \
-               put them in place."
+        note: "Grid sizes from star-citizen.wiki; where each grid sits is not online, so \
+               they are placed side by side from the port side, loading from the rear. \
+               Correct the layout to put them in place."
             .into(),
         by_you: false,
     }

@@ -292,6 +292,10 @@ pub struct ShipFile {
     pub crew: Option<Crew>,
     /// Ships the log named, with how many times (for the picker's order).
     pub seen: BTreeMap<String, u32>,
+    /// Hold sizes the player set, by ship class name. They win over the
+    /// online, saved and built-in sizes until reset.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub holds: BTreeMap<String, u32>,
 }
 
 /// Which ship the cargo goes in, and why.

@@ -4,7 +4,7 @@
 //! thread.
 
 use super::{sub, CargoScreen};
-use crate::layouts::{Layout, LayoutFrom, Place, Ramp};
+use crate::layouts::{Layout, LayoutFrom, Place, Ramp, Side};
 use crate::ships::{self, DataFrom, Spec};
 use crate::ShipNow;
 use egui::{RichText, Ui};
@@ -31,6 +31,11 @@ pub(super) struct Fetch {
 pub(super) struct LayoutEdit {
     pub(super) model: String,
     pub(super) layout: Layout,
+    /// The side each grid loads from (`None`: the ship's ramp), the same
+    /// choice as "Grid N loads from" in the Load plan view.
+    pub(super) sides: Vec<Option<Side>>,
+    /// The reset button's words: what the layout goes back to.
+    pub(super) reset_to: &'static str,
 }
 
 fn now_ms() -> f64 {
@@ -86,8 +91,12 @@ impl CargoScreen {
         self
     }
 
-    /// The hold size in use: the one typed in, else the ship's.
+    /// The hold size in use: the one set for this ship, else the one typed
+    /// in with no ship known, else the ship's.
     pub(super) fn hold(&self) -> u32 {
+        if let Some(h) = self.ship.as_ref().and_then(|s| s.my_hold) {
+            return h;
+        }
         if self.ship_scu > 0 {
             return self.ship_scu;
         }
@@ -167,6 +176,20 @@ impl CargoScreen {
     pub(super) fn hold_note(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         let ship = self.ship.clone();
         let spec = ship.as_ref().and_then(|s| s.spec.clone());
+        if let Some((s, mine)) = ship.as_ref().and_then(|s| s.my_hold.map(|h| (s, h))) {
+            let theirs = spec
+                .as_ref()
+                .filter(|(sp, _)| sp.scu > 0 && sp.scu != mine)
+                .map(|(sp, from)| {
+                    format!("; the ship's is {} SCU, {}", sp.scu, data_words(sp, *from))
+                })
+                .unwrap_or_default();
+            sub(ui, format!("{}'s hold, changed by you{theirs}", s.name));
+            if ghost_button(ui, "Use ship's hold").clicked() {
+                self.h.set_hold(&s.model, None);
+            }
+            return;
+        }
         match (self.ship_scu, spec) {
             (0, Some((s, from))) if s.scu > 0 => {
                 sub(ui, format!("{}'s hold, {}", s.name, data_words(&s, from)));
@@ -284,14 +307,32 @@ impl CargoScreen {
                     LayoutFrom::You => theme::MUTED,
                     _ => theme::WARNING,
                 };
-                ui.label(RichText::new(from.label()).size(12.0).color(color))
+                let words = match (from, &s.spec) {
+                    (LayoutFrom::SideBySide, Some((sp, df))) => {
+                        format!("{} ({})", from.label(), data_words(sp, *df))
+                    }
+                    _ => from.label().to_string(),
+                };
+                ui.label(RichText::new(words).size(12.0).color(color))
                     .on_hover_text(&l.note);
                 if self.layout_edit.is_none()
                     && secondary_button(ui, "Correct the layout").clicked()
                 {
+                    let mut sides = self
+                        .load
+                        .saved
+                        .sides
+                        .get(&s.model)
+                        .cloned()
+                        .unwrap_or_default();
+                    sides.resize(l.grids.len(), None);
                     self.layout_edit = Some(LayoutEdit {
                         model: s.model.clone(),
                         layout: l.clone(),
+                        sides,
+                        reset_to: crate::layouts::ours(&s.model)
+                            .map(|_| "Back to our layout")
+                            .unwrap_or("Back to online sizes"),
                     });
                 }
             }
@@ -310,6 +351,7 @@ impl CargoScreen {
             return;
         };
         let mut done: Option<Option<Option<Layout>>> = None;
+        let ramp_side = Side::from_ramp(edit.layout.ramp);
         let title = format!(
             "Correct the layout: {}",
             ships::display_name(&edit.model, None)
@@ -345,6 +387,7 @@ impl CargoScreen {
                         "y",
                         "z",
                         "Largest box",
+                        "Loads from",
                         "Where",
                     ]
                     .iter()
@@ -366,8 +409,23 @@ impl CargoScreen {
                         }
                         ui.add(egui::DragValue::new(&mut g.max_box).range(1..=32))
                             .labelled_by(heads[7]);
-                        ui.add(egui::TextEdit::singleline(&mut g.note).desired_width(220.0))
+                        let side = &mut edit.sides[i];
+                        let shown = match side {
+                            Some(s) => s.label().to_string(),
+                            None => format!("{}, by the ramp", ramp_side.label()),
+                        };
+                        egui::ComboBox::from_id_salt(("cargo-layout-side", i))
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(side, None, "The ship's ramp");
+                                for s in Side::ALL {
+                                    ui.selectable_value(side, Some(s), s.label());
+                                }
+                            })
+                            .response
                             .labelled_by(heads[8]);
+                        ui.add(egui::TextEdit::singleline(&mut g.note).desired_width(220.0))
+                            .labelled_by(heads[9]);
                         if ghost_button(ui, "Remove").clicked() {
                             remove = Some(i);
                         }
@@ -376,6 +434,7 @@ impl CargoScreen {
                 });
             if let Some(i) = remove {
                 edit.layout.grids.remove(i);
+                edit.sides.remove(i);
             }
             ui.horizontal(|ui| {
                 if secondary_button(ui, "Add a grid").clicked() {
@@ -390,11 +449,12 @@ impl CargoScreen {
                         note: String::new(),
                         load_from: None,
                     });
+                    edit.sides.push(None);
                 }
                 if primary_button(ui, "Save layout").clicked() {
                     done = Some(Some(Some(edit.layout.clone())));
                 }
-                if edit.layout.by_you && secondary_button(ui, "Back to our layout").clicked() {
+                if edit.layout.by_you && secondary_button(ui, edit.reset_to).clicked() {
                     done = Some(Some(None));
                 }
                 if ghost_button(ui, "Cancel").clicked() {
@@ -404,8 +464,12 @@ impl CargoScreen {
         });
         if let Some(d) = done {
             let model = edit.model.clone();
+            let sides = std::mem::take(&mut edit.sides);
             self.layout_edit = None;
             if let Some(save) = d {
+                if save.is_some() {
+                    self.set_sides(&model, sides);
+                }
                 self.h.set_layout(&model, save);
                 self.message = Some("Ship layout saved on this PC.".into());
             }

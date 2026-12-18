@@ -45,10 +45,14 @@ metres (divide by 1.25 for cells), `scu`, `max_scu_box`. Example: C2 Hercules gr
 is 8 × 15 × 4 cells (480 SCU), grid 2 is 6 × 9 × 4 (216 SCU). Responses are large
 (about 500 KB a ship): keep only the cargo fields. Licence not yet confirmed: record
 it before bundling a built-in copy. UEX vehicles (`scu` only) is a fallback.
-**Hold sizes (L1, Neo 2026-12-18): "yes, fetch hold sizes online only for now".**
-No built-in table of hold sizes; the online fetch and the copy kept on his PC
-are the source, else the size is typed. (The table still in the code is to be
-removed in a later code change.)
+**Ship data (L1, Neo 2026-12-18): "no lets get the loadouts from online and leave
+an option to change them in the app."** Online first for any ship (hold size and
+each grid's size), kept on his PC; the built-in hold sizes stay as the offline
+fallback; a ship with no layout of ours gets one built from the online grid sizes,
+placed side by side and labelled "placement guessed". He can change the hold size
+(per ship), each grid's size, placement and loading side in the app; his changes
+are saved on his PC and win over online data until he resets them. Sources on
+screen: online, saved copy, built into the app, changed by you.
 
 Grid **placement** (front or back, deck, side, which face the ramp is on) exists in
 no machine-readable source. Erec's Cargo Grid Reference Guide (and its 5.0

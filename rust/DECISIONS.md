@@ -4,7 +4,42 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
-- **2026-12-18 Hold sizes: online only for now (answers L1).** Neo's words:
+- **2026-12-18 Ship data: online first, built-in fallback, your changes win
+  (answers L1, replaces the entry below).** Neo's words: "no lets get the
+  loadouts from online and leave an option to change them in the app."
+  - **Online:** hold size and each grid's size (metres / 1.25 = cells) come
+    from Star Citizen Wiki API v3 for any ship the log names or he picks,
+    kept in `cargo/ships.json` and fetched again after 30 days. This was
+    already built in step 1; unchanged.
+  - **Built-in kept:** the table of hold sizes (seven ships) stays as the
+    fallback with no network and no saved copy. The removal recorded below
+    is not done.
+  - **Layout from online sizes:** a ship with no layout of ours gets the
+    online grids side by side from the port side, loading from the rear
+    (built in step 1). Its label is now "layout from online sizes,
+    placement guessed (online …)" or "(saved copy …, fetched <date>)".
+  - **His changes win until reset:**
+    - Hold size: typed with a ship known, it is now kept for that ship
+      (`holds` in `cargo/ships.json`), labelled "<ship>'s hold, changed by
+      you; the ship's is N SCU, <source>", and "Use ship's hold" resets
+      it. Typed with no ship known, it stays the one setting it was
+      ("typed in"). Before this, one typed number applied to every ship.
+    - Grid sizes, placement and largest box: "Correct the layout" (step
+      1), saved in `cargo/layouts.json`, "layout changed by you" (was
+      "corrected by you"). The reset button says "Back to our layout" or,
+      for a ship with none of ours, "Back to online sizes".
+    - Loading side: "Correct the layout" now has a "Loads from" column per
+      grid. It writes the same choice as "Grid N loads from" in the Load
+      plan view (`sides` in `cargo/loadplan.json`), so the two never
+      disagree; a change plans that ship again.
+  - Proof: 4 new egui_kittest tests (hold kept per ship and reset; typing
+    the hold with a ship known; a ship with no layout of ours gets one
+    from online sizes; loading side set in "Correct the layout" shows in
+    the Load plan view and is kept after a restart). **Not verified:** the
+    real app, and how close the guessed placement is for any ship.
+
+- **2026-12-18 Hold sizes: online only for now (answers L1).** Replaced
+  by the entry above the same day: the built-in table is kept. Neo's words:
   "yes, fetch hold sizes online only for now". Hold sizes come from the
   Star Citizen Wiki fetch, kept on this PC in `cargo/ships.json`; the
   built-in table of hold sizes for his hauling ships is to be dropped, so

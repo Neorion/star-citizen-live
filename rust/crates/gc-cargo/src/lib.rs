@@ -147,6 +147,8 @@ pub struct ShipNow {
     pub spec: Option<(ships::Spec, ships::DataFrom)>,
     /// Its grids in place, and where the layout came from.
     pub layout: Option<(layouts::Layout, layouts::LayoutFrom)>,
+    /// The hold size the player set for this ship, if any (wins over `spec`).
+    pub my_hold: Option<u32>,
 }
 
 /// How well the board is keeping up with the game.
@@ -908,14 +910,32 @@ impl CargoHandle {
             .as_ref()
             .filter(|f| f.model == model)
             .and_then(|f| f.at.clone());
+        let my_hold = st.ships.holds.get(&model).copied();
         Some(ShipNow {
             name: ships::display_name(&model, spec.as_ref().map(|s| &s.0)),
             model,
             from,
             at,
+            my_hold,
             spec,
             layout,
         })
+    }
+
+    /// Sets the hold size for `model` (`None` or 0: back to the ship's own).
+    pub fn set_hold(&self, model: &str, scu: Option<u32>) {
+        let mut st = self.lock();
+        match scu.filter(|s| *s > 0) {
+            Some(s) => {
+                st.ships.holds.insert(model.into(), s);
+            }
+            None => {
+                st.ships.holds.remove(model);
+            }
+        }
+        st.save_ships();
+        st.version += 1;
+        st.wake();
     }
 
     /// "I'm crewing a": `Some` picks a ship for this game launch, `None`

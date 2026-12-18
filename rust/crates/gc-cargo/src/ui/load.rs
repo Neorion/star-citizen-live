@@ -49,6 +49,30 @@ impl CargoScreen {
         }
     }
 
+    /// Keeps the side each grid of `model` loads from (set in "Correct the
+    /// layout"); when it changed, that ship is planned again.
+    pub(super) fn set_sides(&mut self, model: &str, sides: Vec<Option<Side>>) {
+        let old = self
+            .load
+            .saved
+            .sides
+            .get(model)
+            .cloned()
+            .unwrap_or_default();
+        let none = |v: &[Option<Side>]| v.iter().all(Option::is_none);
+        if old == sides || (none(&old) && none(&sides)) {
+            return;
+        }
+        if none(&sides) {
+            self.load.saved.sides.remove(model);
+        } else {
+            self.load.saved.sides.insert(model.to_string(), sides);
+        }
+        self.load.saved.boxes.clear();
+        self.load.dirty = true;
+        self.save_plan();
+    }
+
     /// Plans again when the board, the order, the ship or a choice changed.
     pub(super) fn load_refresh(&mut self) {
         if !self.load.loaded {

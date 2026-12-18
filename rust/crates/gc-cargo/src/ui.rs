@@ -1577,8 +1577,19 @@ impl CargoScreen {
                 .add(egui::DragValue::new(&mut hold).range(0..=10_000).speed(1.0))
                 .labelled_by(label);
             if r.changed() {
-                self.ship_scu = hold;
-                cx.prefs.set(PREF_SHIP_SCU, json!(self.ship_scu));
+                if let Some(m) = self.ship.as_ref().map(|s| s.model.clone()) {
+                    // Kept for this ship; wins over its online, saved or
+                    // built-in hold until "Use ship's hold".
+                    self.h.set_hold(&m, Some(hold));
+                    if let Some(s) = self.ship.as_mut() {
+                        s.my_hold = (hold > 0).then_some(hold);
+                    }
+                    self.ship_scu = 0;
+                    cx.prefs.set(PREF_SHIP_SCU, json!(0));
+                } else {
+                    self.ship_scu = hold;
+                    cx.prefs.set(PREF_SHIP_SCU, json!(self.ship_scu));
+                }
             }
             self.hold_note(ui, cx);
             if self.ship.is_none() {

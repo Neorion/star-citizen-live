@@ -486,7 +486,7 @@ Neo agreed the design 2026-12-18; steps 1 to 4 built while he was away
 
 | Step | State |
 |---|---|
-| 1. Ships and grids | **Built 2026-12-18.** Ship from the live log, "I'm crewing a" picker (one game launch), hold size filled from the ship with its source (never over a typed one), wiki data fetched online and kept in `cargo/ships.json` (no built-in copy: no redistribution grant), built-in hold sizes, our layouts for Asgard, MOTH, Railen, Hermes, Hull B ("not checked in game"), layout correction saved in `cargo/layouts.json` |
+| 1. Ships and grids | **Built 2026-12-18.** Ship from the live log, "I'm crewing a" picker (one game launch), hold size filled from the ship with its source (never over a typed one), wiki data fetched online and kept in `cargo/ships.json` (no built-in copy: no redistribution grant), built-in hold sizes, our layouts for Asgard, MOTH, Railen, Hermes, Hull B ("not checked in game"), layout correction saved in `cargo/layouts.json`. Since 2026-12-18 (L1): a ship with no layout of ours gets one from the online grid sizes ("placement guessed"); hold size set per ship (`holds` in `cargo/ships.json`, "changed by you", "Use ship's hold" resets); "Correct the layout" also sets each grid's loading side |
 | 2. Route strip | **Built 2026-12-18.** Fly view, "Route order": stops in order with pickups and drops, hold bar between stops, areas framed together, drag or Earlier/Later to reorder (saved as `cargo.stopOrder`), drop-before-pickup flagged (`src/strip.rs`, `src/ui/strip.rs`) |
 | 3. Load planner in 3D | **Built 2026-12-18.** New "Load plan" view: grids in 3D, last drop deepest, stacks on full footprints, largest-box limit, one-box gap per contract with tight-load switches, "Does not fit … leave …", colours by commodity group, contract letters and a key with where each sits, drag to turn or move a box; plan kept in `cargo/loadplan.json` |
 | 4. Live link | **Built 2026-12-18.** Fly next stop: "Unload block A (gases, cyan): Grid 1, …"; Plan cards: "Cargo sits: …"; delivered contracts clear their blocks, the rest stay put |
@@ -495,11 +495,13 @@ Neo agreed the design 2026-12-18; steps 1 to 4 built while he was away
 
 Open questions for Neo (record answers in DECISIONS):
 
-- **L1.** Answered 2026-12-18. Neo: "yes, fetch hold sizes online only
-  for now". Hold sizes come from the online fetch (kept on his PC); the
-  built-in table of hold sizes is to go. This commit records the answer
-  only: the table is still in the code until a code change removes it
-  (DECISIONS).
+- **L1.** Answered 2026-12-18, final words: "no lets get the loadouts from
+  online and leave an option to change them in the app." (This replaces
+  his earlier "fetch hold sizes online only for now".) Built: online first
+  (hold and grid sizes for any ship from star-citizen.wiki, kept on his
+  PC), the built-in hold sizes kept as the offline fallback, and his own
+  changes (hold size per ship, grid sizes, placement, loading side) win
+  until he resets them (DECISIONS).
 - **L2.** Check our five layouts in game, Railen and Hull B first (rough
   guesses), and the largest box per grid where Erec and the wiki disagree. Neo 2026-12-18: "will check when ready". Open until he does.
 - **L3.** Answered 2026-12-18. Neo: "give an option to load from any
