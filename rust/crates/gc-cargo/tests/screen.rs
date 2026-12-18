@@ -610,7 +610,10 @@ fn close_all(h: &mut Harness<'static, St>) {
 /// Steps until the helper thread has read the folder.
 fn wait_read(h: &mut Harness<'static, St>) {
     let t0 = std::time::Instant::now();
-    h.run();
+    // A fixed number of steps first: starting a read can take more frames to
+    // settle than `run`'s limit on a slow machine (seen on GitHub's Windows
+    // runner: 6 steps against a limit of 4).
+    h.run_steps(8);
     while h.state().screen.reading_shots() {
         assert!(
             t0.elapsed().as_secs() < 20,
@@ -619,6 +622,7 @@ fn wait_read(h: &mut Harness<'static, St>) {
         std::thread::sleep(std::time::Duration::from_millis(10));
         h.step();
     }
+    h.run_steps(8);
     h.run();
 }
 
