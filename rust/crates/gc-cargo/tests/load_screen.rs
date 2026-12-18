@@ -366,3 +366,116 @@ fn a_delivered_contract_clears_its_blocks_and_keeps_the_rest() {
     };
     assert_eq!(by_n(left), by_n(&iron), "the iron stays where it was");
 }
+
+fn trip(n: u32, origin: &str, dest: &str, secs: f64) -> gc_travel::Trip {
+    gc_travel::Trip {
+        at: format!("2026-06-01T10:00:{n:02}.000Z"),
+        origin: origin.into(),
+        dest: dest.into(),
+        secs,
+        model: "ANVL_Asgard".into(),
+    }
+}
+
+fn travel(trips: Vec<gc_travel::Trip>) -> Arc<dyn gc_cargo::legs::Times> {
+    let mut store = gc_travel::TripStore::memory();
+    for t in trips {
+        store.add(t);
+    }
+    Arc::new(gc_travel::TravelHandle::with_store(store))
+}
+
+#[test]
+fn the_strip_shows_learned_leg_times_and_unmatched_places() {
+    // Seraphim Station to HUR-L2 (the log's id for it), flown twice.
+    let t = travel(vec![
+        trip(1, "Seraphim Station", "LOC_RR_S1_L2", 100.0),
+        trip(2, "Seraphim Station", "LOC_RR_S1_L2", 114.0),
+    ]);
+    let mut prefs = Prefs::default();
+    prefs.set(PREF_VIEW, serde_json::json!("fly"));
+    let screen = CargoScreen::new(board_with_ship("ANVL_Asgard")).with_travel(Some(t));
+    let h = harness(screen, prefs);
+    let all = labels(&h);
+    assert!(has(&h, "\u{2192} 1 min 47 s, yours"), "{all:?}");
+    assert!(has(&h, "\u{2192} no time yet"), "{all:?}");
+    assert!(
+        has(
+            &h,
+            "Known travel: 1 min 47 s over 1 of 2 legs. 1 leg with no time yet, not counted."
+        ),
+        "{all:?}"
+    );
+    assert!(
+        has(
+            &h,
+            "Not matched to any trip you have flown: ARC-L1 Wide Forest Station."
+        ),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn suggest_order_is_a_proposal_until_use_and_then_reorders_the_load() {
+    let t = travel(vec![
+        trip(1, "Seraphim Station", "LOC_RR_S1_L2", 107.0),
+        trip(2, "HUR-L2 Faithful Dream Station", "LOC_RR_S3_L1", 300.0),
+    ]);
+    let screen = CargoScreen::new(board_with_ship("ANVL_Asgard")).with_travel(Some(t));
+    let mut h = harness(screen, load_prefs());
+    assert!(has(&h, "1. ARC-L1 Wide Forest Station"), "{:?}", labels(&h));
+    h.get_by_label("Suggest order").click();
+    h.run();
+    let all = labels(&h);
+    assert!(
+        has(
+            &h,
+            "Suggested: Seraphim Station \u{2192} HUR-L2 Faithful Dream Station \u{2192} ARC-L1 Wide Forest Station"
+        ),
+        "{all:?}"
+    );
+    assert!(has(&h, "legs with no time: 0 instead of 1"), "{all:?}");
+    // Only a proposal: the order and the saved preference are unchanged.
+    assert!(has(&h, "1. ARC-L1 Wide Forest Station"));
+    assert!(h
+        .state()
+        .env
+        .prefs
+        .get(gc_cargo::strip::PREF_ORDER)
+        .is_none());
+    h.get_by_label("Use this order").click();
+    h.run();
+    assert!(has(&h, "1. Seraphim Station"), "{:?}", labels(&h));
+    assert!(has(&h, "3. ARC-L1 Wide Forest Station"));
+    assert!(h
+        .state()
+        .env
+        .prefs
+        .get(gc_cargo::strip::PREF_ORDER)
+        .is_some());
+    // The load plan follows: hydrogen now comes off last, so goes deepest.
+    assert!(
+        has(&h, "drop at stop 3: ARC-L1 Wide Forest Station"),
+        "{:?}",
+        labels(&h)
+    );
+    assert!(has(&h, "drop at stop 2: HUR-L2 Faithful Dream Station"));
+}
+
+#[test]
+fn suggest_order_says_so_when_nothing_is_known() {
+    let screen = CargoScreen::new(board_with_ship("ANVL_Asgard")).with_travel(Some(travel(vec![])));
+    let mut h = harness(screen, load_prefs());
+    assert!(
+        has(&h, "Travel: no leg has a time yet (2 legs)"),
+        "{:?}",
+        labels(&h)
+    );
+    h.get_by_label("Suggest order").click();
+    h.run();
+    assert!(
+        has(&h, "No leg between these stops has a time yet"),
+        "{:?}",
+        labels(&h)
+    );
+}

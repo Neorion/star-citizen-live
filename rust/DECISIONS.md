@@ -4,6 +4,35 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Cargo load planner: travel times on the route strip**
+  (agent's shape, for Neo to review). The route strip now shows, between
+  each pair of stops, the time `gc-travel` learned for that leg ("→ 1 min
+  47 s, yours"; "estimate" if one ever comes from a downloaded file) or "no
+  time yet"; never a made-up value. A line sums the known legs and says
+  how many have no time and are not counted. **Name matching rule:** a
+  board place label matches when it equals, ignoring case, the game's
+  start name in the route line, or a destination's id or its readable
+  name from `gc_travel::names` (with or without the part in brackets).
+  Nothing looser. Places matching no flown trip are listed on screen as
+  unmatched ("never flown from or to there, or the log names it
+  differently"). **Suggest order** tries every order of the areas (up to 8;
+  stops in an area stay together in their suggested order), keeps only
+  orders with every pickup before its drop-offs and, when a hold size is
+  known, the known SCU aboard never over it, and picks the one with the
+  fewest legs without a time, then the least known time. Unknown legs are
+  counted, not guessed. It is shown as a proposal ("Suggested: A → B →
+  C. Known travel 6 min 47 s instead of …"); only "Use this order" replaces
+  the player's order, which then sets the load plan's drop order. If
+  nothing is better it says so. The Cargo tab now gets the travel handle
+  from `gc_app::assemble` (travel is installed first); `gc-cargo` depends
+  on `gc-travel`. Code: `src/legs.rs` (6 unit tests), `src/ui/strip.rs`.
+  Proof: 3 egui_kittest tests with real `gc-travel` trip stores (leg times
+  and unmatched list; suggestion stays a proposal until Use, then the load
+  plan's drop stops follow; nothing known says so). **Not verified:** in
+  the real app, and how many of Neo's board place names match the travel
+  names on his own logs (stations the names table lacks will show as
+  unmatched).
+
 - **2026-12-18 Cargo load planner, step 4: live link** (agent's shape,
   for Neo to review). The Fly view's next-stop card now says what to
   unload there and where it sits, one line per parcel the load plan

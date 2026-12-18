@@ -34,6 +34,7 @@ mod card;
 pub mod contracts;
 pub mod known;
 pub mod layouts;
+pub mod legs;
 pub mod loadplan;
 pub mod location;
 pub mod parse;
@@ -1117,12 +1118,20 @@ impl LineObserver for CargoObserver {
 /// Opens the board under `data_dir/cargo`, adds the `cargo` observer and
 /// the Cargo tab; then opens the contracts board under
 /// `data_dir/contracts`, adds the `contracts` observer and its tab.
-pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) -> CargoHandle {
+pub fn install(
+    data_dir: &Path,
+    observers: &mut Observers,
+    r: &mut Registry,
+    travel: Option<gc_travel::TravelHandle>,
+) -> CargoHandle {
     let h = CargoHandle::open(&data_dir.join(FOLDER));
     observers.add(h.observer());
+    let travel = travel.map(|t| Arc::new(t) as Arc<dyn legs::Times>);
     r.tab(
         CARGO_TAB_ORDER,
-        CargoScreen::new(h.clone()).with_ship_fetcher(Some(ships::wiki_fetcher())),
+        CargoScreen::new(h.clone())
+            .with_ship_fetcher(Some(ships::wiki_fetcher()))
+            .with_travel(travel),
     );
     let c = contracts::ContractsHandle::open(&data_dir.join(contracts::FOLDER));
     observers.add(c.observer());

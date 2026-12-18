@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+gc-travel = { path = "../gc-travel" }
 gc-model.workspace = true
 gc-core = { path = "../gc-core" }
 gc-parse = { path = "../gc-parse" }

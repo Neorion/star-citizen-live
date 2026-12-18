@@ -255,11 +255,11 @@ pub fn moved(strip: &Strip, from: usize, to: usize) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::location::{NameSource, Row};
 
-    fn row(m: &str, key: &str, scu: Option<u32>, done: bool) -> Row {
+    pub(crate) fn row(m: &str, key: &str, scu: Option<u32>, done: bool) -> Row {
         Row {
             mission_id: m.into(),
             drop_key: key.into(),
@@ -278,7 +278,7 @@ mod tests {
         }
     }
 
-    fn place(label: &str, body: &str, pickups: Vec<Row>, dropoffs: Vec<Row>) -> Place {
+    pub(crate) fn place(label: &str, body: &str, pickups: Vec<Row>, dropoffs: Vec<Row>) -> Place {
         Place {
             label: label.into(),
             source: NameSource::Delivery,

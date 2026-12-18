@@ -12,7 +12,7 @@ use gc_screen::Cx;
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{ghost_button, panel, primary_button, secondary_button};
 use serde_json::json;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A failed fetch is not tried again for this long.
@@ -77,6 +77,12 @@ impl CargoScreen {
     /// in tests unless they give one).
     pub fn with_ship_fetcher(mut self, f: Option<ships::Fetcher>) -> Self {
         self.fetch.fetcher = f;
+        self
+    }
+
+    /// Travel times for the route strip (none: the strip says so).
+    pub fn with_travel(mut self, t: Option<Arc<dyn crate::legs::Times>>) -> Self {
+        self.travel = t;
         self
     }
 

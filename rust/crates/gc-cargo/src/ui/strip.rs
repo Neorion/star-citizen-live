@@ -3,10 +3,24 @@
 //! or use Earlier and Later.
 
 use super::{sub, CargoScreen};
+use crate::legs::{self, LegTime, Suggestion};
 use crate::strip::{self, Move, Strip, StripStop};
 use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
 use gc_ui_kit::theme;
-use gc_ui_kit::widgets::{ghost_button, panel};
+use gc_ui_kit::widgets::{ghost_button, panel, primary_button, secondary_button};
+use std::time::{Duration, Instant};
+
+/// How often the leg times are looked up again (trips are learned while
+/// the player flies).
+const LEGS_EVERY: Duration = Duration::from_secs(5);
+
+/// "1 min 47 s, yours" or "no time yet".
+fn leg_words(t: Option<&LegTime>) -> String {
+    match t {
+        Some(t) => format!("{}, {}", legs::words(t.secs), t.source),
+        None => "no time yet".to_string(),
+    }
+}
 
 /// How wide a stop card is.
 const CARD_W: f32 = 190.0;
@@ -19,10 +33,22 @@ fn move_line(m: &Move, verb: &str) -> String {
     format!("{verb} {scu} {what} ({})", m.contract)
 }
 
-/// A small hold bar between stops.
-fn hold_chip(ui: &mut Ui, load: u32, unknown: usize, hold: u32) {
+/// A small hold bar between stops, with the travel time of the leg after
+/// it when travel times are on (`Some(None)`: no time yet).
+fn hold_chip(ui: &mut Ui, load: u32, unknown: usize, hold: u32, leg: Option<Option<&LegTime>>) {
     ui.vertical(|ui| {
-        ui.set_width(70.0);
+        ui.set_width(86.0);
+        if let Some(t) = leg {
+            ui.label(
+                RichText::new(format!("\u{2192} {}", leg_words(t)))
+                    .size(11.0)
+                    .color(if t.is_some() {
+                        theme::ACCENT
+                    } else {
+                        theme::MUTED
+                    }),
+            );
+        }
         let text = if hold > 0 {
             format!("{load} / {hold}")
         } else {
@@ -59,10 +85,16 @@ fn hold_chip(ui: &mut Ui, load: u32, unknown: usize, hold: u32) {
     });
 }
 
-/// What the strip asks for: a new order.
+/// What the strip asks for: a new order, or a suggestion.
 pub(super) enum StripAsk {
     Order(Vec<String>),
     Reset,
+    /// Work out a quicker order (shown, not taken).
+    Suggest,
+    /// Take the suggested order.
+    Use(Vec<String>),
+    /// Put the suggestion away.
+    Dismiss,
 }
 
 /// A stop's card: its words are the drag handle; Earlier and Later sit
@@ -111,6 +143,145 @@ fn stop_card(ui: &mut Ui, n: usize, s: &StripStop, last: usize) -> Option<(usize
 }
 
 impl CargoScreen {
+    /// Looks the leg times up again when the strip changed or every few
+    /// seconds.
+    pub(super) fn legs_tick(&mut self, now: Instant) {
+        let Some(t) = self.travel.clone() else {
+            self.legs = None;
+            return;
+        };
+        if self
+            .legs_at
+            .is_some_and(|at| now.duration_since(at) < LEGS_EVERY)
+        {
+            return;
+        }
+        self.legs_at = Some(now);
+        self.legs = Some(legs::legs(&self.strip, t.as_ref()));
+    }
+
+    pub(super) fn suggest_order(&mut self) {
+        if let Some(t) = self.travel.clone() {
+            self.suggestion = Some(legs::suggest(
+                &self.places,
+                &self.stop_order,
+                self.hold(),
+                t.as_ref(),
+            ));
+        }
+    }
+
+    /// The travel line under the strip's heading, and the suggestion.
+    fn travel_lines(&self, ui: &mut Ui, ask: &mut Option<StripAsk>) {
+        let Some(l) = &self.legs else {
+            return;
+        };
+        let n = l.times.len();
+        let known = n - l.unknown;
+        let mut line = if known == 0 {
+            format!("Travel: no leg has a time yet ({n} legs). Times come from trips you fly.")
+        } else {
+            format!(
+                "Known travel: {} over {known} of {n} legs.",
+                legs::words(l.known_secs)
+            )
+        };
+        if known > 0 && l.unknown > 0 {
+            line.push_str(&format!(
+                " {} with no time yet, not counted.",
+                plural(l.unknown, "leg", "legs")
+            ));
+        }
+        ui.horizontal_wrapped(|ui| {
+            sub(ui, line);
+            if n > 0
+                && secondary_button(ui, "Suggest order")
+                    .on_hover_text(
+                        "Works out an order with fewer unknown legs and less known travel time, \
+                 keeping pickups before their drop-offs and the hold from overfilling. \
+                 It replaces your order only if you press Use this order.",
+                    )
+                    .clicked()
+            {
+                *ask = Some(StripAsk::Suggest);
+            }
+        });
+        if !l.unmatched.is_empty() {
+            sub(
+                ui,
+                format!(
+                    "Not matched to any trip you have flown: {}. Never flown from or to there, \
+                     or the log names it differently.",
+                    l.unmatched.join(", ")
+                ),
+            );
+        }
+        let Some(sg) = &self.suggestion else {
+            return;
+        };
+        match sg {
+            Suggestion::Better {
+                order,
+                legs: new,
+                now,
+            } => {
+                ui.label(
+                    RichText::new(format!("Suggested: {}", order.join(" \u{2192} "))).strong(),
+                );
+                let mut words = format!(
+                    "Known travel {} instead of {}",
+                    legs::words(new.known_secs),
+                    legs::words(now.known_secs)
+                );
+                if new.unknown != now.unknown {
+                    words.push_str(&format!(
+                        "; legs with no time: {} instead of {}",
+                        new.unknown, now.unknown
+                    ));
+                } else if new.unknown > 0 {
+                    words.push_str(&format!(
+                        "; {} with no time yet, not counted",
+                        plural(new.unknown, "leg", "legs")
+                    ));
+                }
+                words.push('.');
+                sub(ui, words);
+                ui.horizontal(|ui| {
+                    if primary_button(ui, "Use this order").clicked() {
+                        *ask = Some(StripAsk::Use(order.clone()));
+                    }
+                    if ghost_button(ui, "Not now").clicked() {
+                        *ask = Some(StripAsk::Dismiss);
+                    }
+                });
+            }
+            other => {
+                let text = match other {
+                    Suggestion::AlreadyBest => {
+                        "This order is already the quickest one the known times show.".to_string()
+                    }
+                    Suggestion::NoTimes => {
+                        "No leg between these stops has a time yet, so there is nothing to \
+                         compare. Fly them and the app learns."
+                            .to_string()
+                    }
+                    Suggestion::NoValidOrder => format!(
+                        "No order keeps every pickup before its drop-offs and the hold within \
+                         {} SCU.",
+                        self.hold()
+                    ),
+                    _ => "Too few stops to reorder.".to_string(),
+                };
+                ui.horizontal_wrapped(|ui| {
+                    sub(ui, text);
+                    if ghost_button(ui, "OK").clicked() {
+                        *ask = Some(StripAsk::Dismiss);
+                    }
+                });
+            }
+        }
+    }
+
     /// The strip, in a panel. Returns a new order when the player moved a
     /// stop.
     pub(super) fn strip_panel(&self, ui: &mut Ui) -> Option<StripAsk> {
@@ -129,13 +300,17 @@ impl CargoScreen {
                          last stop's cargo goes deepest in the hold."
                     } else {
                         "Suggested order: one area at a time, pickups before their drop-offs. \
-                         Drag a stop onto another, or use Earlier and Later. No distances yet."
+                         Drag a stop onto another, or use Earlier and Later."
                     },
                 );
                 if s.custom && ghost_button(ui, "Back to the suggested order").clicked() {
                     ask = Some(StripAsk::Reset);
                 }
             });
+            if self.travel.is_none() {
+                sub(ui, "Travel times are not available here.");
+            }
+            self.travel_lines(ui, &mut ask);
             if hold > 0 && s.peak() > hold {
                 ui.label(
                     RichText::new(format!(
@@ -152,7 +327,7 @@ impl CargoScreen {
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
                             ui.label(RichText::new("Aboard").size(11.0).color(theme::MUTED));
-                            hold_chip(ui, s.start_load, s.start_unknown, hold);
+                            hold_chip(ui, s.start_load, s.start_unknown, hold, None);
                         });
                         let last = s.stops.len() - 1;
                         let mut i = 0;
@@ -196,11 +371,15 @@ impl CargoScreen {
                                                         )));
                                                     }
                                                 }
+                                                let leg = self.legs.as_ref().and_then(|l| {
+                                                    l.times.get(k).map(Option::as_ref)
+                                                });
                                                 hold_chip(
                                                     ui,
                                                     stop.load_after,
                                                     stop.unknown_after,
                                                     hold,
+                                                    leg,
                                                 );
                                             }
                                         });
@@ -213,4 +392,8 @@ impl CargoScreen {
         });
         ask
     }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }

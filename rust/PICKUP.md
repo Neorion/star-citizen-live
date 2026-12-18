@@ -491,6 +491,7 @@ Neo agreed the design 2026-12-18; steps 1 to 4 built while he was away
 | 3. Load planner in 3D | **Built 2026-12-18.** New "Load plan" view: grids in 3D, last drop deepest, stacks on full footprints, largest-box limit, one-box gap per contract with tight-load switches, "Does not fit … leave …", colours by commodity group, contract letters and a key with where each sits, drag to turn or move a box; plan kept in `cargo/loadplan.json` |
 | 4. Live link | **Built 2026-12-18.** Fly next stop: "Unload block A (gases, cyan): Grid 1, …"; Plan cards: "Cargo sits: …"; delivered contracts clear their blocks, the rest stay put |
 | 5. Learned travel times | Built 2026-12-18 by another session: crate `gc-travel` (see its DECISIONS entry) |
+| Travel times on the strip | **Built 2026-12-18.** Each leg shows "1 min 47 s, yours" or "no time yet"; places that match no flown trip are listed; "Suggest order" proposes an order (fewest legs with no time, then least known time; pickups first; hold never over) that replaces yours only on "Use this order" (`src/legs.rs`) |
 
 Open questions for Neo (record answers in DECISIONS):
 
@@ -742,8 +743,8 @@ taken on 2026-12-03: yes.)
     the running app yet.
   - Waits on Neo: a source for rough times for pairs he has not flown.
     None is built in; why is in DECISIONS.
-  - Not wired yet: the route strip's use of `TravelHandle::estimate`. See
-    `docs/cargo-load-planner.md` section 3.
+  - Wired 2026-12-18: the route strip shows these times between stops and
+    "Suggest order" uses them (`gc-cargo` `src/legs.rs`).
   - Names in `gc_travel::names` are not checked in game. Those marked "from
     your logs" are the least sure: `rs_ext_pyro2_l4` Checkmate,
     `rs_ext_nyx-castra_jp1` Stanton Gateway (Nyx), `pyro5c` Adir, `pyro5e`

@@ -153,6 +153,13 @@ pub struct CargoScreen {
     ship: Option<crate::ShipNow>,
     /// Ship data fetched online.
     fetch: ship::Fetch,
+    /// Travel times between stops (learned by `gc-travel`).
+    travel: Option<Arc<dyn crate::legs::Times>>,
+    /// The strip's legs, worked out every few seconds.
+    legs: Option<crate::legs::Legs>,
+    legs_at: Option<Instant>,
+    /// What "Suggest order" found, until the order changes.
+    suggestion: Option<crate::legs::Suggestion>,
     /// The ship layout being corrected.
     layout_edit: Option<ship::LayoutEdit>,
     /// The route strip, in [`Self::stop_order`] where the player set one.
@@ -496,6 +503,10 @@ impl CargoScreen {
             ship_scu: 0,
             ship: None,
             fetch: ship::Fetch::default(),
+            travel: None,
+            legs: None,
+            legs_at: None,
+            suggestion: None,
             layout_edit: None,
             strip: crate::strip::Strip::default(),
             stop_order: Vec::new(),
@@ -1138,6 +1149,8 @@ impl CargoScreen {
             self.stop_labels = location::stop_labels(&self.places);
             self.strip = crate::strip::build(&self.places, &self.stop_order);
             self.load.dirty = true;
+            self.legs_at = None;
+            self.suggestion = None;
             self.shot_stops = location::shot_stops(&self.places);
             self.any_shot = any_shot(&self.cards, &self.places);
             self.names_learned = book.named();
@@ -3441,6 +3454,7 @@ impl Screen for CargoScreen {
         self.banner(ui, cx);
         // The toolbar can change the board this frame.
         self.refresh(ui, cx);
+        self.legs_tick(cx.now);
         ui.add_space(8.0);
         if self.route.is_empty() && self.removed.is_empty() {
             empty_state(
@@ -3479,11 +3493,23 @@ impl Screen for CargoScreen {
             })
             .inner;
         let (click, ask) = click;
-        if let Some(a) = ask {
-            self.stop_order = match a {
-                strip::StripAsk::Order(o) => o,
-                strip::StripAsk::Reset => Vec::new(),
-            };
+        let order = match ask {
+            Some(strip::StripAsk::Order(o) | strip::StripAsk::Use(o)) => Some(o),
+            Some(strip::StripAsk::Reset) => Some(Vec::new()),
+            Some(strip::StripAsk::Suggest) => {
+                self.suggest_order();
+                None
+            }
+            Some(strip::StripAsk::Dismiss) => {
+                self.suggestion = None;
+                None
+            }
+            None => None,
+        };
+        if let Some(o) = order {
+            self.stop_order = o;
+            self.legs_at = None;
+            self.suggestion = None;
             cx.prefs
                 .set(crate::strip::PREF_ORDER, json!(self.stop_order));
             self.strip = crate::strip::build(&self.places, &self.stop_order);
