@@ -607,14 +607,15 @@ fn close_all(h: &mut Harness<'static, St>) {
     }
 }
 
-/// Steps until the helper thread has read the folder.
+/// Steps until the helper threads have read the folder and cut the drafts'
+/// pictures.
 fn wait_read(h: &mut Harness<'static, St>) {
     let t0 = std::time::Instant::now();
     // A fixed number of steps first: starting a read can take more frames to
     // settle than `run`'s limit on a slow machine (seen on GitHub's Windows
     // runner: 6 steps against a limit of 4).
     h.run_steps(8);
-    while h.state().screen.reading_shots() {
+    while h.state().screen.reading_shots() || h.state().screen.cutting_pictures() {
         assert!(
             t0.elapsed().as_secs() < 20,
             "the folder read never finished"
@@ -622,8 +623,9 @@ fn wait_read(h: &mut Harness<'static, St>) {
         std::thread::sleep(std::time::Duration::from_millis(10));
         h.step();
     }
+    // Fixed steps, not `run`: with folder watching on, its helper thread
+    // can wake a frame after `run`'s limit on a busy PC.
     h.run_steps(8);
-    h.run();
 }
 
 #[test]
@@ -1108,6 +1110,131 @@ fn a_filled_contract_keeps_a_picture_that_opens_large() {
     assert_eq!(count(&h, "Show the picture larger"), 0);
 }
 
+// The screenshot's picture while choosing, before any fill.
+
+const SHOT_THUMB: &str = "Show the contract screenshot larger";
+const SHOT_LARGE: &str = "Contract screenshot, enlarged";
+const NO_PANEL: &str = "No picture: the contract panel could not be found on this screenshot";
+
+/// A folder with one real (made-up, grey) 400 x 200 screenshot, so
+/// [`PanelReader`] finds a panel to cut out.
+fn grey_shot() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    image::RgbImage::from_pixel(400, 200, image::Rgb([90, 90, 90]))
+        .save(dir.path().join("one.png"))
+        .unwrap();
+    dir
+}
+
+/// `b` starts right of `a` and its top is level with part of `a`.
+fn beside(a: egui::Rect, b: egui::Rect) -> bool {
+    b.left() >= a.right() - 0.5 && b.top() <= a.bottom() && b.bottom() >= a.top()
+}
+
+/// `b` is beside `a`, or (on a card too narrow for both on one line)
+/// straight under it, with no more than a small gap.
+fn next_to(a: egui::Rect, b: egui::Rect) -> bool {
+    beside(a, b)
+        || (b.top() >= a.bottom() - 0.5
+            && b.top() - a.bottom() <= 12.0
+            && b.left() < a.right()
+            && b.right() > a.left())
+}
+
+#[test]
+fn a_draft_that_fits_two_contracts_shows_its_screenshot_on_each() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&look_alikes(5000.0));
+    let dir = grey_shot();
+    let reader: Arc<dyn TextReader> = Arc::new(PanelReader);
+    let mut h = harness_reading(board.clone(), folder_prefs(&dir), Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert_eq!(h.state().screen.drafts(), 1);
+    // On the Plan view the two candidates are marked: the picture shows in
+    // the drafts panel and on each candidate card, by its button (on a
+    // four-column board the card is too narrow for both on one line).
+    assert_eq!(count(&h, "Could be this one"), 2);
+    assert_eq!(count(&h, SHOT_THUMB), 3);
+    assert!(!has(&h, NO_PANEL));
+    let thumbs = rects(&h, SHOT_THUMB);
+    let uses = rects(&h, "Use for this contract");
+    for u in &uses {
+        assert!(
+            thumbs.iter().any(|t| next_to(*t, *u)),
+            "{thumbs:?} {uses:?}"
+        );
+    }
+    let show = rects(&h, "Show which")[0];
+    assert!(beside(thumbs[0], show), "{thumbs:?} {show:?}");
+    // A click shows it large; Close closes it.
+    h.query_all_by_label(SHOT_THUMB).next().unwrap().click();
+    h.run();
+    assert!(has(&h, SHOT_LARGE));
+    assert!(has(&h, "From your screenshot: Contract from Ruin Station"));
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!has(&h, SHOT_LARGE));
+    // From a candidate card too, and Escape closes it.
+    h.query_all_by_label(SHOT_THUMB).nth(2).unwrap().click();
+    h.run();
+    assert!(has(&h, SHOT_LARGE));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!has(&h, SHOT_LARGE));
+    // Nothing was filled or saved by looking.
+    assert_eq!(shot_amounts(&board), [None, None]);
+    assert_eq!(h.state().screen.drafts(), 1);
+    // Picking one fills it; the draft and its pictures go.
+    h.query_all_by_label("Use for this contract")
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    assert_eq!(h.state().screen.drafts(), 0);
+    assert_eq!(count(&h, SHOT_THUMB), 0);
+}
+
+#[test]
+fn a_draft_that_fits_one_contract_shows_its_screenshot_by_fill_in() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let dir = grey_shot();
+    let reader: Arc<dyn TextReader> = Arc::new(PanelReader);
+    let mut h = harness_reading(board, folder_prefs(&dir), Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert_eq!(count(&h, "Fill in"), 1);
+    assert_eq!(count(&h, SHOT_THUMB), 1);
+    let thumb = rects(&h, SHOT_THUMB)[0];
+    let fill = rects(&h, "Fill in")[0];
+    assert!(beside(thumb, fill), "{thumb:?} {fill:?}");
+    h.get_by_label(SHOT_THUMB).click();
+    h.run();
+    assert!(has(&h, SHOT_LARGE));
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!has(&h, SHOT_LARGE));
+    assert!(has(&h, "Fill in"));
+}
+
+#[test]
+fn a_draft_whose_panel_was_not_found_says_there_is_no_picture() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&look_alikes(5000.0));
+    // The plain fake reader gives no word boxes: no panel can be found.
+    let dir = shots(&["one.png"]);
+    let reader: Arc<dyn TextReader> = Arc::new(FakeReader);
+    let mut h = harness_reading(board, folder_prefs(&dir), Some(reader));
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert_eq!(h.state().screen.drafts(), 1);
+    assert!(has(&h, NO_PANEL));
+    assert_eq!(count(&h, SHOT_THUMB), 0);
+    // The candidates are still marked and can be picked.
+    assert_eq!(count(&h, "Use for this contract"), 2);
+}
+
 // Reading new screenshots without a press.
 
 /// [`FakeReader`] that counts the screenshots it reads.
@@ -1149,7 +1276,9 @@ fn wait_checks(h: &mut Harness<'static, St>, n: u64) {
         std::thread::sleep(std::time::Duration::from_millis(2));
         h.step();
     }
-    h.run();
+    // Fixed steps, not `run`: the next look can wake a frame after `run`'s
+    // limit on a busy PC.
+    h.run_steps(8);
 }
 
 /// Puts a screenshot in the folder, last changed a minute ago (so it has
@@ -1241,7 +1370,9 @@ fn with_watching_off_a_new_screenshot_waits_for_the_button() {
     h.get_by_label("More").click();
     h.run();
     h.get_by_label("Read new screenshots automatically").click();
-    h.run();
+    // Fixed steps: the first look's helper thread can wake a frame after
+    // `run`'s limit on a busy PC.
+    h.run_steps(8);
     assert_eq!(h.state().env.prefs.str(PREF_SHOT_WATCH), Some("on"));
     wait_checks(&mut h, 2);
     assert!(has(&h, "Watching for new screenshots"));

@@ -2360,6 +2360,57 @@ fn the_panel_is_cut_out_scaled_and_saved_as_a_picture() {
 }
 
 #[test]
+fn the_panel_is_cut_out_in_memory_without_writing_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("shot.png");
+    let block = Rect {
+        x: 100,
+        y: 50,
+        w: 200,
+        h: 100,
+    };
+    picture(&src, 400, 200, block);
+    let before = std::fs::read(&src).unwrap();
+    let out = reader::crop_image(&src, block).unwrap();
+    assert_eq!((out.width(), out.height()), (200, 100));
+    for (x, y) in [(2, 2), (100, 50), (197, 97)] {
+        let p = out.get_pixel(x, y);
+        assert!(p[0] > 150 && p[1] < 90 && p[3] == 255, "{p:?} at {x},{y}");
+    }
+    // Nothing is written, and the screenshot is unchanged.
+    assert_eq!(std::fs::read(&src).unwrap(), before);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    // Cut at the image's edge; a wide one scaled down, keeping its shape.
+    let off = Rect {
+        x: 300,
+        y: 150,
+        w: 500,
+        h: 500,
+    };
+    let out = reader::crop_image(&src, off).unwrap();
+    assert_eq!((out.width(), out.height()), (100, 50));
+    let wide = dir.path().join("wide.png");
+    picture(&wide, 2400, 600, block);
+    let all = Rect {
+        x: 0,
+        y: 0,
+        w: 2400,
+        h: 600,
+    };
+    let out = reader::crop_image(&wide, all).unwrap();
+    assert_eq!((out.width(), out.height()), (reader::PANEL_MAX_WIDTH, 400));
+    // Nothing to cut, or no screenshot: an error.
+    let outside = Rect {
+        x: 9000,
+        y: 0,
+        w: 10,
+        h: 10,
+    };
+    assert!(reader::crop_image(&src, outside).is_err());
+    assert!(reader::crop_image(&dir.path().join("none.png"), block).is_err());
+}
+
+#[test]
 fn a_fill_keeps_a_picture_of_the_contract_panel() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("cargo");

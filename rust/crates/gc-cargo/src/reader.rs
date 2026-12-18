@@ -8,9 +8,9 @@
 //! - [`scan`]: reads the screenshots in a folder that are new since the
 //!   oldest open contract and returns the contracts on them, accepted
 //!   ones and offers ([`crate::shot`]).
-//! - [`panel_rect`] and [`crop_panel`]: where the contract panel is on a
-//!   screenshot, from the positions of its own buttons and tabs, and a
-//!   picture of just that panel.
+//! - [`panel_rect`], [`crop_image`] and [`crop_panel`]: where the contract
+//!   panel is on a screenshot, from the positions of its own buttons and
+//!   tabs, and a picture of just that panel (in memory, or saved).
 //! - [`Seen`]: the screenshots already dealt with, so a second press of
 //!   the button does not offer them again. Saved as
 //!   `data_dir/cargo/shots.json`: file name, size and time only, never
@@ -270,6 +270,19 @@ pub fn panel_rect(page: &Page) -> Option<Rect> {
 /// read; `dst` is the only file written (its folder must exist).
 pub fn crop_panel(src: &Path, rect: Rect, dst: &Path) -> Result<(), String> {
     use image::codecs::jpeg::JpegEncoder;
+    let cut = image::DynamicImage::ImageRgba8(crop_image(src, rect)?);
+    let mut bytes = Vec::new();
+    JpegEncoder::new_with_quality(&mut bytes, 85)
+        .encode_image(&cut.to_rgb8())
+        .map_err(|e| format!("could not make the picture ({e})"))?;
+    std::fs::write(dst, bytes).map_err(|e| format!("could not save the picture ({e})"))
+}
+
+/// Cuts `rect` out of the image at `src`, in memory, scaled down to
+/// [`PANEL_MAX_WIDTH`] when wider. A rectangle running off the image is
+/// cut at its edge. `src` is only read. Slow for a big screenshot (about
+/// a second for 5120x1440): not for the UI thread.
+pub fn crop_image(src: &Path, rect: Rect) -> Result<image::RgbaImage, String> {
     use image::imageops::FilterType;
     let img = image::ImageReader::open(src)
         .and_then(|r| r.with_guessed_format())
@@ -288,11 +301,7 @@ pub fn crop_panel(src: &Path, rect: Rect, dst: &Path) -> Result<(), String> {
         let nh = (u64::from(h) * u64::from(PANEL_MAX_WIDTH) / u64::from(w)).max(1) as u32;
         cut = cut.resize_exact(PANEL_MAX_WIDTH, nh, FilterType::Lanczos3);
     }
-    let mut bytes = Vec::new();
-    JpegEncoder::new_with_quality(&mut bytes, 85)
-        .encode_image(&cut.to_rgb8())
-        .map_err(|e| format!("could not make the picture ({e})"))?;
-    std::fs::write(dst, bytes).map_err(|e| format!("could not save the picture ({e})"))
+    Ok(cut.to_rgba8())
 }
 
 /// The screenshots already dealt with.

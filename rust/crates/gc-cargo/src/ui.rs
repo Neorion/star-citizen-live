@@ -38,7 +38,10 @@
 //! for this contract". A draft goes once nothing it fits would gain
 //! anything, or when skipped. A contract filled from a screenshot keeps a
 //! picture of the contract panel: a thumbnail on its open card, shown
-//! large on a click.
+//! large on a click. Before that, while choosing, each draft shows the
+//! same picture, cut in memory on a helper thread (at most
+//! [`DRAFT_PICTURES`] at a time): beside its buttons in the drafts panel
+//! and on every card marked "Could be this one".
 //!
 //! Keeping in step: a banner when the live log goes quiet with contracts
 //! open, a "check in game" tag on cards silent for 30 minutes (log time),
@@ -86,6 +89,9 @@ pub const WATCH_EVERY: Duration = Duration::from_secs(5);
 const WATCH_SETTLE_MS: f64 = 2000.0;
 /// Folder-picker request ids of this screen.
 const PICK_BASE: u64 = 0xca26_0000;
+/// Drafts that hold a picture of their contract panel at one time, to
+/// keep memory modest (one picture is up to about 6 MB).
+pub const DRAFT_PICTURES: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -180,6 +186,11 @@ pub struct CargoScreen {
     textures: HashMap<String, Loaded>,
     /// The contract whose picture is shown large.
     viewing: Option<String>,
+    /// Draft pictures being cut on a helper thread: the draft's number and
+    /// the picture, or why there is none.
+    cut_rx: Option<mpsc::Receiver<(u64, Result<image::RgbaImage, String>)>>,
+    /// The draft whose picture is shown large.
+    viewing_draft: Option<u64>,
 }
 
 /// A contract found on screenshots and where it fits on the board.
@@ -188,6 +199,38 @@ struct Draft {
     shot: Shot,
     /// The contracts it could be that it would add something to.
     fits: Vec<Fit>,
+    /// The picture of its contract panel, to compare with the contracts.
+    picture: DraftPicture,
+}
+
+/// A draft's picture of the contract panel, cut from its screenshot in
+/// memory. Nothing is saved until the draft is filled in.
+enum DraftPicture {
+    /// The contract panel could not be found on the screenshot.
+    NoPanel,
+    /// Not cut yet: waiting for the helper thread, or for room (at most
+    /// [`DRAFT_PICTURES`] drafts hold one).
+    Queued,
+    /// Being cut on the helper thread.
+    Cutting,
+    Ready(egui::TextureHandle),
+    /// The screenshot could not be read.
+    Failed(String),
+}
+
+impl DraftPicture {
+    fn for_shot(shot: &Shot) -> Self {
+        if shot.panel.is_some() {
+            DraftPicture::Queued
+        } else {
+            DraftPicture::NoPanel
+        }
+    }
+
+    /// Holds a picture, or will once cut.
+    fn held(&self) -> bool {
+        matches!(self, DraftPicture::Cutting | DraftPicture::Ready(_))
+    }
 }
 
 impl Draft {
@@ -340,6 +383,8 @@ enum Click {
     SkipDraft(usize),
     /// Mark the contracts draft number `.0` could be, on the Plan view.
     ShowDraft(usize),
+    /// Show the picture of the draft with this id large.
+    ViewDraft(u64),
 }
 
 impl CargoScreen {
@@ -382,6 +427,8 @@ impl CargoScreen {
             pictures: HashMap::new(),
             textures: HashMap::new(),
             viewing: None,
+            cut_rx: None,
+            viewing_draft: None,
         }
     }
 
@@ -404,6 +451,11 @@ impl CargoScreen {
     /// True while the screenshot folder is being read.
     pub fn reading_shots(&self) -> bool {
         self.scan_rx.is_some()
+    }
+
+    /// True while pictures of the drafts' contract panels are being cut.
+    pub fn cutting_pictures(&self) -> bool {
+        self.cut_rx.is_some()
     }
 
     /// Looks at the folder for new screenshots at most this often
@@ -607,6 +659,7 @@ impl CargoScreen {
                     }
                     self.drafts.push(Draft {
                         id: self.draft_seq,
+                        picture: DraftPicture::for_shot(&shot),
                         shot,
                         fits,
                     });
@@ -636,6 +689,77 @@ impl CargoScreen {
             msg.push_str(&format!(" Problem: {e}."));
         }
         self.message = Some(msg);
+    }
+
+    /// Takes the draft pictures cut so far, and starts cutting the next
+    /// ones on a helper thread while fewer than [`DRAFT_PICTURES`] drafts
+    /// hold one. Cutting a big screenshot takes about a second: never on
+    /// this thread.
+    fn pictures_tick(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.cut_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok((id, cut)) => {
+                        // A draft that went meanwhile: its picture is dropped.
+                        if let Some(d) = self.drafts.iter_mut().find(|d| d.id == id) {
+                            d.picture = match cut.and_then(|img| draft_texture(ctx, id, img)) {
+                                Ok(t) => DraftPicture::Ready(t),
+                                Err(e) => DraftPicture::Failed(e),
+                            };
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => return,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.cut_rx = None;
+                        for d in &mut self.drafts {
+                            if matches!(d.picture, DraftPicture::Cutting) {
+                                d.picture =
+                                    DraftPicture::Failed("the picture could not be cut".into());
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        let held = self.drafts.iter().filter(|d| d.picture.held()).count();
+        let room = DRAFT_PICTURES.saturating_sub(held);
+        let jobs: Vec<(u64, PathBuf, reader::Rect)> = self
+            .drafts
+            .iter_mut()
+            .filter(|d| matches!(d.picture, DraftPicture::Queued))
+            .take(room)
+            .filter_map(|d| {
+                let p = d.shot.panel.as_ref()?;
+                d.picture = DraftPicture::Cutting;
+                Some((d.id, p.file.clone(), p.rect))
+            })
+            .collect();
+        if jobs.is_empty() {
+            return;
+        }
+        let ids: Vec<u64> = jobs.iter().map(|j| j.0).collect();
+        let (tx, rx) = mpsc::channel();
+        self.cut_rx = Some(rx);
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("gc-cargo-pictures".into())
+            .spawn(move || {
+                for (id, file, rect) in jobs {
+                    if tx.send((id, reader::crop_image(&file, rect))).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        if spawned.is_err() {
+            self.cut_rx = None;
+            for d in &mut self.drafts {
+                if ids.contains(&d.id) {
+                    d.picture = DraftPicture::Failed("could not start cutting the picture".into());
+                }
+            }
+        }
     }
 
     /// After any change (a fill, a skip, Undo, a log line): every draft is
@@ -719,20 +843,7 @@ impl CargoScreen {
             for (n, d) in self.drafts.iter().enumerate() {
                 ui.add_space(6.0);
                 ui.push_id(("draft", d.id), |ui| {
-                    let from = d
-                        .shot
-                        .pickup
-                        .as_deref()
-                        .map_or_else(String::new, |p| format!(" from {p}"));
-                    let kind = if d.shot.offer {
-                        "Contract offer"
-                    } else {
-                        "Contract"
-                    };
-                    ui.label(
-                        RichText::new(format!("{kind}{from}, on {} screenshot(s)", d.shot.files))
-                            .strong(),
-                    );
+                    ui.label(RichText::new(draft_title(&d.shot)).strong());
                     if d.shot.offer {
                         sub(
                             ui,
@@ -776,7 +887,11 @@ impl CargoScreen {
                             .color(theme::SHOT),
                         );
                     }
+                    draft_picture_note(ui, &d.picture, self.cut_rx.is_some());
                     ui.horizontal_wrapped(|ui| {
+                        if draft_thumbnail(ui, &d.picture) {
+                            click = Some(Click::ViewDraft(d.id));
+                        }
                         if let Some(f) = one {
                             let b = secondary_button(ui, "Fill in")
                                 .on_hover_text(self.contract_label(&f.mission_id));
@@ -829,6 +944,7 @@ impl CargoScreen {
             }
         }
         self.take_scan();
+        self.pictures_tick(ui.ctx());
         self.watch_tick(ui.ctx(), cx.now);
     }
 
@@ -919,18 +1035,34 @@ impl CargoScreen {
         }
     }
 
-    /// The picture of contract `id` shown large, fitted to the window.
-    /// "Close", Escape or a click beside it closes it.
+    /// The picture of contract `id`, or of a draft, shown large, fitted to
+    /// the window. "Close", Escape or a click beside it closes it.
     fn picture_view(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.viewing.clone() else {
+        let shown = if let Some(id) = &self.viewing {
+            self.textures
+                .get(id)
+                .and_then(|l| l.texture.clone())
+                .map(|t| (t, self.contract_label(id), "Contract screen, enlarged"))
+        } else if let Some(n) = self.viewing_draft {
+            self.drafts
+                .iter()
+                .find(|d| d.id == n)
+                .and_then(|d| match &d.picture {
+                    DraftPicture::Ready(t) => Some((
+                        t.clone(),
+                        format!("From your screenshot: {}", draft_title(&d.shot)),
+                        "Contract screenshot, enlarged",
+                    )),
+                    _ => None,
+                })
+        } else {
             return;
         };
-        let texture = self.textures.get(&id).and_then(|l| l.texture.clone());
-        let Some(t) = texture else {
+        let Some((t, title, label)) = shown else {
             self.viewing = None;
+            self.viewing_draft = None;
             return;
         };
-        let title = self.contract_label(&id);
         let screen = ctx.content_rect().size();
         let modal = egui::Modal::new(egui::Id::unique("gc-cargo-picture")).show(ctx, |ui| {
             ui.label(RichText::new(title).strong().color(theme::INK_STRONG));
@@ -946,19 +1078,22 @@ impl CargoScreen {
                 Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
-            resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Image, true, "Contract screen, enlarged")
-            });
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
             ui.add_space(6.0);
             secondary_button(ui, "Close").clicked()
         });
         if modal.inner || modal.should_close() {
             self.viewing = None;
+            self.viewing_draft = None;
         }
     }
 
     fn apply(&mut self, c: Click, cx: &mut Cx<'_>) {
         let msg = match c {
+            Click::ViewDraft(id) => {
+                self.viewing_draft = Some(id);
+                return;
+            }
             Click::Delivered(keys) => match self.h.mark_delivered(&keys) {
                 0 => "Nothing left to mark delivered there.".to_string(),
                 n => format!("Marked {n} delivery(ies) done by hand. Undo puts them back."),
@@ -1303,12 +1438,17 @@ impl CargoScreen {
                 .collect();
             (n, ids)
         });
+        let pick_picture = pick.as_ref().map(|(n, _)| {
+            let d = &self.drafts[*n];
+            (d.id, &d.picture)
+        });
         let mut cx = CardCx {
             labels: &self.stop_labels,
             edit: &mut self.scu_edit,
             open: &mut self.open_cards,
             full: self.density == Density::Full,
             pick: pick.as_ref().map(|(n, ids)| (*n, ids)),
+            pick_picture,
             pictures: &self.pictures,
             textures: &mut self.textures,
             viewing: &mut self.viewing,
@@ -1979,6 +2119,8 @@ struct CardCx<'a> {
     full: bool,
     /// The draft being placed (its number) and the contracts it could be.
     pick: Option<(usize, &'a HashSet<String>)>,
+    /// That draft's id and its picture, shown on each card it could be.
+    pick_picture: Option<(u64, &'a DraftPicture)>,
     /// Contracts with a picture of their screen.
     pictures: &'a HashMap<String, PictureFile>,
     /// Pictures loaded so far.
@@ -2046,6 +2188,13 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
         ui.spacing_mut().item_spacing.y = 2.0;
         if look.candidate {
             ui.horizontal_wrapped(|ui| {
+                // The screenshot first, beside the button, to compare with
+                // this card's details.
+                if let Some((id, pic)) = cx.pick_picture {
+                    if draft_thumbnail(ui, pic) {
+                        click = Some(Click::ViewDraft(id));
+                    }
+                }
                 card::tag(ui, "Could be this one", theme::SHOT);
                 let b = primary_button(ui, "Use for this contract").on_hover_text(
                     "Fill this contract in from the screenshot. Undo takes it back.",
@@ -2221,6 +2370,74 @@ fn thumbnail(ui: &mut Ui, id: &str, cx: &mut CardCx<'_>) {
         sub(ui, "Picture could not be loaded");
         return;
     };
+    if picture_button(
+        ui,
+        &t,
+        "Show the picture larger",
+        "Picture of the contract screen, cut from your screenshot. Click to enlarge.",
+    ) {
+        *cx.viewing = Some(id.to_string());
+    }
+}
+
+/// "Contract offer from Ruin Station, on 2 screenshot(s)".
+fn draft_title(shot: &Shot) -> String {
+    let from = shot
+        .pickup
+        .as_deref()
+        .map_or_else(String::new, |p| format!(" from {p}"));
+    let kind = if shot.offer {
+        "Contract offer"
+    } else {
+        "Contract"
+    };
+    format!("{kind}{from}, on {} screenshot(s)", shot.files)
+}
+
+/// A draft's picture as a thumbnail, when it is ready. True when clicked
+/// (show it large).
+fn draft_thumbnail(ui: &mut Ui, pic: &DraftPicture) -> bool {
+    let DraftPicture::Ready(t) = pic else {
+        return false;
+    };
+    picture_button(
+        ui,
+        t,
+        "Show the contract screenshot larger",
+        "Picture of the contract panel, cut from your screenshot. Compare it with the \
+         contract's details, and click to enlarge.",
+    )
+}
+
+/// Why a draft has no picture (yet), in a small grey line. Nothing when it
+/// has one. `cutting`: pictures are being cut now.
+fn draft_picture_note(ui: &mut Ui, pic: &DraftPicture, cutting: bool) {
+    match pic {
+        DraftPicture::Ready(_) => {}
+        DraftPicture::NoPanel => sub(
+            ui,
+            "No picture: the contract panel could not be found on this screenshot",
+        ),
+        DraftPicture::Cutting => sub(ui, "Cutting the picture from your screenshot"),
+        DraftPicture::Queued if cutting => sub(ui, "Cutting the picture from your screenshot"),
+        DraftPicture::Queued => {
+            ui.label(
+                RichText::new("No picture yet")
+                    .size(12.0)
+                    .color(theme::MUTED),
+            )
+            .on_hover_text(format!(
+                "Pictures are kept for {DRAFT_PICTURES} contracts from screenshots at a time, \
+                     to save memory. Fill in or skip one and this one gets its picture."
+            ));
+        }
+        DraftPicture::Failed(e) => sub(ui, format!("No picture: {e}")),
+    }
+}
+
+/// A picture as a button about [`THUMB_H`] tall, with `label` for screen
+/// readers and `hover` on hover. True when clicked.
+fn picture_button(ui: &mut Ui, t: &egui::TextureHandle, label: &str, hover: &str) -> bool {
     let size = t.resolution_vec2();
     let scale = (THUMB_H / size.y).min(ui.available_width() / size.x);
     let (rect, resp) = ui.allocate_exact_size(size * scale, Sense::click());
@@ -2240,16 +2457,26 @@ fn thumbnail(ui: &mut Ui, id: &str, cx: &mut CardCx<'_>) {
     if resp.has_focus() {
         focus_ring(p, rect);
     }
-    let label = "Show the picture larger";
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let resp = resp
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(
-            "Picture of the contract screen, cut from your screenshot. Click to enlarge.",
-        );
-    if resp.clicked() {
-        *cx.viewing = Some(id.to_string());
-    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(hover)
+        .clicked()
+}
+
+/// A draft's picture, cut from its screenshot, made into a texture egui
+/// can draw (scaled down if bigger than the screen's largest texture).
+fn draft_texture(
+    ctx: &egui::Context,
+    id: u64,
+    img: image::RgbaImage,
+) -> Result<egui::TextureHandle, String> {
+    let max = ctx.input(|i| i.max_texture_side);
+    let img = color_image(image::DynamicImage::ImageRgba8(img), max)?;
+    Ok(ctx.load_texture(
+        format!("cargo-draft-picture-{id}"),
+        img,
+        egui::TextureOptions::LINEAR,
+    ))
 }
 
 /// The loaded picture of contract `id`, loading it when it is not loaded
@@ -2284,7 +2511,12 @@ fn texture(
 /// Reads a saved picture into an image egui can draw, scaled down if it
 /// is bigger than the screen's largest texture.
 fn load_picture(path: &Path, max_side: usize) -> Result<egui::ColorImage, String> {
-    let mut img = image::open(path).map_err(|e| e.to_string())?;
+    color_image(image::open(path).map_err(|e| e.to_string())?, max_side)
+}
+
+/// `img` as an image egui can draw, scaled down if it is bigger than
+/// `max_side` (the screen's largest texture).
+fn color_image(mut img: image::DynamicImage, max_side: usize) -> Result<egui::ColorImage, String> {
     let max = u32::try_from(max_side).unwrap_or(u32::MAX).max(1);
     if img.width() > max || img.height() > max {
         img = img.thumbnail(max, max);
@@ -2607,6 +2839,7 @@ mod look_tests {
                         open: &mut open,
                         full: false,
                         pick: None,
+                        pick_picture: None,
                         pictures: &pictures,
                         textures: &mut textures,
                         viewing: &mut viewing,

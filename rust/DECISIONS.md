@@ -4,6 +4,25 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Cargo: see the screenshot while matching it by hand.** From
+  Neo's Red Wind test, his words: "I think we need the ability to see the
+  cropped screenshot when manually tying contracts to screenshots." Until now
+  the contract panel was cut out only after a fill.
+  - Each draft's panel is now cut in memory on a helper thread as soon as
+    the draft exists (at most 10 at a time; the next is cut when one is
+    filled or skipped). A thumbnail shows beside the draft in "From your
+    screenshots", on every card marked "Could be this one", and beside
+    "Fill in"; a click enlarges it (Close or Escape). Nothing is written
+    to disk until a fill. A draft whose panel was not found says "No
+    picture: the contract panel could not be found on this screenshot".
+  - Not built: an "Open screenshot" button (the app has no action for
+    opening a local file).
+  - Three screen tests now settle over fixed frames after folder reads (the
+    same kind of flakiness as `c793aa0`).
+  - Proof: 1 new unit and 3 new screen tests; `cargo test -p gc-cargo`
+    104 unit, 44 + 6 screen tests pass, clippy and fmt clean (verified on
+    Neo's PC, five runs). Not seen on a real 5120x1440 screenshot.
+
 - **2026-12-17 Game contracts tab: every contract type from the log.** Neo's
   words: "shubin and cleanair contracts can go onto the general contracts.
   work that". Built while he was away, so the shape below is the agent's
