@@ -40,7 +40,9 @@ mod ui;
 
 pub use board::{Board, Manual, Mission, Source};
 pub use known::PlaceBook;
-pub use ui::{CargoScreen, View, PREF_DENSITY, PREF_SHIP_SCU, PREF_SHOT_FOLDER, PREF_VIEW};
+pub use ui::{
+    CargoScreen, View, PREF_DENSITY, PREF_SHIP_SCU, PREF_SHOT_FOLDER, PREF_SHOT_WATCH, PREF_VIEW,
+};
 
 use gc_core::{LineObserver, ObservedBatch, Observers};
 use gc_screen::Registry;

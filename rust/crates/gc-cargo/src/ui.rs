@@ -26,7 +26,12 @@
 //! app read them off screenshots of the contract screen: "Read
 //! screenshots" reads a folder the player chooses (More > Choose
 //! screenshot folder), on this PC, and offers each contract found as a
-//! draft to fill in (see [`crate::shot`]). A screenshot never adds a
+//! draft to fill in (see [`crate::shot`]). While the tab is open, new
+//! screenshots in the folder are read without the press (More > Read new
+//! screenshots automatically, on by default): the folder is listed every
+//! few seconds on a helper thread, and a file that appeared since the last
+//! look and has stopped changing starts the same reading as the button.
+//! Drafts still wait for the player. A screenshot never adds a
 //! contract. All drafts are matched together, again after every change.
 //! A draft that could be one of several contracts marks them on the Plan
 //! view ("Could be this one"), and the player picks one there with "Use
@@ -61,7 +66,7 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Preference: the ship's hold size in SCU (0 or missing: not set).
 pub const PREF_SHIP_SCU: &str = "cargo.shipScu";
@@ -72,6 +77,13 @@ pub const PREF_SHOT_FOLDER: &str = "cargo.shotFolder";
 /// Preference: how the Plan cards are drawn, `compact` (or missing) or
 /// `full`.
 pub const PREF_DENSITY: &str = "cargo.density";
+/// Preference: read new screenshots in the folder without a press, `on`
+/// (or missing) or `off`.
+pub const PREF_SHOT_WATCH: &str = "cargo.shotWatch";
+/// How often the screenshot folder is looked at for new files.
+pub const WATCH_EVERY: Duration = Duration::from_secs(5);
+/// A new screenshot changed this recently may still be being written.
+const WATCH_SETTLE_MS: f64 = 2000.0;
 /// Folder-picker request ids of this screen.
 const PICK_BASE: u64 = 0xca26_0000;
 
@@ -148,6 +160,10 @@ pub struct CargoScreen {
     pick_seq: u64,
     /// A reading of the folder in progress.
     scan_rx: Option<mpsc::Receiver<Scan>>,
+    /// The reading in progress was started by [`Watch`], not the button.
+    scan_auto: bool,
+    /// Looks for new screenshots in the folder.
+    watch: Watch,
     /// Contracts found on screenshots, waiting for the player's yes.
     drafts: Vec<Draft>,
     /// Numbers the drafts.
@@ -179,6 +195,94 @@ impl Draft {
     /// view.
     fn to_pick(&self) -> bool {
         self.fits.len() > 1
+    }
+}
+
+/// Reads new screenshots without a press: lists the folder on a helper
+/// thread at most every [`WATCH_EVERY`], and starts the same reading as
+/// the button once a file that was not there at the last look has stopped
+/// changing. Only while the Cargo tab is drawn.
+struct Watch {
+    /// The player's choice ([`PREF_SHOT_WATCH`]).
+    on: bool,
+    every: Duration,
+    /// The unread screenshots at the last look, by name: their sizes.
+    /// `None` until this folder has been looked at once; what is there
+    /// then is left to the button.
+    known: Option<HashMap<String, u64>>,
+    /// New files waiting to stop changing.
+    waiting: HashSet<String>,
+    /// A look in progress.
+    rx: Option<mpsc::Receiver<Result<Vec<reader::Listed>, String>>>,
+    /// When the next look may start.
+    next: Option<Instant>,
+    /// When the last look finished.
+    last: Option<Instant>,
+    /// Why watching stopped. Until the folder is chosen again.
+    error: Option<String>,
+    /// Looks done (tests).
+    checks: u64,
+}
+
+impl Watch {
+    fn new() -> Self {
+        Watch {
+            on: true,
+            every: WATCH_EVERY,
+            known: None,
+            waiting: HashSet::new(),
+            rx: None,
+            next: None,
+            last: None,
+            error: None,
+            checks: 0,
+        }
+    }
+
+    /// Starts again from a fresh look: a new folder, or turned on again.
+    fn restart(&mut self) {
+        self.known = None;
+        self.waiting.clear();
+        self.rx = None;
+        self.next = None;
+        self.last = None;
+        self.error = None;
+    }
+
+    /// Takes a finished look at the folder. True when a new screenshot is
+    /// ready to read. `now_ms` is the time now, in ms since 1970.
+    fn take(&mut self, files: Vec<reader::Listed>, now_ms: f64, reading: bool) -> bool {
+        self.checks += 1;
+        let Some(before) = self.known.take() else {
+            self.known = Some(files.into_iter().map(|f| (f.name, f.size)).collect());
+            self.waiting.clear();
+            return false;
+        };
+        let mut ready = false;
+        for f in &files {
+            match before.get(&f.name) {
+                None => {
+                    self.waiting.insert(f.name.clone());
+                }
+                Some(&size)
+                    if self.waiting.contains(&f.name)
+                        && size == f.size
+                        && f.modified_ms <= now_ms - WATCH_SETTLE_MS =>
+                {
+                    // A reading already running may have missed it: it
+                    // waits for the next look.
+                    if !reading {
+                        self.waiting.remove(&f.name);
+                        ready = true;
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        self.waiting
+            .retain(|name| files.iter().any(|f| &f.name == name));
+        self.known = Some(files.into_iter().map(|f| (f.name, f.size)).collect());
+        ready
     }
 }
 
@@ -268,6 +372,8 @@ impl CargoScreen {
             pick_id: None,
             pick_seq: 0,
             scan_rx: None,
+            scan_auto: false,
+            watch: Watch::new(),
             drafts: Vec::new(),
             draft_seq: 0,
             shown_draft: None,
@@ -300,6 +406,116 @@ impl CargoScreen {
         self.scan_rx.is_some()
     }
 
+    /// Looks at the folder for new screenshots at most this often
+    /// ([`WATCH_EVERY`] unless changed; tests use no wait).
+    pub fn with_watch_every(mut self, every: Duration) -> Self {
+        self.watch.every = every;
+        self
+    }
+
+    /// How many times the folder has been looked at for new screenshots.
+    pub fn shot_checks(&self) -> u64 {
+        self.watch.checks
+    }
+
+    /// True while new screenshots are watched for: a reader, a folder,
+    /// the setting on, and no error.
+    fn watching(&self) -> bool {
+        self.watch.on
+            && self.watch.error.is_none()
+            && self.reader.is_some()
+            && self.shot_folder.is_some()
+    }
+
+    /// Takes a finished look at the folder and starts the next when it is
+    /// due: never during a reading, never two at once, and not at all with
+    /// no open contract. Asks for a frame when the next look is due.
+    fn watch_tick(&mut self, ctx: &egui::Context, now: Instant) {
+        if let Some(rx) = &self.watch.rx {
+            match rx.try_recv() {
+                Ok(Ok(files)) => {
+                    self.watch.rx = None;
+                    self.watch.last = Some(now);
+                    let now_ms = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0.0, |d| d.as_millis() as f64);
+                    if self.watch.take(files, now_ms, self.scan_rx.is_some()) {
+                        self.start_scan(ctx, true);
+                    }
+                }
+                Ok(Err(e)) => {
+                    self.watch.restart();
+                    self.watch.error = Some(e);
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => self.watch.rx = None,
+            }
+        }
+        if !self.watching() {
+            return;
+        }
+        let due = self.watch.next.is_none_or(|t| now >= t);
+        if due && self.watch.rx.is_none() && self.scan_rx.is_none() {
+            if let (Some(folder), Some(oldest)) =
+                (self.shot_folder.clone(), self.h.oldest_open_ms())
+            {
+                let seen = self.h.seen_shots();
+                let since = Some(oldest - reader::SCAN_MARGIN_MS);
+                let (tx, rx) = mpsc::channel();
+                let wake = ctx.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("gc-cargo-watch".into())
+                    .spawn(move || {
+                        let _ = tx.send(reader::list(&PathBuf::from(folder), since, &seen));
+                        wake.request_repaint();
+                    });
+                if spawned.is_ok() {
+                    self.watch.rx = Some(rx);
+                }
+            }
+            self.watch.next = now
+                .checked_add(self.watch.every)
+                .or(now.checked_add(WATCH_EVERY));
+        }
+        // A look or reading in progress asks for a frame when it ends.
+        if self.watch.rx.is_none() && self.scan_rx.is_none() {
+            let wait = self
+                .watch
+                .next
+                .map_or(self.watch.every, |t| t.saturating_duration_since(now));
+            ctx.request_repaint_after(wait.max(Duration::from_millis(1)));
+        }
+    }
+
+    /// The quiet line that says whether new screenshots are watched for.
+    fn watch_line(&self, ui: &mut Ui, now: Instant) {
+        if let Some(e) = &self.watch.error {
+            if self.watch.on && self.reader.is_some() && self.shot_folder.is_some() {
+                ui.label(
+                    RichText::new(format!(
+                        "Stopped watching for new screenshots: {e}. Choose the folder again \
+                         under More to start again."
+                    ))
+                    .size(12.0)
+                    .color(theme::WARNING),
+                );
+            }
+            return;
+        }
+        if !self.watching() {
+            return;
+        }
+        let text = match (self.h.oldest_open_ms(), self.watch.last) {
+            (None, _) => "Watching for new screenshots once a contract is open.".to_string(),
+            (Some(_), None) => "Watching for new screenshots.".to_string(),
+            (Some(_), Some(t)) => format!(
+                "Watching for new screenshots. Last checked {} s ago.",
+                now.saturating_duration_since(t).as_secs()
+            ),
+        };
+        sub(ui, text);
+    }
+
     fn pick_folder(&mut self, cx: &mut Cx<'_>, then_scan: bool) {
         self.pick_seq += 1;
         let id = PICK_BASE + self.pick_seq;
@@ -311,8 +527,9 @@ impl CargoScreen {
         });
     }
 
-    /// Starts reading the folder on a helper thread.
-    fn start_scan(&mut self, ctx: &egui::Context) {
+    /// Starts reading the folder on a helper thread. `auto`: started by
+    /// [`Watch`] after a new screenshot appeared, not by the button.
+    fn start_scan(&mut self, ctx: &egui::Context, auto: bool) {
         let (Some(reader), Some(folder)) = (self.reader.clone(), self.shot_folder.clone()) else {
             return;
         };
@@ -331,7 +548,12 @@ impl CargoScreen {
         let since = Some(oldest - reader::SCAN_MARGIN_MS);
         let (tx, rx) = mpsc::channel();
         self.scan_rx = Some(rx);
-        self.message = Some("Reading screenshots taken since your oldest open contract.".into());
+        self.scan_auto = auto;
+        self.message = Some(if auto {
+            "A new screenshot appeared: reading it.".into()
+        } else {
+            "Reading screenshots taken since your oldest open contract.".into()
+        });
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("gc-cargo-shots".into())
@@ -361,6 +583,12 @@ impl CargoScreen {
         self.scan_rx = None;
         self.h.mark_shots_seen(&scan.others);
         let (mut unmatched, mut nothing_new) = (0, 0);
+        // A reading started by a new screenshot keeps the draft the player
+        // asked to see, when it is found again.
+        let shown_sources = self
+            .shown_draft
+            .and_then(|id| self.drafts.iter().find(|d| d.id == id))
+            .map(|d| d.shot.sources.clone());
         self.drafts.clear();
         self.shown_draft = None;
         // All together, so each screenshot helps to place the others.
@@ -374,6 +602,9 @@ impl CargoScreen {
                 }
                 Some(fits) => {
                     self.draft_seq += 1;
+                    if self.scan_auto && shown_sources.as_ref() == Some(&shot.sources) {
+                        self.shown_draft = Some(self.draft_seq);
+                    }
                     self.drafts.push(Draft {
                         id: self.draft_seq,
                         shot,
@@ -382,7 +613,11 @@ impl CargoScreen {
                 }
             }
         }
-        let mut parts = vec![format!("Read {} screenshot(s)", scan.read)];
+        let mut parts = vec![if self.scan_auto {
+            format!("New screenshot: read {} screenshot(s)", scan.read)
+        } else {
+            format!("Read {} screenshot(s)", scan.read)
+        }];
         let mut say = |n: usize, what: &str| {
             if n > 0 {
                 parts.push(format!("{n} {what}"));
@@ -590,10 +825,11 @@ impl CargoScreen {
                 self.message = Some(format!("Screenshot folder set: {f}"));
             }
             if std::mem::take(&mut self.scan_after_pick) {
-                self.start_scan(ui.ctx());
+                self.start_scan(ui.ctx(), false);
             }
         }
         self.take_scan();
+        self.watch_tick(ui.ctx(), cx.now);
     }
 
     fn refresh(&mut self, ui: &Ui, cx: &Cx<'_>) {
@@ -615,6 +851,7 @@ impl CargoScreen {
                 .str(PREF_SHOT_FOLDER)
                 .filter(|f| !f.is_empty())
                 .map(str::to_string);
+            self.watch.on = cx.prefs.str(PREF_SHOT_WATCH) != Some("off");
             self.density = match cx.prefs.str(PREF_DENSITY) {
                 Some("full") => Density::Full,
                 _ => Density::Compact,
@@ -946,7 +1183,7 @@ impl CargoScreen {
                 .on_disabled_hover_text(hover);
             if read.clicked() {
                 if self.shot_folder.is_some() {
-                    self.start_scan(ui.ctx());
+                    self.start_scan(ui.ctx(), false);
                 } else {
                     self.pick_folder(cx, true);
                 }
@@ -961,6 +1198,22 @@ impl CargoScreen {
                 );
                 if folder.clicked() {
                     self.pick_folder(cx, false);
+                }
+                let mut on = self.watch.on;
+                let auto = ui
+                    .add_enabled(
+                        self.reader.is_some(),
+                        egui::Checkbox::new(&mut on, "Read new screenshots automatically"),
+                    )
+                    .on_hover_text(
+                        "While this tab is open, checks the screenshot folder every few seconds \
+                         and reads new screenshots of your contract screen. You still confirm \
+                         each one.",
+                    );
+                if auto.changed() {
+                    self.watch.on = on;
+                    self.watch.restart();
+                    cx.prefs.set(PREF_SHOT_WATCH, json!(if on { "on" } else { "off" }));
                 }
                 let full = ui.button("Full resync").on_hover_text(
                     "Re-read every saved game log. Slow; use it if the board still looks wrong after a Resync.",
@@ -2057,6 +2310,7 @@ impl Screen for CargoScreen {
         );
         ui.add_space(6.0);
         self.toolbar(ui, cx);
+        self.watch_line(ui, cx.now);
         if let Some(m) = &self.message {
             sub(ui, m.clone());
         }
@@ -2108,6 +2362,7 @@ impl Screen for CargoScreen {
             Some(dir) => {
                 self.shot_folder = Some(dir.clone());
                 self.folder_picked = true;
+                self.watch.restart();
             }
             // Cancelled.
             None => self.scan_after_pick = false,
@@ -2203,5 +2458,43 @@ mod look_tests {
         });
         assert!(has(&h, "Picture of the contract screen"));
         assert!(!has(&h, "Could be this one"));
+    }
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use super::Watch;
+    use crate::reader::Listed;
+
+    fn file(name: &str, size: u64, modified_ms: f64) -> Listed {
+        Listed {
+            name: name.into(),
+            size,
+            modified_ms,
+            key: format!("{name}|{size}|0"),
+            path: name.into(),
+        }
+    }
+
+    #[test]
+    fn a_new_file_is_read_once_it_stops_changing() {
+        let now = 100_000.0;
+        let mut w = Watch::new();
+        // The first look only notes what is there.
+        assert!(!w.take(vec![file("old.png", 5, 0.0)], now, false));
+        assert!(!w.take(vec![file("old.png", 5, 0.0)], now, false));
+        // A new file: seen once, so it waits.
+        let new = |size, ms| vec![file("old.png", 5, 0.0), file("new.png", size, ms)];
+        assert!(!w.take(new(10, now - 9000.0), now, false));
+        // Still growing: waits.
+        assert!(!w.take(new(20, now - 9000.0), now, false));
+        // Same size but changed in the last 2 seconds: waits.
+        assert!(!w.take(new(20, now - 500.0), now, false));
+        // A reading is running: waits for the next look.
+        assert!(!w.take(new(20, now - 9000.0), now, true));
+        // Stopped changing: read, once.
+        assert!(w.take(new(20, now - 9000.0), now, false));
+        assert!(!w.take(new(20, now - 9000.0), now, false));
+        assert_eq!(w.checks, 8);
     }
 }

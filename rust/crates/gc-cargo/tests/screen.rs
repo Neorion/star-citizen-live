@@ -6,7 +6,8 @@ use egui_kittest::Harness;
 use gc_cargo::reader::TextReader;
 use gc_cargo::route::Position;
 use gc_cargo::{
-    CargoHandle, CargoScreen, View, PREF_DENSITY, PREF_SHIP_SCU, PREF_SHOT_FOLDER, PREF_VIEW,
+    CargoHandle, CargoScreen, View, PREF_DENSITY, PREF_SHIP_SCU, PREF_SHOT_FOLDER, PREF_SHOT_WATCH,
+    PREF_VIEW,
 };
 use gc_model::ParsedLine;
 use gc_screen::testing::{FakeLocal, TestEnv};
@@ -50,6 +51,10 @@ fn harness_reading(
     prefs: Prefs,
     reader: Option<Arc<dyn TextReader>>,
 ) -> Harness<'static, St> {
+    harness_screen(CargoScreen::new(h).with_reader(reader), prefs)
+}
+
+fn harness_screen(screen: CargoScreen, prefs: Prefs) -> Harness<'static, St> {
     let mut env = TestEnv::new(FakeLocal::new(), Remote::offline());
     env.prefs = prefs;
     let mut hn = Harness::builder()
@@ -65,7 +70,7 @@ fn harness_reading(
                 s.screen.show(ui, &mut cx);
             },
             St {
-                screen: CargoScreen::new(h).with_reader(reader),
+                screen,
                 env,
                 themed: false,
             },
@@ -1086,4 +1091,215 @@ fn a_filled_contract_keeps_a_picture_that_opens_large() {
     h.run();
     assert!(has(&h, "Picture could not be loaded"));
     assert_eq!(count(&h, "Show the picture larger"), 0);
+}
+
+// Reading new screenshots without a press.
+
+/// [`FakeReader`] that counts the screenshots it reads.
+#[derive(Default)]
+struct CountingReader(std::sync::atomic::AtomicUsize);
+
+impl CountingReader {
+    fn reads(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl TextReader for CountingReader {
+    fn read(&self, file: &std::path::Path) -> Result<Vec<String>, String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        FakeReader.read(file)
+    }
+}
+
+/// A harness that looks at the screenshot folder every 20 ms.
+fn harness_watching(
+    board: CargoHandle,
+    prefs: Prefs,
+    reader: &Arc<CountingReader>,
+) -> Harness<'static, St> {
+    let reader: Arc<dyn TextReader> = reader.clone();
+    let screen = CargoScreen::new(board)
+        .with_reader(Some(reader))
+        .with_watch_every(std::time::Duration::from_millis(20));
+    harness_screen(screen, prefs)
+}
+
+/// Steps until the folder has been looked at `n` more times.
+fn wait_checks(h: &mut Harness<'static, St>, n: u64) {
+    let target = h.state().screen.shot_checks() + n;
+    let t0 = std::time::Instant::now();
+    while h.state().screen.shot_checks() < target {
+        assert!(t0.elapsed().as_secs() < 20, "the folder was not looked at");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        h.step();
+    }
+    h.run();
+}
+
+/// Puts a screenshot in the folder, last changed a minute ago (so it has
+/// stopped changing). Returns its key in the seen-list.
+fn add_shot(dir: &std::path::Path, name: &str) -> String {
+    let path = dir.join(name);
+    std::fs::write(&path, b"x").unwrap();
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+    let secs = std::fs::metadata(&path)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    format!("{name}|1|{secs}")
+}
+
+#[test]
+fn a_new_screenshot_is_read_without_a_press() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let before = board.board();
+    let dir = shots(&["flight.png"]);
+    let reader = Arc::new(CountingReader::default());
+    let mut h = harness_watching(board.clone(), folder_prefs(&dir), &reader);
+    // The first look only notes what is there: that is left to the button.
+    wait_checks(&mut h, 1);
+    assert!(has(&h, "Watching for new screenshots"));
+    assert_eq!(reader.reads(), 0);
+    // A new contract screenshot appears: it is read on its own.
+    add_shot(dir.path(), "one.png");
+    let t0 = std::time::Instant::now();
+    while h.state().screen.drafts() == 0 {
+        assert!(
+            t0.elapsed().as_secs() < 20,
+            "the new screenshot was not read"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        h.step();
+    }
+    wait_read(&mut h);
+    assert_eq!(h.state().screen.drafts(), 1);
+    assert!(has(&h, "From your screenshots"));
+    assert!(has(&h, "New screenshot: read 2 screenshot(s)"));
+    assert!(has(&h, "Last checked"));
+    // Nothing is filled in without the player.
+    assert_eq!(board.board(), before);
+    // It is not read again while nothing new appears.
+    let reads = reader.reads();
+    wait_checks(&mut h, 3);
+    assert_eq!(reader.reads(), reads);
+}
+
+#[test]
+fn with_watching_off_a_new_screenshot_waits_for_the_button() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let dir = shots(&[]);
+    let mut prefs = folder_prefs(&dir);
+    prefs.set(PREF_SHOT_WATCH, serde_json::json!("off"));
+    let reader = Arc::new(CountingReader::default());
+    let mut h = harness_watching(board.clone(), prefs, &reader);
+    add_shot(dir.path(), "one.png");
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        h.step();
+    }
+    h.run();
+    assert_eq!(
+        h.state().screen.shot_checks(),
+        0,
+        "the folder was looked at"
+    );
+    assert_eq!(reader.reads(), 0);
+    assert_eq!(h.state().screen.drafts(), 0);
+    assert!(!has(&h, "Watching for new screenshots"));
+    // The button still reads it.
+    h.get_by_label("Read screenshots").click();
+    wait_read(&mut h);
+    assert_eq!(h.state().screen.drafts(), 1);
+    // Turned on under More: saved, and watching starts from a fresh look.
+    h.get_by_label("More").click();
+    h.run();
+    h.get_by_label("Read new screenshots automatically").click();
+    h.run();
+    assert_eq!(h.state().env.prefs.str(PREF_SHOT_WATCH), Some("on"));
+    wait_checks(&mut h, 2);
+    assert!(has(&h, "Watching for new screenshots"));
+}
+
+#[test]
+fn a_new_screenshot_already_dealt_with_is_not_read() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let dir = shots(&[]);
+    let reader = Arc::new(CountingReader::default());
+    let mut h = harness_watching(board.clone(), folder_prefs(&dir), &reader);
+    wait_checks(&mut h, 1);
+    let key = add_shot(dir.path(), "one.png");
+    board.mark_shots_seen(&[key]);
+    wait_checks(&mut h, 3);
+    assert!(!h.state().screen.reading_shots());
+    assert_eq!(reader.reads(), 0);
+    assert_eq!(h.state().screen.drafts(), 0);
+}
+
+#[test]
+fn a_missing_screenshot_folder_is_said_once_and_watching_stops() {
+    let board = CargoHandle::in_memory();
+    board.apply_lines(&unnamed_stops());
+    let dir = tempfile::tempdir().unwrap();
+    let gone = dir.path().join("gone");
+    let mut prefs = plan_prefs();
+    prefs.set(PREF_SHOT_FOLDER, serde_json::json!(gone.to_string_lossy()));
+    let reader = Arc::new(CountingReader::default());
+    let mut h = harness_watching(board.clone(), prefs, &reader);
+    let t0 = std::time::Instant::now();
+    while !has(&h, "Stopped watching for new screenshots") {
+        assert!(
+            t0.elapsed().as_secs() < 20,
+            "no message for the missing folder"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        h.step();
+    }
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        h.step();
+    }
+    h.run();
+    assert_eq!(
+        h.query_all_by_label_contains("could not open the screenshot folder")
+            .count(),
+        1
+    );
+    assert_eq!(h.state().screen.shot_checks(), 0);
+    assert!(!has(&h, "Watching for new screenshots"));
+    // Choosing the folder again starts watching again.
+    std::fs::create_dir(&gone).unwrap();
+    h.get_by_label("More").click();
+    h.run();
+    h.get_by_label("Choose screenshot folder").click();
+    h.run();
+    let id = match h.state().env.actions.last() {
+        Some(gc_screen::Action::Pick { id, .. }) => *id,
+        _ => panic!("no folder pick"),
+    };
+    h.state_mut()
+        .screen
+        .on_shell(&gc_screen::ShellEvent::Picked {
+            id,
+            paths: vec![gone.to_string_lossy().into_owned()],
+        });
+    wait_checks(&mut h, 1);
+    assert_eq!(
+        h.query_all_by_label_contains("could not open the screenshot folder")
+            .count(),
+        0
+    );
+    assert!(has(&h, "Watching for new screenshots"));
 }

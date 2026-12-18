@@ -353,41 +353,87 @@ fn is_image(p: &Path) -> bool {
     })
 }
 
-/// Reads the screenshots in `folder` taken since `since_ms` (ms since
-/// 1970) that are not in `seen`, newest first, at most [`SCAN_LIMIT`].
-pub fn scan(folder: &Path, since_ms: Option<f64>, seen: &Seen, reader: &dyn TextReader) -> Scan {
-    let mut out = Scan::default();
-    let dir = match std::fs::read_dir(folder) {
-        Ok(d) => d,
-        Err(e) => {
-            out.error = Some(format!("could not open the screenshot folder ({e})"));
-            return out;
-        }
-    };
-    let mut files: Vec<(f64, String, std::path::PathBuf)> = Vec::new();
+/// One screenshot in the folder as a listing sees it: nothing read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listed {
+    /// The file name, without the folder.
+    pub name: String,
+    /// Its size in bytes.
+    pub size: u64,
+    /// When it was last changed, in ms since 1970.
+    pub modified_ms: f64,
+    /// Its key in [`Seen`].
+    pub key: String,
+    pub path: std::path::PathBuf,
+}
+
+/// The screenshots in `folder` taken since `since_ms` that are not in
+/// `seen`, in no order, and how many were left out as seen. Names, sizes
+/// and times only: no screenshot is opened.
+fn listing(
+    folder: &Path,
+    since_ms: Option<f64>,
+    seen: &Seen,
+) -> Result<(Vec<Listed>, usize), String> {
+    let dir = std::fs::read_dir(folder)
+        .map_err(|e| format!("could not open the screenshot folder ({e})"))?;
+    let (mut files, mut skipped) = (Vec::new(), 0);
     for entry in dir.flatten() {
         let path = entry.path();
         let Ok(meta) = entry.metadata() else { continue };
         if !meta.is_file() || !is_image(&path) {
             continue;
         }
-        let secs = meta
+        let since_1970 = meta
             .modified()
             .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs());
-        let ms = secs as f64 * 1000.0;
-        if since_ms.is_some_and(|s| ms < s) {
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+        let secs = since_1970.map_or(0, |d| d.as_secs());
+        if since_ms.is_some_and(|s| (secs as f64 * 1000.0) < s) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         let key = format!("{name}|{}|{secs}", meta.len());
         if seen.has(&key) {
-            out.skipped += 1;
+            skipped += 1;
             continue;
         }
-        files.push((ms, key, path));
+        files.push(Listed {
+            name,
+            size: meta.len(),
+            modified_ms: since_1970.map_or(0.0, |d| d.as_millis() as f64),
+            key,
+            path,
+        });
     }
+    Ok((files, skipped))
+}
+
+/// Lists the screenshots in `folder` taken since `since_ms` that are not
+/// in `seen`, without reading any: the cheap check for new screenshots.
+pub fn list(folder: &Path, since_ms: Option<f64>, seen: &Seen) -> Result<Vec<Listed>, String> {
+    listing(folder, since_ms, seen).map(|(files, _)| files)
+}
+
+/// Reads the screenshots in `folder` taken since `since_ms` (ms since
+/// 1970) that are not in `seen`, newest first, at most [`SCAN_LIMIT`].
+pub fn scan(folder: &Path, since_ms: Option<f64>, seen: &Seen, reader: &dyn TextReader) -> Scan {
+    let mut out = Scan::default();
+    let listed = match listing(folder, since_ms, seen) {
+        Ok((listed, skipped)) => {
+            out.skipped = skipped;
+            listed
+        }
+        Err(e) => {
+            out.error = Some(e);
+            return out;
+        }
+    };
+    // Whole seconds, as before, so the order and times do not change.
+    let mut files: Vec<(f64, String, std::path::PathBuf)> = listed
+        .into_iter()
+        .map(|l| ((l.modified_ms / 1000.0).floor() * 1000.0, l.key, l.path))
+        .collect();
     files.sort_by(|a, b| b.0.total_cmp(&a.0));
     files.truncate(SCAN_LIMIT);
     let mut shots = Vec::new();

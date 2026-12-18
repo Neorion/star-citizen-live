@@ -4,6 +4,28 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-17 Cargo: read new screenshots automatically (H5, folder watching).**
+  Third step of the screenshot plan Neo approved; built while he was away
+  (his words, relayed: "carry on with as many features in order as possible").
+  - **What it does.** While the Cargo tab is open, the chosen folder is
+    checked every 5 seconds. A screenshot that was not there at the last
+    check and has stopped changing (same size twice, untouched for 2 s) starts
+    the same read as the button, so it shows up as a draft about 5 to 10
+    seconds after it is saved. Nothing is filled without the player's press.
+  - **Setting.** More > "Read new screenshots automatically"
+    (`cargo.shotWatch`, on unless switched off). A quiet line says it is
+    watching. A folder that cannot be opened is said once and watching stops
+    until the folder is chosen again.
+  - **Cost.** Only a file listing every 5 s; screenshots already present when
+    the tab opens are left to the button. Non-contract screenshots are
+    remembered once read; unclear or unmatched contract screenshots are read
+    again when a new one arrives (about 0.4 s each, inferred from the trial).
+  - Proof: 1 new unit and 4 new screen tests; `cargo test -p gc-cargo` 88
+    unit and 36 screen tests pass, clippy and fmt clean (verified on Neo's
+    PC). Not verified: the running app, and whether checks continue while
+    the window is minimized or the game has focus (if not, new screenshots
+    are picked up when the tab is next looked at).
+
 - **2026-12-17 Safe time math in six timers (O8).** Low-hanging item done while Neo
   was away (his words, relayed: "work the low hanging fruit items"). Six "time
   left = delay - waited" sums now saturate at zero instead of being able to
@@ -13,7 +35,6 @@ Newest first. "Open" items wait for Neo.
   only. Seen in passing: `my_logs_lists_the_fixture_files` in gc-screens-local
   fails on Neo's PC with or without this change (it passes on GitHub; not
   looked into).
-
 
 - **2026-12-17 Cargo: compact cards, screenshots matched together, and a
   picture of the contract.** Neo approved the design after a review panel
