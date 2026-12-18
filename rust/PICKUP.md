@@ -495,8 +495,11 @@ Neo agreed the design 2026-12-18; steps 1 to 4 built while he was away
 
 Open questions for Neo (record answers in DECISIONS):
 
-- **L1.** Built-in hold sizes: one number per ship, checked against the
-  wiki. Fine as facts, or drop them and rely on the online fetch only?
+- **L1.** Answered 2026-12-18. Neo: "yes, fetch hold sizes online only
+  for now". Hold sizes come from the online fetch (kept on his PC); the
+  built-in table of hold sizes is to go. This commit records the answer
+  only: the table is still in the code until a code change removes it
+  (DECISIONS).
 - **L2.** Check our five layouts in game, Railen and Hull B first (rough
   guesses), and the largest box per grid where Erec and the wiki disagree. Neo 2026-12-18: "will check when ready". Open until he does.
 - **L3.** Answered 2026-12-18. Neo: "give an option to load from any

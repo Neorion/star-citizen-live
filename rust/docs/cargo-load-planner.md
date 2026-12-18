@@ -45,6 +45,10 @@ metres (divide by 1.25 for cells), `scu`, `max_scu_box`. Example: C2 Hercules gr
 is 8 × 15 × 4 cells (480 SCU), grid 2 is 6 × 9 × 4 (216 SCU). Responses are large
 (about 500 KB a ship): keep only the cargo fields. Licence not yet confirmed: record
 it before bundling a built-in copy. UEX vehicles (`scu` only) is a fallback.
+**Hold sizes (L1, Neo 2026-12-18): "yes, fetch hold sizes online only for now".**
+No built-in table of hold sizes; the online fetch and the copy kept on his PC
+are the source, else the size is typed. (The table still in the code is to be
+removed in a later code change.)
 
 Grid **placement** (front or back, deck, side, which face the ramp is on) exists in
 no machine-readable source. Erec's Cargo Grid Reference Guide (and its 5.0

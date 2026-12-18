@@ -4,6 +4,15 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Hold sizes: online only for now (answers L1).** Neo's words:
+  "yes, fetch hold sizes online only for now". Hold sizes come from the
+  Star Citizen Wiki fetch, kept on this PC in `cargo/ships.json`; the
+  built-in table of hold sizes for his hauling ships is to be dropped, so
+  with no network and no saved copy the hold size is typed or left empty.
+  "For now" means this can be revisited (for example once the wiki data's
+  licence is clear). Recorded as a docs-only change: the built-in table is
+  still in `gc-cargo` until a separate code change removes it.
+
 - **2026-12-18 Travel times: board place names match the learned trips.**
   Asked by the load-planner work (its route strip matches names whole,
   ignoring case). Checked read-only on the test app's board places: 6 of
