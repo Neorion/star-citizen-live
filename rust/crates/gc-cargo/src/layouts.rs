@@ -57,6 +57,54 @@ impl Ramp {
     }
 }
 
+/// The face of a grid its cargo goes in by. The first drop-off is planned
+/// nearest it and the last furthest from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Rear,
+    Front,
+    Port,
+    Starboard,
+    /// From above (a hatch or a crane): the bottom layer is deepest.
+    Top,
+    /// From beneath: the top layer is deepest, and the grid fills from its
+    /// top face down (each box against the grid's top or a full box above).
+    Below,
+}
+
+impl Side {
+    pub const ALL: [Side; 6] = [
+        Side::Rear,
+        Side::Front,
+        Side::Port,
+        Side::Starboard,
+        Side::Top,
+        Side::Below,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Side::Rear => "rear (stern)",
+            Side::Front => "front (bow)",
+            Side::Port => "port side",
+            Side::Starboard => "starboard side",
+            Side::Top => "top",
+            Side::Below => "below",
+        }
+    }
+
+    /// The side a ramp gives: external and unknown count from the rear.
+    pub fn from_ramp(r: Ramp) -> Side {
+        match r {
+            Ramp::Bow => Side::Front,
+            Ramp::Port => Side::Port,
+            Ramp::Starboard => Side::Starboard,
+            Ramp::Stern | Ramp::Outside | Ramp::Unknown => Side::Rear,
+        }
+    }
+}
+
 /// One grid's place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,6 +122,9 @@ pub struct Place {
     /// Where it is, in words ("rear, lower deck, port").
     #[serde(default)]
     pub note: String,
+    /// The face it loads by, when not the ship's ramp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_from: Option<Side>,
 }
 
 impl Place {
@@ -93,6 +144,16 @@ pub struct Layout {
     /// Corrected by the player (saved on this PC).
     #[serde(default)]
     pub by_you: bool,
+}
+
+impl Layout {
+    /// The face grid `g` loads by: its own, else the ship's ramp.
+    pub fn side(&self, g: usize) -> Side {
+        self.grids
+            .get(g)
+            .and_then(|p| p.load_from)
+            .unwrap_or_else(|| Side::from_ramp(self.ramp))
+    }
 }
 
 /// Where a layout came from.
@@ -127,6 +188,7 @@ fn g(w: u32, l: u32, h: u32, x: u32, y: u32, z: u32, max_box: u32, note: &str) -
         z,
         max_box,
         note: note.into(),
+        load_from: None,
     }
 }
 

@@ -498,10 +498,11 @@ Open questions for Neo (record answers in DECISIONS):
 - **L1.** Built-in hold sizes: one number per ship, checked against the
   wiki. Fine as facts, or drop them and rely on the online fetch only?
 - **L2.** Check our five layouts in game, Railen and Hull B first (rough
-  guesses), and the largest box per grid where Erec and the wiki disagree.
-- **L3.** The load plan packs from the deep end, so with a light load even
-  the first drop sits far from the ramp. Keep that (room for later
-  pickups), or pack the whole load against the ramp?
+  guesses), and the largest box per grid where Erec and the wiki disagree. Neo 2026-12-18: "will check when ready". Open until he does.
+- **L3.** Answered 2026-12-18. Neo: "give an option to load from any
+  direction, the ironclad and railen load uniquely". Built: each grid
+  loads from the ramp by default, or a side picked in the Load plan view
+  (rear, front, port, starboard, top, below), kept per ship (DECISIONS).
 
 ### Feature candidates (research 2026-12-12, not requested yet)
 

@@ -2,10 +2,14 @@
 //! `rust/docs/cargo-load-planner.md`).
 //!
 //! Rules (suggested placement, the player can move boxes):
-//! - the last drop-off goes deepest (furthest from the ramp), the first by
-//!   the ramp: contracts are placed in reverse stop order, each box at the
-//!   deepest free spot, lowest first;
+//! - the last drop-off goes deepest (furthest from the grid's loading side:
+//!   the ramp by default, or the side the player picked for that grid:
+//!   rear, front, port, starboard, top or below), the first nearest it:
+//!   contracts are placed in reverse stop order, each box at the deepest
+//!   free spot, lowest first;
 //! - a box stacks only where it sits fully on boxes below (RSI design notes);
+//!   a grid loaded from below fills from its top face down instead (our
+//!   assumption, not checked in game);
 //! - boxes are no bigger than the grid's largest box;
 //! - a one-cell gap around each contract's load, unless that contract (or
 //!   the whole ship) is set to "tight load";
@@ -20,7 +24,7 @@
 //! 2x1x1, 8 SCU 2x2x2, 16 SCU 4x2x2, 24 SCU 6x2x2, 32 SCU 8x2x2. The 4 SCU
 //! shape is not confirmed, so no 4 SCU box is planned.
 
-use crate::layouts::{Layout, Ramp};
+use crate::layouts::{Layout, Ramp, Side};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -161,13 +165,17 @@ impl<'a> Space<'a> {
                 }
             }
         }
-        if b.y > 0 {
+        // Support: the deck or full boxes below; a grid loaded from below
+        // hangs from its top face instead.
+        let under = if self.layout.side(b.grid) == Side::Below {
+            (b.y + b.dy < gr.h).then_some(b.y as i64 + b.dy as i64)
+        } else {
+            (b.y > 0).then_some(b.y as i64 - 1)
+        };
+        if let Some(sy) = under {
             for z in b.z..b.z + b.dz {
                 for x in b.x..b.x + b.dx {
-                    if !matches!(
-                        self.at(b.grid, x as i64, b.y as i64 - 1, z as i64),
-                        Some(Some(_))
-                    ) {
+                    if !matches!(self.at(b.grid, x as i64, sy, z as i64), Some(Some(_))) {
                         return false;
                     }
                 }
@@ -209,15 +217,27 @@ pub fn extent(layout: &Layout) -> (u32, u32, u32) {
     (mx, my, mz)
 }
 
-/// How far a point (ship cells, doubled to keep halves whole) is from the
-/// ramp: larger is deeper.
-fn depth(layout: &Layout, x2: u32, z2: u32) -> i64 {
-    let (mx, _, mz) = extent(layout);
-    match layout.ramp {
-        Ramp::Stern | Ramp::Outside | Ramp::Unknown => z2 as i64,
-        Ramp::Bow => (mz * 2) as i64 - z2 as i64,
-        Ramp::Port => x2 as i64,
-        Ramp::Starboard => (mx * 2) as i64 - x2 as i64,
+/// How far a point (ship cells, doubled to keep halves whole) in grid `g`
+/// is from that grid's loading side: larger is deeper.
+fn depth(layout: &Layout, g: usize, x2: u32, y2: u32, z2: u32) -> i64 {
+    let (mx, my, mz) = extent(layout);
+    match layout.side(g) {
+        Side::Rear => z2 as i64,
+        Side::Front => (mz * 2) as i64 - z2 as i64,
+        Side::Port => x2 as i64,
+        Side::Starboard => (mx * 2) as i64 - x2 as i64,
+        Side::Top => (my * 2) as i64 - y2 as i64,
+        Side::Below => y2 as i64,
+    }
+}
+
+/// Lowest first, or highest first in a grid that fills from its top face.
+fn fill_key(layout: &Layout, b: &Placed) -> u32 {
+    let h = layout.grids.get(b.grid).map_or(0, |g| g.h);
+    if layout.side(b.grid) == Side::Below {
+        h.saturating_sub(b.y + b.dy)
+    } else {
+        b.y
     }
 }
 
@@ -253,7 +273,7 @@ pub fn plan(
     let mut have: Vec<(u32, usize)> = vec![(0, 0); items.len()];
     // Boxes kept from before, lowest first so stacks find their support.
     let mut kept: Vec<&Placed> = keep.iter().collect();
-    kept.sort_by_key(|b| b.y);
+    kept.sort_by_key(|b| fill_key(layout, b));
     for b in kept {
         let Some(i) = items
             .iter()
@@ -380,12 +400,19 @@ fn best_spot(
                             dz,
                             moved: false,
                         };
-                        // Deepest (centre), then lowest, then towards port.
+                        // Deepest (centre), then lowest (highest in a grid
+                        // that fills from the top), then towards port.
                         let cx2 = (gr.x + x) * 2 + dx;
+                        let cy2 = (gr.y + y) * 2 + h;
                         let cz2 = (gr.z + z) * 2 + dz;
+                        let low = if layout.side(g) == Side::Below {
+                            (gr.y + y) as i64
+                        } else {
+                            -((gr.y + y) as i64)
+                        };
                         let score = (
-                            depth(layout, cx2, cz2),
-                            -((gr.y + y) as i64),
+                            depth(layout, g, cx2, cy2, cz2),
+                            low,
                             -(cx2 as i64),
                             -(g as i64),
                         );
@@ -420,7 +447,7 @@ pub fn move_box(
     let mut space = Space::new(layout);
     let mut owners: HashMap<&str, usize> = HashMap::new();
     let mut sorted: Vec<usize> = (0..boxes.len()).filter(|i| *i != idx).collect();
-    sorted.sort_by_key(|i| boxes[*i].y);
+    sorted.sort_by_key(|i| fill_key(layout, &boxes[*i]));
     for i in sorted {
         let n = owners.len();
         let o = *owners.entry(boxes[i].mission_id.as_str()).or_insert(n);
@@ -443,7 +470,13 @@ pub fn move_box(
     }
     let n = owners.len();
     let o = *owners.entry(b.mission_id.as_str()).or_insert(n);
-    for y in 0..=gr.h.saturating_sub(b.dy) {
+    let top = gr.h.saturating_sub(b.dy);
+    let heights: Vec<u32> = if layout.side(to.0) == Side::Below {
+        (0..=top).rev().collect()
+    } else {
+        (0..=top).collect()
+    };
+    for y in heights {
         b.y = y;
         if space.fits(&b, o, &|_| true) {
             let mut out = boxes.to_vec();
@@ -474,27 +507,37 @@ pub fn where_words(layout: &Layout, boxes: &[&Placed]) -> Option<String> {
             ((v / max as f64) * 3.0).floor().clamp(0.0, 2.0) as usize
         }
     };
-    let along = match (layout.ramp, third(cz, mz)) {
-        (Ramp::Stern, 0) => "by the ramp (rear)",
-        (Ramp::Bow, 2) => "by the ramp (front)",
-        (_, 0) => "rear",
-        (_, 1) => "middle",
-        _ => "front",
+    // Near the loading side: "by the ramp", "by the door", or "by the
+    // loading side" when the player set it for this grid.
+    let side = layout.side(first.grid);
+    let by = match (layout.grids[first.grid].load_from, layout.ramp) {
+        (None, Ramp::Stern | Ramp::Bow) => "by the ramp",
+        (None, Ramp::Port | Ramp::Starboard) => "by the door",
+        _ => "by the loading side",
     };
-    let across = match third(cx, mx) {
-        0 => "port side",
-        1 => "centre",
-        _ => "starboard side",
+    let (tz, tx) = (third(cz, mz), third(cx, mx));
+    let upper = my > 2 && cy > my as f64 / 2.0;
+    let along = match (side, tz) {
+        (Side::Rear, 0) => format!("{by} (rear)"),
+        (Side::Front, 2) => format!("{by} (front)"),
+        (_, 0) => "rear".into(),
+        (_, 1) => "middle".into(),
+        _ => "front".into(),
     };
-    let across = match (layout.ramp, across) {
-        (Ramp::Port, "port side") => "port side, by the door",
-        (Ramp::Starboard, "starboard side") => "starboard side, by the door",
-        (_, a) => a,
+    let across = match (side, tx) {
+        (Side::Port, 0) => format!("port side, {by}"),
+        (Side::Starboard, 2) => format!("starboard side, {by}"),
+        (_, 0) => "port side".into(),
+        (_, 1) => "centre".into(),
+        _ => "starboard side".into(),
     };
-    let up = if my > 2 && cy > my as f64 / 2.0 {
-        ", upper"
-    } else {
-        ""
+    let up = match side {
+        Side::Top if upper => format!(", upper, {by} (top)"),
+        Side::Top if my <= 2 => format!(", {by} (top)"),
+        Side::Below if my <= 2 => format!(", {by} (below)"),
+        Side::Below if !upper => format!(", lower, {by} (below)"),
+        _ if upper => ", upper".into(),
+        _ => String::new(),
     };
     let grid = if grids.len() == 1 {
         format!("Grid {}", first.grid + 1)
@@ -519,6 +562,8 @@ pub struct Saved {
     pub boxes: Vec<Placed>,
     pub tight: Vec<String>,
     pub all_tight: bool,
+    /// The loading side picked per grid, by ship model (none: the ramp).
+    pub sides: std::collections::BTreeMap<String, Vec<Option<Side>>>,
 }
 
 /// Commodity groups for box colours. Violet (screenshot) and amber (needs
@@ -659,6 +704,7 @@ mod tests {
                 z: 0,
                 max_box,
                 note: String::new(),
+                load_from: None,
             }],
             note: String::new(),
             by_you: false,
@@ -812,6 +858,60 @@ mod tests {
             where_words(&l, &[&deep]).unwrap(),
             "Grid 1, front, starboard side"
         );
+    }
+
+    #[test]
+    fn each_loading_side_puts_the_first_drop_nearest_it() {
+        for (side, nearer) in [
+            (Side::Front, "z_high"),
+            (Side::Port, "x_low"),
+            (Side::Starboard, "x_high"),
+        ] {
+            // A long, narrow grid along the loading direction.
+            let mut l = if side == Side::Front {
+                one_grid(2, 12, 2, 16)
+            } else {
+                one_grid(12, 2, 2, 16)
+            };
+            l.grids[0].load_from = Some(side);
+            let items = [item("first", 8, 0), item("last", 8, 1)];
+            let p = plan(&l, &items, &[], &HashSet::new(), false);
+            assert!(p.fits(), "{side:?} {p:?}");
+            let b = |m: &str| p.boxes.iter().find(|b| b.mission_id == m).unwrap().clone();
+            let (f, la) = (b("first"), b("last"));
+            match nearer {
+                "z_high" => assert!(f.z > la.z, "{side:?} {p:?}"),
+                "x_low" => assert!(f.x < la.x, "{side:?} {p:?}"),
+                _ => assert!(f.x > la.x, "{side:?} {p:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn top_loading_puts_the_last_drop_at_the_bottom_and_below_at_the_top() {
+        let mut l = one_grid(2, 2, 4, 8);
+        let items = [item("first", 8, 0), item("last", 8, 1)];
+        let y = |p: &Plan, m: &str| p.boxes.iter().find(|b| b.mission_id == m).unwrap().y;
+        l.grids[0].load_from = Some(Side::Top);
+        let p = plan(&l, &items, &[], &HashSet::new(), true);
+        assert!(p.fits(), "{p:?}");
+        assert!(y(&p, "last") < y(&p, "first"));
+        l.grids[0].load_from = Some(Side::Below);
+        let p = plan(&l, &items, &[], &HashSet::new(), true);
+        assert!(p.fits(), "{p:?}");
+        assert!(y(&p, "last") > y(&p, "first"), "{p:?}");
+        // From below, the grid fills from its top face: a lone box hangs there.
+        let one = plan(&l, &items[..1], &[], &HashSet::new(), true);
+        assert_eq!(one.boxes[0].y, 2);
+        let b = one.boxes[0].clone();
+        assert_eq!(
+            where_words(&l, &[&b]).unwrap(),
+            "Grid 1, middle, centre, upper"
+        );
+        let low = Placed { y: 0, ..b };
+        assert!(where_words(&l, &[&low])
+            .unwrap()
+            .ends_with("lower, by the loading side (below)"));
     }
 
     #[test]

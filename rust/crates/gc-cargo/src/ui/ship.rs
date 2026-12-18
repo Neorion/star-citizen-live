@@ -388,6 +388,7 @@ impl CargoScreen {
                         z: 0,
                         max_box: 8,
                         note: String::new(),
+                        load_from: None,
                     });
                 }
                 if primary_button(ui, "Save layout").clicked() {

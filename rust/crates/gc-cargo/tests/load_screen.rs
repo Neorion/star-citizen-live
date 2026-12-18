@@ -281,6 +281,7 @@ fn a_load_that_does_not_fit_says_what_to_leave() {
                 z: 0,
                 max_box: 8,
                 note: String::new(),
+                load_from: None,
             }],
             note: String::new(),
             by_you: true,
@@ -477,5 +478,60 @@ fn suggest_order_says_so_when_nothing_is_known() {
         has(&h, "No leg between these stops has a time yet"),
         "{:?}",
         labels(&h)
+    );
+}
+
+fn side_combo<'a>(h: &'a Harness<'static, St>, label: &'a str) -> egui_kittest::Node<'a> {
+    h.query_all_by_label(label)
+        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::ComboBox)
+        .expect("the loading side choice")
+}
+
+#[test]
+fn a_grid_can_load_from_another_side_and_it_is_kept_per_ship() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = CargoHandle::open(dir.path());
+    let mut l = contracts();
+    l.push(ship_line("ANVL_Asgard"));
+    b.apply_lines(&l);
+    let mut h = harness(CargoScreen::new(b), load_prefs());
+    assert_eq!(
+        side_combo(&h, "Grid 1 loads from")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("rear (stern), by the ramp")
+    );
+    side_combo(&h, "Grid 1 loads from").click();
+    h.run();
+    h.get_by_label("front (bow)").click();
+    h.run();
+    let all = labels(&h);
+    assert!(
+        has(&h, "Grid 1 now loads from the front (bow); planned again."),
+        "{all:?}"
+    );
+    assert_eq!(
+        side_combo(&h, "Grid 1 loads from")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("front (bow)")
+    );
+    assert!(has(&h, "Grid 1 loads from the front (bow)."), "{all:?}");
+    assert!(has(&h, "Everything fits: 23 SCU"));
+    // The iron comes off last: it goes deepest, now at the rear; the
+    // hydrogen sits nearer the front.
+    assert!(has(&h, "Grid 1, rear, centre"), "{all:?}");
+    assert!(has(&h, "Grid 1, middle, centre"), "{all:?}");
+    // Kept for this ship on this PC.
+    let again = CargoHandle::open(dir.path());
+    let h2 = harness(CargoScreen::new(again), load_prefs());
+    assert_eq!(
+        side_combo(&h2, "Grid 1 loads from")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("front (bow)")
     );
 }

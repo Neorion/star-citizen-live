@@ -5,7 +5,7 @@
 
 use super::hold3d::{self, BoxDrag, Cam, Drawn};
 use super::{sub, CargoScreen};
-use crate::layouts::{Layout, LayoutFrom};
+use crate::layouts::{Layout, LayoutFrom, Side};
 use crate::loadplan::{self, Item, Kind, Plan, Saved};
 use egui::{Color32, RichText, Ui};
 use gc_ui_kit::theme;
@@ -68,6 +68,16 @@ impl CargoScreen {
             .map(|s| s.model.clone())
             .unwrap_or_default();
         self.load.layout = self.ship.as_ref().and_then(|s| s.layout.clone());
+        // The loading side the player picked for each grid of this ship.
+        if let (Some((l, _)), Some(sides)) =
+            (self.load.layout.as_mut(), self.load.saved.sides.get(&model))
+        {
+            for (g, s) in l.grids.iter_mut().zip(sides) {
+                if s.is_some() {
+                    g.load_from = *s;
+                }
+            }
+        }
         let mut items = Vec::new();
         let mut unknown = Vec::new();
         for (rank, stop) in self.strip.stops.iter().enumerate() {
@@ -225,11 +235,14 @@ impl CargoScreen {
                     self.load.cam = Cam::default();
                 }
             });
+            if self.sides_row(ui, &ship.model, &layout) {
+                replan = true;
+            }
             self.fit_line(ui);
             sub(
                 ui,
-                "Suggested: the last drop-off deepest, the first by the ramp; boxes stack only on \
-                 a full box below. Drag empty space to turn the view, the wheel to zoom, a box \
+                "Suggested: the last drop-off deepest, the first nearest where each grid loads \
+                 (the ramp, or the side you pick); boxes stack only on a full box below. Drag empty space to turn the view, the wheel to zoom, a box \
                  to move it. Planned as if all open cargo were aboard at once.",
             );
             if let Some(n) = &self.load.note {
@@ -291,6 +304,80 @@ impl CargoScreen {
             self.load_refresh();
             self.save_plan();
         }
+    }
+
+    /// "Loads from:" one choice per grid, kept per ship. True when one
+    /// changed (the boxes of this ship are planned again).
+    fn sides_row(&mut self, ui: &mut Ui, model: &str, layout: &Layout) -> bool {
+        let ramp = Side::from_ramp(layout.ramp);
+        let mut changed = None;
+        ui.horizontal_wrapped(|ui| {
+            for (g, _) in layout.grids.iter().enumerate() {
+                let label = ui.label(format!("Grid {} loads from", g + 1)).id;
+                let picked = self
+                    .load
+                    .saved
+                    .sides
+                    .get(model)
+                    .and_then(|v| v.get(g).copied().flatten());
+                let now = layout.side(g);
+                let text = match picked {
+                    Some(s) => s.label().to_string(),
+                    None => format!("{}, by the ramp", now.label()),
+                };
+                egui::ComboBox::from_id_salt(("cargo-load-side", g))
+                    .selected_text(text)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(
+                                picked.is_none(),
+                                format!("The ship's ramp ({})", ramp.label()),
+                            )
+                            .clicked()
+                        {
+                            changed = Some((g, None));
+                        }
+                        for s in Side::ALL {
+                            if ui.selectable_label(picked == Some(s), s.label()).clicked() {
+                                changed = Some((g, Some(s)));
+                            }
+                        }
+                    })
+                    .response
+                    .labelled_by(label)
+                    .on_hover_text(
+                        "The side this grid's cargo goes in by. The first drop-off is planned \
+                         nearest it, the last furthest away. Kept for this ship on this PC.",
+                    );
+            }
+        });
+        let Some((g, s)) = changed else {
+            return false;
+        };
+        let v = self
+            .load
+            .saved
+            .sides
+            .entry(model.to_string())
+            .or_insert_with(|| vec![None; layout.grids.len()]);
+        if v.len() < layout.grids.len() {
+            v.resize(layout.grids.len(), None);
+        }
+        v[g] = s;
+        if v.iter().all(Option::is_none) {
+            self.load.saved.sides.remove(model);
+        }
+        // Plan this ship again from scratch for the new side.
+        self.load.saved.boxes.clear();
+        self.load.note = Some(match s {
+            Some(s) => format!(
+                "Grid {} now loads from the {}; planned again.",
+                g + 1,
+                s.label()
+            ),
+            None => format!("Grid {} loads by the ramp again; planned again.", g + 1),
+        });
+        true
     }
 
     fn fit_line(&self, ui: &mut Ui) {

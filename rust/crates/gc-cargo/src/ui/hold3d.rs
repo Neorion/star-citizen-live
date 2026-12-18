@@ -7,7 +7,7 @@
 //! the screen tests and needs no shader. Drag empty space to turn the view,
 //! the mouse wheel to zoom, and drag a box to move it on its grid.
 
-use crate::layouts::{Layout, Ramp};
+use crate::layouts::{Layout, Ramp, Side};
 use crate::loadplan::{self, Placed};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
@@ -230,7 +230,12 @@ pub(super) fn show(
     let words = format!(
         "3D view of the hold, {} boxes. Marked: {}.",
         boxes.len(),
-        marker_names(layout).join(", ")
+        marker_names(layout)
+            .into_iter()
+            .map(str::to_string)
+            .chain(load_marks(layout).into_iter().map(|m| m.2))
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &words));
     let painter = ui.painter_at(rect);
@@ -366,6 +371,17 @@ pub(super) fn show(
         );
     }
     markers(&painter, &proj, layout, ext);
+    let ink = Color32::from_rgb(0xe8, 0xed, 0xf5);
+    for (face, out, words) in load_marks(layout) {
+        let (a, b) = (proj.at(out), proj.at(face));
+        painter.arrow(a, b - a, Stroke::new(2.0, gc_ui_kit::theme::ACCENT));
+        let short = words.split(" loads").next().unwrap_or("").to_string();
+        let galley =
+            painter.layout_no_wrap(format!("LOAD {short}"), FontId::proportional(11.0), ink);
+        let r = Rect::from_center_size(a, galley.size() + Vec2::new(8.0, 4.0));
+        painter.rect_filled(r, 3.0, Color32::from_black_alpha(180));
+        painter.galley(r.min + Vec2::new(4.0, 2.0), galley, ink);
+    }
     // Mouse: wheel zooms; dragging a box moves it; dragging space turns.
     if resp.hovered() {
         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -416,6 +432,34 @@ pub(super) fn show(
 }
 
 /// Bow, stern, port, starboard, up and the ramp, around the ship.
+/// An arrow into each grid that loads by its own side (not the ship's
+/// ramp): the point on its face, a point outside, and the words.
+fn load_marks(layout: &Layout) -> Vec<([f32; 3], [f32; 3], String)> {
+    let mut out = Vec::new();
+    for (i, g) in layout.grids.iter().enumerate() {
+        let Some(side) = g.load_from else {
+            continue;
+        };
+        let (x0, y0, z0) = (g.x as f32, g.y as f32, g.z as f32);
+        let (x1, y1, z1) = (x0 + g.w as f32, y0 + g.h as f32, z0 + g.l as f32);
+        let (cx, cy, cz) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0);
+        let (face, outp) = match side {
+            Side::Rear => ([cx, cy, z0], [cx, cy, z0 - 1.5]),
+            Side::Front => ([cx, cy, z1], [cx, cy, z1 + 1.5]),
+            Side::Port => ([x0, cy, cz], [x0 - 1.5, cy, cz]),
+            Side::Starboard => ([x1, cy, cz], [x1 + 1.5, cy, cz]),
+            Side::Top => ([cx, y1, cz], [cx, y1 + 1.5, cz]),
+            Side::Below => ([cx, y0, cz], [cx, y0 - 1.5, cz]),
+        };
+        out.push((
+            face,
+            outp,
+            format!("Grid {} loads from the {}", i + 1, side.label()),
+        ));
+    }
+    out
+}
+
 /// The marks drawn around the hold, in the order they are drawn.
 fn marker_names(layout: &Layout) -> Vec<&'static str> {
     let mut v = if layout.ramp == Ramp::Unknown {

@@ -4,6 +4,28 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-18 Load plan: load from any side (answers L3).** Neo's words:
+  "give an option to load from any direction, the ironclad and railen load
+  uniquely". Each grid now has a loading side: the ship's ramp by default
+  (stern gives rear, bow gives front, a side door gives that side; external
+  and unknown count from the rear as before), or one Neo picks in the Load
+  plan view ("Grid N loads from": rear, front, port, starboard, top,
+  below). The pick is kept per ship model in `cargo/loadplan.json` on this
+  PC, and that ship is planned again when it changes. The planner puts the
+  first drop-off nearest each grid's loading side and the last furthest
+  from it; from the top the bottom layer is deepest; from below the top
+  layer is deepest and the grid fills from its top face down (each box
+  against the grid's top or a full box above). **That last rule is our
+  assumption, not checked in game.** An arrow marked "LOAD Grid N" points
+  into each grid that has its own side, screen readers hear "Grid N loads
+  from the …", and the where-words say "by the loading side (…)" near it.
+  The packing still starts from the deep end (the rest of L3 was not asked
+  about). Proof: 2 unit tests (each side; top and below), 1 egui_kittest
+  test (switch grid 1 to the front, plan follows, choice kept after a
+  restart). **Not verified:** the Ironclad and Railen sides in game (Neo
+  to set them; the Ironclad has no layout of ours yet, so it needs the
+  online grids or his correction first).
+
 - **2026-12-18 Cargo load planner: travel times on the route strip**
   (agent's shape, for Neo to review). The route strip now shows, between
   each pair of stops, the time `gc-travel` learned for that leg ("→ 1 min
