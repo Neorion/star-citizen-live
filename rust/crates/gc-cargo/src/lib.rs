@@ -17,6 +17,8 @@
 //!   this PC, for contracts already on the board. A picture of the
 //!   contract's panel is kept in `data_dir/cargo/shots`.
 //! - [`CargoScreen`]: the Cargo tab.
+//! - [`contracts`]: every contract of every family, on its own tab just
+//!   after Cargo, with its own observer and saved board.
 //!
 //! The live `Game.log` adds contracts; old logs and a Resync
 //! (`Action::Replay("cargo")`) only update contracts already on the board
@@ -29,6 +31,7 @@
 
 pub mod board;
 mod card;
+pub mod contracts;
 pub mod known;
 pub mod location;
 pub mod parse;
@@ -403,6 +406,11 @@ impl CargoHandle {
     /// A copy of the board.
     pub fn board(&self) -> Board {
         self.lock().board.clone()
+    }
+
+    /// True when contract `id` is on the hauling board (not removed).
+    pub fn has_contract(&self, id: &str) -> bool {
+        self.lock().board.missions.contains_key(id)
     }
 
     /// A copy of the places learned on this PC.
@@ -893,11 +901,18 @@ impl LineObserver for CargoObserver {
 }
 
 /// Opens the board under `data_dir/cargo`, adds the `cargo` observer and
-/// the Cargo tab.
+/// the Cargo tab; then opens the contracts board under
+/// `data_dir/contracts`, adds the `contracts` observer and its tab.
 pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) -> CargoHandle {
     let h = CargoHandle::open(&data_dir.join(FOLDER));
     observers.add(h.observer());
     r.tab(CARGO_TAB_ORDER, CargoScreen::new(h.clone()));
+    let c = contracts::ContractsHandle::open(&data_dir.join(contracts::FOLDER));
+    observers.add(c.observer());
+    r.tab(
+        contracts::CONTRACTS_TAB_ORDER,
+        contracts::ContractsScreen::new(c, h.clone()),
+    );
     h
 }
 

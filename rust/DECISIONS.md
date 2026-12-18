@@ -4,6 +4,41 @@ Newest first. "Open" items wait for Neo.
 
 ## Decided
 
+- **2026-12-17 Game contracts tab: every contract type from the log.** Neo's
+  words: "shubin and cleanair contracts can go onto the general contracts.
+  work that". Built while he was away, so the shape below is the agent's
+  choice for him to review.
+  - **Name.** "Game contracts" (screen id `game-contracts`, order 58, after
+    Cargo), because the app already has a "Contracts" tab for player-posted
+    contracts. One constant (`contracts::ui::TITLE`) if Neo wants another.
+  - **Where.** A module inside `gc-cargo` (`src/contracts/`), installed by
+    `gc_cargo::install`, so the main app did not change. `gc-parse` did not
+    change: new details are read from the raw line.
+  - **What it lists.** Every contract seen live in this game launch, every
+    family, CleanAir and Shubin included; hauling ones carry "On the Cargo
+    board". Saved in `contracts/board.json` in the data folder; a new launch
+    keeps open contracts as "carried over" and drops finished ones.
+  - **Per contract.** Title, family, client, difficulty and system (the last
+    three read from names: inferred, labelled so), offered Rep and [BP]
+    (offered, never earned), objectives with their states, accepted and
+    ended times, outcome. Payout is not in the log and the empty tab says so.
+  - **Screen.** The Cargo card pieces: compact two-line cards that open to
+    the objective list, "Compact | Full" (`contracts.density`), Active and
+    "Done this session", family filter chips (`contracts.filter`), "Fix by
+    hand" (Mark done, Mark abandoned, Reopen, Remove, Restore, Undo).
+  - **Log lines checked (read-only on Neo's logs, verified by counting).**
+    Accept, New Objective, Contract Complete/Failed and Objective Withdrawn
+    carry the mission id on the same line; Objective Complete/Failed do not
+    (not used: the objective-state line gives the same thing).
+  - **Not done.** No Resync on this tab yet; the family mapping is a first
+    cut ("Hauling" and "Delivery" are separate chips).
+  - **Test fix.** Folder watching (`61929c8`) made two screenshot screen
+    tests fail now and then on a busy PC; tests of the button now run with
+    watching off unless they ask for it.
+  - Proof: 15 new unit and 6 new screen tests; `cargo test -p gc-cargo`
+    passed 3 times in a row (103 unit, 41 + 6 screen), clippy and fmt clean
+    (verified on Neo's PC). Not seen on screen.
+
 - **2026-12-17 Cargo: By location and Fly rows match the new cards (H10), and
   a survey of other contract types.** Built while Neo was away.
   - **Rows.** Amounts sit at the right with the cards' source tags ("typed

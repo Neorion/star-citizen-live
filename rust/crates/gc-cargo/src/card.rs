@@ -51,6 +51,18 @@ pub(crate) fn status_words(stage: Stage, outcome: Option<Outcome>) -> String {
 /// (Carrying), two thirds filled (Partly delivered), filled with a check
 /// (Done, completed), or a hollow circle with a cross (abandoned or failed).
 pub(crate) fn status_shape(ui: &mut Ui, stage: Stage, outcome: Option<Outcome>) -> Response {
+    let words = status_words(stage, outcome);
+    status_shape_as(ui, stage, outcome, words)
+}
+
+/// The same status shape, read out and hovered as `words` (the Contracts
+/// tab uses its own words for the same shapes).
+pub(crate) fn status_shape_as(
+    ui: &mut Ui,
+    stage: Stage,
+    outcome: Option<Outcome>,
+    words: String,
+) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
     let p = ui.painter();
     let c = rect.center();
@@ -74,7 +86,6 @@ pub(crate) fn status_shape(ui: &mut Ui, stage: Stage, outcome: Option<Outcome>) 
     } else {
         pie(p, c, r, stage_fill(stage), color);
     }
-    let words = status_words(stage, outcome);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &words));
     resp.on_hover_text(words)
 }

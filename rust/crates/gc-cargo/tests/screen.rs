@@ -51,6 +51,12 @@ fn harness_reading(
     prefs: Prefs,
     reader: Option<Arc<dyn TextReader>>,
 ) -> Harness<'static, St> {
+    // Tests of the button keep folder watching off unless they ask for it:
+    // its timed repaints can outlast the harness's step limit on a busy PC.
+    let mut prefs = prefs;
+    if prefs.str(PREF_SHOT_WATCH).is_none() {
+        prefs.set(PREF_SHOT_WATCH, serde_json::json!("off"));
+    }
     harness_screen(CargoScreen::new(h).with_reader(reader), prefs)
 }
 

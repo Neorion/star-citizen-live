@@ -167,7 +167,7 @@ rust/
   crates/gc-screen       Screen trait, Registry, Action, Cx
   crates/gc-screens-*    local, identity, social, places, fleets, files
   crates/gc-insights     deaths, shards, quiet servers     crates/gc-ledger  ledger, mining
-  crates/gc-cargo        hauling board, board by location, suggested cargo route, contract screenshot reading (Cargo tab)
+  crates/gc-cargo        hauling board, board by location, suggested cargo route, contract screenshot reading (Cargo tab); every contract type (Game contracts tab, src/contracts)
                          examples/check_logs.rs: read-only check of its rules on real logs
   crates/gc-overlay      in-game overlay    crates/gc-capture screen capture
   crates/gc-ui-kit       design tokens and widgets (ArtCraft-style)
@@ -459,7 +459,7 @@ slices of H5 are done; the rest are not started.
 | H7 | Time one live update | Not measured: how long from a drop-off in game to the stop ticking over on the board. From the code, about a second (file-change notice, 0.7 s fallback poll); the game's own write delay is unknown | S |
 
 | H8 | **Built 2026-12-17.** Name a place by hand (agent's proposal, Neo's yes 2026-12-17) | Built: "Name this place" in By location, "named by you", undoable (DECISIONS). Original note: An "Unnamed stop" keeps its label until a delivery line names it. Let Neo type the name once ("named by you"); it would be kept in `cargo/places.json` like the learned ones, and a log name would replace it | S |
-| H10 | **Built 2026-12-17.** Compact cards and colour with meaning (Neo's request and approval 2026-12-17) | Built: two-line Plan cards by default, "Compact \| Full" remembered, Done as one-line rows, colour only on status shape, column title and stop meter (DECISIONS). By location and Fly rows follow the same look (2026-12-17). Not yet: a general Contracts tab reusing the card (what the log holds per contract type was surveyed 2026-12-17, see DECISIONS); whether CleanAir and Shubin delivery contracts belong on the Cargo board (Neo's call) | M |
+| H10 | **Built 2026-12-17.** Compact cards and colour with meaning (Neo's request and approval 2026-12-17) | Built: two-line Plan cards by default, "Compact \| Full" remembered, Done as one-line rows, colour only on status shape, column title and stop meter (DECISIONS). By location and Fly rows follow the same look (2026-12-17). The general tab is built as "Game contracts" (2026-12-17), with CleanAir and Shubin contracts there, not on the Cargo board (Neo's choice). Not yet: Resync on that tab; a review of its family chips with Neo | M |
 | H9 | **Built 2026-12-17.** Typed-in SCU in the Fly view and route (agent's proposal, Neo's yes 2026-12-17) | Built, with a fix so "tracked in game" also marks stops that have no amount (DECISIONS). Original note: The hold bar, "SCU to move" and the suggested route count log amounts only | S |
 
 Suggested order: H1 to H4, H8 to H10 and two slices of H5 are done.

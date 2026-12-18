@@ -399,7 +399,7 @@ pub struct Board {
 /// Older files load with defaults (a Resync fills in the positions).
 pub const BOARD_VERSION: u32 = 7;
 
-fn later(a: &mut Option<String>, t: Option<&str>) {
+pub(crate) fn later(a: &mut Option<String>, t: Option<&str>) {
     if let Some(t) = t {
         if a.as_deref().is_none_or(|x| x < t) {
             *a = Some(t.to_string());
