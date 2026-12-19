@@ -393,7 +393,9 @@ pub fn classify_cause(inc: &Incident, player: Option<&str>) -> &'static str {
     }
     if let Some(vd) = &inc.vehicle_destroyed {
         let causer = vd.v.causer.as_deref();
-        if !is_unknown_name(causer) && causer != player {
+        // The current line says why; only `Combat` means someone destroyed it.
+        let combat = vd.v.reason.as_deref().is_none_or(|r| r == "Combat");
+        if combat && !is_unknown_name(causer) && causer != player {
             return "vehicle_destroyed_combat";
         }
     }

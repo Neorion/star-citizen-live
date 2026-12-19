@@ -780,6 +780,18 @@ mod tests {
     }
 
     #[test]
+    fn the_current_vehicle_destroyed_line_is_a_ship_loss() {
+        // Shape of a real 4.10 line; placeholder ids and names.
+        let raw = "<2026-11-13T04:22:29.395Z> [Notice] <Vehicle Destroyed> Vehicle 'RSI_Aurora_Mk2_900000000101' [900000000101] class 'RSI_Aurora_Mk2' (owner player [900000000001], driver [0]) destroyed: reason [Combat] level [0] -> [2] flags [4066] killer 'TestRaider' [900000000002] authority [0] [Team_CGP4][Vehicle]";
+        let mut m = Monitor::new(None);
+        m.handle(&gc_parse::parse_line_current(raw).unwrap());
+        let v = m.vehicles.iter().next().expect("one ship loss");
+        assert_eq!(v["cause"], "Combat");
+        assert_eq!(v["attacker"], "TestRaider");
+        assert_eq!(m.flagged.len(), 1);
+    }
+
+    #[test]
     fn recent_and_flagged_are_capped() {
         let mut m = Monitor::new(None);
         for i in 0..(RECENT_CAP + 10) {

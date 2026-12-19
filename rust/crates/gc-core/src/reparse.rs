@@ -118,7 +118,7 @@ pub fn run(sh: Arc<crate::Shared>, files: Vec<(PathBuf, LogRole)>) {
             for line in reader {
                 let Ok(line) = line else { break };
                 lines += 1;
-                let Some(ev) = gc_parse::parse_line(&line.text) else {
+                let Some(ev) = gc_parse::parse_line_current(&line.text) else {
                     continue;
                 };
                 if ev.kind == kinds::LOG_RAW || ev.kind == kinds::LOG_NOTICE {

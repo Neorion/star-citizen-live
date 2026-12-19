@@ -33,6 +33,11 @@ const SAME_DEATH_WINDOW_MS: i64 = 15 * 1000;
 /// A confirmed death waits this long (log time) for its respawn sequence.
 const CONFIRMED_LINGER_MS: i64 = 10 * 60 * 1000;
 const CONTROL_RELEASE_WINDOW_MS: i64 = 5 * 1000;
+/// A `<Vehicle Destroyed>` line for a ship I own, seen while idle, belongs
+/// to a death that opens this soon after it. In Neo's 4.10 logs the corpse
+/// line came 2 to 30 s after the ship loss (16 of 41 losses; the others were
+/// ship losses without a death).
+const SHIP_LOSS_WINDOW_MS: i64 = 60 * 1000;
 pub const MAX_EVIDENCE: usize = 400;
 pub const MAX_ITEMS: usize = 600;
 /// Without a clock on the trigger / confirmation, close after this many lines.
@@ -142,6 +147,8 @@ pub struct DeathDetector {
     incident: Option<Live>,
     context: Vec<ContextEntry>,
     idle_incap: Option<Stamp>,
+    /// My ship destroyed (current line) while no incident was open.
+    idle_ship_loss: Option<(Stamp, VehicleDestroyedAt)>,
     passenger_collision: Option<CollisionAt>,
     last_control_release: Option<Release>,
     last_ms: Option<i64>,
@@ -158,6 +165,7 @@ impl DeathDetector {
             incident: None,
             context: Vec::new(),
             idle_incap: None,
+            idle_ship_loss: None,
             passenger_collision: None,
             last_control_release: None,
             last_ms: None,
@@ -257,6 +265,17 @@ impl DeathDetector {
             ..Live::default()
         });
         self.evidence(line, sig);
+        // A ship of mine lost just before: part of this death.
+        let trig = self.sig_ms(sig);
+        if let Some((stamp, vd)) = self.idle_ship_loss.take() {
+            if le(trig, stamp.ms, SHIP_LOSS_WINDOW_MS)
+                && stamp.ms.zip(trig).is_some_and(|(a, b)| a <= b)
+            {
+                if let Some(l) = self.incident.as_mut() {
+                    l.inc.vehicle_destroyed = Some(vd);
+                }
+            }
+        }
         events.push(DeathEvent {
             kind: EventKind::Opened,
             report: self.report(),
@@ -323,6 +342,7 @@ impl DeathDetector {
         self.build = None;
         self.started_on = None;
         self.context.clear();
+        self.idle_ship_loss = None;
     }
 
     fn try_respawn(&mut self, events: &mut Vec<DeathEvent>) {
@@ -616,6 +636,44 @@ impl DeathDetector {
                     self.confirm(line, sig);
                 }
                 self.announce(events);
+            }
+            Kind::VehicleDestruction(v) if v.current => {
+                // `<Vehicle Destroyed>` (verified on 4.10): no driver name and
+                // driver [0] on almost every line, so "mine" is the owner id.
+                // A ship can be lost without its owner dying (parked, or left
+                // behind), so this never opens an incident: it joins an open
+                // one, or one that opens within SHIP_LOSS_WINDOW_MS.
+                if self.is_me(v.owner_id.as_deref(), None) != Some(true)
+                    || !matches!(
+                        v.to_level.partial_cmp(&2.0),
+                        Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
+                    )
+                {
+                    return;
+                }
+                let at = VehicleDestroyedAt {
+                    at: sig.ts.clone(),
+                    line,
+                    v: (**v).clone(),
+                };
+                let open = self.incident.as_ref().is_some_and(|l| {
+                    l.inc.status == IncidentStatus::Open && l.inc.vehicle_destroyed.is_none()
+                });
+                if open {
+                    self.evidence(line, sig);
+                    if let Some(l) = self.incident.as_mut() {
+                        l.inc.vehicle_destroyed = Some(at);
+                    }
+                } else {
+                    self.idle_ship_loss = Some((
+                        Stamp {
+                            at: sig.ts.clone(),
+                            line,
+                            ms,
+                        },
+                        at,
+                    ));
+                }
             }
             Kind::VehicleDestruction(v) => {
                 // <= 4.3.0 only. Hard-death level (>= 2) of a vehicle I drove.

@@ -1268,3 +1268,74 @@ fn the_fixture_itself_carries_no_real_identifiers() {
         assert_eq!(ip.as_str(), "203.0.113.10");
     }
 }
+
+/// `<Vehicle Destroyed>` (the current line, verified on 4.10): shape from
+/// real lines, placeholder ids and names.
+fn ship_lost(ts: &str, reason: &str, killer: &str) -> String {
+    format!("<{ts}> [Notice] <Vehicle Destroyed> Vehicle 'RSI_Aurora_Mk2_900000000301' [900000000301] class 'RSI_Aurora_Mk2' (owner player [{GEID}], driver [0]) destroyed: reason [{reason}] level [0] -> [2] flags [4066] killer '{killer}' [900000000302] authority [0] [Team_CGP4][Vehicle]")
+}
+
+fn login_and(lines: &[String]) -> Vec<String> {
+    let all = self::lines();
+    let mut v = vec![all[6].clone()];
+    v.extend(lines.iter().cloned());
+    v
+}
+
+#[test]
+fn the_current_vehicle_destroyed_line_is_a_vehicle_destruction_signal() {
+    let s = match_signal(
+        &ship_lost("2026-11-13T04:22:29.395Z", "Combat", "TestRaider"),
+        None,
+    )
+    .unwrap();
+    let Kind::VehicleDestruction(v) = s.kind else {
+        panic!()
+    };
+    assert!(v.current);
+    assert_eq!(v.owner_id.as_deref(), Some(GEID));
+    assert_eq!(v.reason.as_deref(), Some("Combat"));
+    assert_eq!(v.causer.as_deref(), Some("TestRaider"));
+    assert_eq!(v.zone, None);
+    assert_eq!(v.to_level, 2.0);
+}
+
+#[test]
+fn my_ship_lost_without_a_death_opens_no_incident() {
+    let l = login_and(&[ship_lost(
+        "2026-09-28T00:52:20.000Z",
+        "Combat",
+        "TestRaider",
+    )]);
+    assert!(run(&l).is_empty());
+}
+
+#[test]
+fn my_ship_lost_just_before_my_corpse_joins_that_death() {
+    let all = lines();
+    let corpse = all[197].clone();
+    let l = login_and(&[
+        ship_lost("2026-09-28T00:52:20.000Z", "Combat", "TestRaider"),
+        corpse.clone(),
+    ]);
+    let ev = run(&l);
+    let r = closed(&ev);
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].cause, "vehicle_destroyed_combat");
+    // Self-destruct names the ship as killer: not combat.
+    let l = login_and(&[
+        ship_lost(
+            "2026-09-28T00:52:20.000Z",
+            "SelfDestruct",
+            "RSI_Aurora_Mk2_900000000301",
+        ),
+        corpse.clone(),
+    ]);
+    assert_ne!(closed(&run(&l))[0].cause, "vehicle_destroyed_combat");
+    // Too long before the corpse: not part of it.
+    let l = login_and(&[
+        ship_lost("2026-09-28T00:40:00.000Z", "Combat", "TestRaider"),
+        corpse,
+    ]);
+    assert_ne!(closed(&run(&l))[0].cause, "vehicle_destroyed_combat");
+}

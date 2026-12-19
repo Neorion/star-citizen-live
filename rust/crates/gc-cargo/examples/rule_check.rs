@@ -296,17 +296,27 @@ fn main() {
         print_counts("gc-parse rules (matched lines)", &g.rules);
         let silent: Vec<&str> = all_rules
             .iter()
-            .filter(|r| !g.rules.keys().any(|k| k == *r || k.starts_with(&format!("{r} ("))))
+            .filter(|r| {
+                !g.rules
+                    .keys()
+                    .any(|k| k == *r || k.starts_with(&format!("{r} (")))
+            })
             .map(String::as_str)
             .collect();
         println!("  gc-parse rules with no match: {}", silent.join(", "));
-        print_counts("gc_parse::current readings (lines the JS parser does not read)", &g.current);
+        print_counts(
+            "gc_parse::current readings (lines the JS parser does not read)",
+            &g.current,
+        );
         print_counts("gc-cargo hauling patterns", &g.cargo);
         print_counts("gc-travel quantum patterns", &g.travel);
         print_counts("watched markers (lines containing)", &g.watch);
         let mut top: Vec<(&String, &u64)> = g.unread.iter().collect();
         top.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-        println!("  tags no gc-parse rule reads: {} distinct; top 40:", top.len());
+        println!(
+            "  tags no gc-parse rule reads: {} distinct; top 40:",
+            top.len()
+        );
         for (t, n) in top.iter().take(40) {
             println!("    {n:>8}  <{t}>");
         }
@@ -315,7 +325,10 @@ fn main() {
             .filter(|(t, _)| tag_groups.get(t.as_str()).is_some_and(|s| s.len() == 1))
             .copied()
             .collect();
-        println!("  of those, seen in no other group: {}; top 40:", only.len());
+        println!(
+            "  of those, seen in no other group: {}; top 40:",
+            only.len()
+        );
         for (t, n) in only.iter().take(40) {
             println!("    {n:>8}  <{t}>");
         }

@@ -476,7 +476,7 @@ impl Worker {
                 }
                 Some(Ok(l)) => {
                     last_end = Some(l.end_offset);
-                    if let Some(p) = gc_parse::parse_line(&l.text) {
+                    if let Some(p) = gc_parse::parse_line_current(&l.text) {
                         lines.push(p);
                     }
                 }
@@ -1220,7 +1220,7 @@ pub(crate) fn replay(sh: &crate::Shared, obs: &crate::observe::Found) {
             let next = reader.next();
             let end = !matches!(next, Some(Ok(_)));
             if let Some(Ok(l)) = next {
-                if let Some(p) = gc_parse::parse_line(&l.text) {
+                if let Some(p) = gc_parse::parse_line_current(&l.text) {
                     lines.push(p);
                 }
             }

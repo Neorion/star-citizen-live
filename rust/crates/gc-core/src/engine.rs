@@ -95,7 +95,7 @@ pub fn run(sh: Arc<Shared>, worker_tx: Sender<WorkerMsg>) {
             for ev in events.drain(..) {
                 match ev {
                     TailEvent::Line(l) => {
-                        if let Some(p) = gc_parse::parse_line(&l.text) {
+                        if let Some(p) = gc_parse::parse_line_current(&l.text) {
                             parsed.push(p);
                         }
                     }
@@ -176,7 +176,7 @@ fn seed(sh: &Shared, path: &Path) -> Option<u64> {
             skip_first = false;
             continue;
         }
-        if let Some(p) = gc_parse::parse_line(&line.text) {
+        if let Some(p) = gc_parse::parse_line_current(&line.text) {
             chunk.push(p);
         }
         if chunk.len() >= SEED_CHUNK {

@@ -141,7 +141,8 @@ pub enum Kind {
     },
     /// `<Actor Death>` (SC <= 4.3.0).
     ActorDeath(Box<KillFields>),
-    /// `<Vehicle Destruction>` (SC <= 4.3.0).
+    /// `<Vehicle Destruction>` (SC <= 4.3.0), or `<Vehicle Destroyed>`
+    /// (SC 4.x and later, verified on 4.10 only; `current` is true).
     VehicleDestruction(Box<VehicleDestroyedFields>),
 }
 
@@ -168,6 +169,12 @@ pub struct VehicleDestroyedFields {
     pub causer: Option<String>,
     pub causer_id: Option<String>,
     pub damage_type: Option<String>,
+    /// `<Vehicle Destroyed>` only: owner's player id (GEID), the reason
+    /// (`Combat`, `Collision`, `SelfDestruct`, ...). No zone, no driver name.
+    pub owner_id: Option<String>,
+    pub reason: Option<String>,
+    /// The current `<Vehicle Destroyed>` line rather than the old one.
+    pub current: bool,
 }
 
 impl Kind {
@@ -482,12 +489,19 @@ pub fn match_signal(line: &str, parsed: Option<&ParsedLine>) -> Option<Signal> {
             });
         }
     }
-    if line.contains("<Actor Death>") || line.contains("<Vehicle Destruction>") {
+    if line.contains("<Actor Death>")
+        || line.contains("<Vehicle Destruction>")
+        || line.contains("<Vehicle Destroyed>")
+    {
         let own;
         let ev = match parsed {
-            Some(p) => p,
+            Some(p) if p.kind != kinds::LOG_NOTICE => p,
+            Some(p) => {
+                own = gc_parse::current::read(p)?;
+                &own
+            }
             None => {
-                own = gc_parse::parse_line(line)?;
+                own = gc_parse::parse_line_current(line)?;
                 &own
             }
         };
@@ -525,6 +539,9 @@ pub fn match_signal(line: &str, parsed: Option<&ParsedLine>) -> Option<Signal> {
                     causer: f("attacker"),
                     causer_id: f("attackerId"),
                     damage_type: f("damageType"),
+                    owner_id: f("ownerId"),
+                    reason: f("reason"),
+                    current: ev.tag.as_deref() == Some("Vehicle Destroyed"),
                 })),
             });
         }

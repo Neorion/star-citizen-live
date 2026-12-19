@@ -2278,3 +2278,42 @@ Newest first. "Open" items wait for Neo.
   - Changed, a fix: kittest now fails a test on a character no font can draw. Four were drawn as empty boxes before (inferred: the font set is the same as in 0.36): `₿` in contract pills, `▸` in a settings question, `✕` on Home filter chips and `⤺` in the feed's mission counts. Inter and Hack are now the last fallbacks in every family (only glyphs that drew nothing change), and `✕` became `×` and `⤺` became `↩`, which the bundled fonts have. Verified by gc-ui-kit `screen_symbols_have_a_glyph_in_every_family` (failed first) and the screen tests that panicked.
   - Not changed: the unmaintained `zvariant`, `zvariant_derive` and `zbus_names` (RUSTSEC-2026-0370 to 0372) stay. `cargo tree -i zvariant` before and after: zvariant 5.15.1 via accesskit_unix (0.21.1 before, 0.24.1 after, the newest) and zbus 5.19. Leaving it needs an accesskit_unix release on zbus 6.
   - Overlay, idle and tests: the debug app under a virtual X display (Xvfb, Mesa software GL) opened the main window and the overlay as a second native window, logged no warning, and used 0 to 1 CPU ticks (of 100 per second) over 20 idle seconds (verified, run by hand, not a test). The perf harness was not run: its measurement mode opens no window, so egui is not in its path. One full run hit a race in gc-app `every_app_tab_names_its_controls` (a tab's background read woke the harness after `run`'s four steps; passed 6 of 6 reruns); the test now retries `run_ok` a few times. 919 tests pass (verified, Linux), plus the four `--features snapshots` picture tests.
+
+## Star Citizen 5.0, round U1 (2026-12-18): Game.log re-check
+
+- Where new line readings live (2026-12-18): `gc_parse::current`, not the
+  rule table in `gc_parse::parse_line`. The table is the port of the JS
+  parser: the golden files and the upstream sync's `golden_dump`
+  comparison check it, and a rule the JS lacks would show as a false
+  difference on the next sync. `current::read` runs only on a line the
+  port left as `log:notice`; `gc_parse::parse_line_current` (port, then
+  `current`) is what gc-core's engine, worker and reparse call, so every
+  observer sees the new kinds. `gc_parse::rules()` (the `/rules` route)
+  and the golden output are unchanged (verified by gc-parse
+  `the_port_itself_is_unchanged` and the golden test). Same reasoning as
+  `gc_parse::stability` in round 5. Each reading carries `verifiedOn`.
+- Ship destroyed (2026-12-18): `<Vehicle Destroyed>` is read as
+  `vehicle:destroy` with the old rule's field names (`vehicle`, `cause`,
+  `attacker`, `fromLevel`, `toLevel`, `damageType`) plus `vehicleClass`,
+  `ownerId`, `driverId`, `reason`, `killer`. Verified on 4.10: all 1,300
+  lines in Neo's 4.10.0 logs (builds 13165946 and 13220821) match; none in
+  his 5.0 logs yet, so unverified on 5.0. The line has no zone, no
+  position and no owner or driver name, and `driver` is `[0]` on all but
+  one line, so "my ship" means the owner id equals my GEID. The old
+  `<Vehicle Destruction>` rule stays for old logs.
+  - Where it feeds: the monitor's vehicle list and the live feed ("X
+    destroyed (Combat) by Y"), the flagged list, and Deaths. The Ledger
+    never read ship losses (it is a money ledger), so nothing changes
+    there. The planned last-ship-location item has no consumer yet.
+  - Zone and position: the feed never showed them; Deaths used the zone
+    only as a fallback for the place in the headline, so a death whose
+    only place source is this line reads "an unknown location". Position
+    was never used outside the parser.
+  - Deaths: in Neo's 4.10 logs 41 of his own ships were destroyed; 16 came
+    2 to 30 s before his corpse line, 25 with no death (parked or left
+    ships, inferred). So the current line never opens a death incident: it
+    joins an open one, or one that opens within 60 s after it. Its
+    `reason` decides the cause: only `Combat` with a named killer is
+    "Ship destroyed"; `SelfDestruct` names the ship itself as killer and
+    is not combat. Tests: gc-insights `my_ship_lost_*`, gc-core
+    `the_current_vehicle_destroyed_line_is_a_ship_loss`.
