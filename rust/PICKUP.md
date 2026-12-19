@@ -718,8 +718,13 @@ track. Account-sync rows and the `FabricAccountVault` import stay in
 Neo's words (2026-12-19): "Star citizen was just updated. ... have them plan
 updates to feature and re-review the telemetry options. I need the API/SDK
 documentation understood for feature development and possible rework".
-Plan only; nothing below is built. A reference Doc on the update is being
-written in another thread; fold it in when it arrives.
+Plan only; nothing below is built. Folded in 2026-12-19: the reference Doc
+"Star Citizen update: data sources and app impact"
+(https://claude.ai/artifact/N5RJqbzkvKenM9bZVpV1AH, written by another
+session from the RSI patch notes and community trackers). Neo's answers the
+same day: "yes" to starting the U1 log check, and "Yes, plan on the SDK"
+(plan the telemetry rounds on CIG's SDK; this is **not** acceptance of the
+Developer Terms, so still no SDK code).
 
 ### What changed (sources read 2026-12-19)
 
@@ -742,6 +747,15 @@ written in another thread; fold it in when it arrives.
   [RSI support article](https://support.robertsspaceindustries.com/hc/en-us/articles/45890973872663-StarDeck-Using-Stream-Deck-With-Star-Citizen)).
   This settles most open questions in "Game telemetry candidates" above
   (verified by reading the SDK's docs and `.proto` files).
+- **New ships and cargo** (reference Doc, from the RSI patch notes): Origin
+  M60, MISC Raptor, MISC Pelican (2 SCU, Standard Cargo Unit, bed), Greycat
+  MFC, Anvil HM6 Auxilia; RSI Galaxy and Anvil Liberator cargo layouts
+  corrected; MPUV modules and cargo pods sold in shops; freight elevators
+  can take several hauling deliveries at once (so one turn-in may complete
+  several contracts, inferred).
+- **Outside data lags:** the Star Citizen Wiki API and UEX (commodity data)
+  still show 4.10.3 on 2026-12-19, so the built-in ship fallback matters.
+  The Wiki API forbids commercial use; UEX allows any use.
 - **There is still no official API (application programming interface) for
   Game.log.** The SDK covers the telemetry feed only.
 
@@ -833,20 +847,74 @@ fixtures by another open project (sc-feeder-client; third-party sample,
 | `quantum:select`, `quantum:route`, `quantum:arrive` | Match | None; confirm on Neo's log |
 | `inventory:attachment`, `mission:objective`, `vehicle:list:result`, `player:incap`, `hud:notification` | Match | None; confirm |
 | `vehicle:destroy` (`<Vehicle Destruction>`, with zone and position) | **No match.** Samples from Nov 2026 use `<Vehicle Destroyed> Vehicle '…' [id] class '…' (owner player [id], driver [id]) destroyed: reason [Collision] level [0] -> [2] … killer '…'`: no zone, no position | Add a rule for the new line; ship losses feed Deaths, Ledger and the ship location item. The code already marks the old line "SC <= 4.3.0" |
-| `kill` (`<Actor Death>`, also "SC <= 4.3.0" in the code) | No sample | Check Neo's log for the current death line before changing |
+| `kill` (`<Actor Death>`, also "SC <= 4.3.0" in the code) | No sample; trackers say kill lines are largely gone since the 2026 builds and deaths are logged only in some cases (reference Doc, inferred) | Check Neo's log for the current death line before changing |
 | `<RequestLocationInventory>` (readable place, e.g. a sector with its name in brackets) | Present; read by shard capture only | Use it for "where am I" and last ship location (log-based, labelled inferred) |
 | Monitored space enter / exit, medical bed, hangar queue, ship delivered (`SetVehicleSpawningInformations`) | Present; not parsed | Candidates for Places, Fleets and the ship location item |
 | Build id | 8-digit builds (`ptu-sc-alpha-500-13248297-…`) | Check `BackupNameAttachment Build(…)` still appears; shard capture keys on it |
 | Cargo and contract lines (`gc-cargo`, `gc-travel`) | Not in the samples | Contract boards and guild contracts are new in 5.0: re-run `gc-cargo/examples/check_logs.rs` on a 5.0 log |
+| `player:login` (`<Legacy login response>`), also used by Deaths and shard capture to tell which lines are yours | Not in the 5.0 login sample; community trackers say the handle now comes from `<CLoginSession>` (reference Doc, inferred) | Check Neo's log; if gone, add the new line everywhere the handle is read (`gc-parse`, `gc-insights` deaths and shards, `gc-core` monitor) |
 | Everything else (`session:*`, `social:*`, `grpc:*`, `comms:connection`, inventory flow, stability disconnects) | No sample | Confirm on Neo's log |
 
 ### Proposed rounds (each needs Neo's go)
 
 | Round | Work | Needs |
 |---|---|---|
-| **U1. 5.0 log check** | Neo plays one 5.0 session and gives the agent that session's Game.log (stays on his PC or the project folder, never committed). A new read-only tool counts, per rule, matched lines and lists unmatched line tags, so new or changed lines show up. Fix rules found broken (`vehicle:destroy` first), add `<RequestLocationInventory>` and monitored space, add Nyx I places (sectors, guild halls) to the location catalog, add 5.0 ships to the ship tables. Fixtures use placeholders only | Neo's 5.0 Game.log |
+| **U1. 5.0 log check** | Neo plays one 5.0 session and gives the agent that session's Game.log (stays on his PC or the project folder, never committed). A new read-only tool counts, per rule, matched lines and lists unmatched line tags, so new or changed lines show up. Fix rules found broken (`vehicle:destroy` first), add `<RequestLocationInventory>` and monitored space, add Nyx I places (sectors, hubs, guild halls) to the location catalog, add the 5.0 ships, pods and MPUV modules to the ship and cargo-grid tables, re-check the Galaxy and Liberator grids, and check whether freight-elevator turn-ins batch in the cargo board. Fixtures use placeholders only | Neo's 5.0 Game.log |
+| **U0. Feed check on LIVE** | Neo turns on Game Telemetry once on 5.0 LIVE and runs CIG's own Telemetry Viewer as a player, to confirm frames arrive and at what rate (CIG's guide says about 20 a second, its API page about 30; 5.0 PTU builds served none). No code; a player using a finished tool needs no developer sign-up (licence section 4) | Neo, about 10 minutes |
 | **U2. Telemetry reader (T0)** | New crate on the SDK (option A), read-only, off until the player turns it on and pastes the passphrase; clear "off", "no passphrase", "wrong passphrase", "game not running" states; frames dropped, not queued, when busy; recorded frames for tests via the SDK's mock server; nothing leaves the PC | Neo's yes to the licence; Eric's view on the free-only clause |
 | **U3. Features on the feed** | T3 last ship location (place names when you leave the seat, "reported by the game"), T5 session health in Stability (server frame rate, ping, packet loss, shard name), T8 cargo "you are here" and tracked contract, T4 tracked contract on the overlay; then T1, T2, T6 | U2, and Neo picking the order |
+
+### U2 and U3 in detail (planned on the SDK, Neo 2026-12-19)
+
+Nothing here starts before Neo accepts the Developer Terms himself.
+
+**U2, the reader (new crate `gc-telemetry`):**
+
+1. Depend on the SDK's `sc-telemetry-client` and `sc-telemetry-proto`,
+   pinned to one git commit that matches the game version
+   (`SDK_VERSION.md`). Not vendored or changed, so updates are a pin bump.
+   tonic and prost 0.14 join the workspace; `gc-server` already uses tokio.
+2. CI gets `protoc` (a SHA-pinned setup step) and a check that the pinned
+   SDK's game version matches the version named in `PICKUP.md`.
+3. The installer and the About screen carry the SDK `LICENSE` and `NOTICE`
+   (required with every copy), the "independent, not endorsed by RSI or
+   CIG" line, and the pre-install explanation section 4 asks for: what the
+   feature reads, its limits, how data is used, and a support and privacy
+   contact (**Neo to name the contact**).
+4. Settings > Game telemetry: off by default; a switch, a passphrase box,
+   and a status line ("off", "game not running", "no passphrase", "wrong
+   passphrase", "connected, N frames a second", "schema newer than this
+   app"). The passphrase goes in the operating system's keychain, is never
+   logged, never in SQLite, never in a crash report.
+5. Read-only by construction: the crate exposes no way to call
+   `TriggerGameAction` or `ListTriggerableActions`. A test fails the build
+   if either name appears outside the SDK.
+6. One latest-frame cell for the screens (frames dropped, not queued, when
+   the app is busy); only derived moments go to SQLite (left the pilot seat
+   at a place, quantum arrival, contract change, session health samples
+   once a minute), never raw frames, never the aUEC balance unless the
+   Ledger item is switched on.
+7. Local only: no `gc-server` route, Fabric message, overlay group view,
+   voice payload or browser-dashboard field carries telemetry. A test walks
+   the server routes and the Fabric message types and fails if a telemetry
+   field appears.
+8. Tests use the SDK's mock server and recorded frames with placeholder
+   names; the speed test gains a "telemetry on" run (target: idle CPU stays
+   under 0.1 %).
+
+**U3, features (Neo picks the order):**
+
+| # | Feature | Feed fields | Log fallback (labelled "from the log") |
+|---|---|---|---|
+| T3 | Last ship location | Vehicle name and class when the `ACTOR_LEAVE_SEAT` event fires, actor location hierarchy, jurisdiction, shard name | `vehicle:control`, `<RequestLocationInventory>`, stow and destroyed lines |
+| T5 | Session health in Stability | Debug info: server frame rate and hitches, ping, packet loss, client frame rate, shard name | Disconnect causes only |
+| T8 | Cargo "you are here" | Location hierarchy matched to stop names; tracked contract objective and end time; quantum distance left | Log-based progress |
+| T4 | Tracked contract on the overlay | Tracked contract title, objective, done of total, end time | Missions history |
+| Travel | Cleaner learned quantum times | Quantum state, destination, ETA, distance left | Pairing select and arrive lines (`gc-travel`) |
+| T1, T2, T6, T7 | Ship panel, alerts, balance check, death confirmation | As in "Game telemetry candidates" | — |
+
+Alerts (T2) only show or sound; they never press anything in the game
+(licence section 4).
 
 The "Last ship location" backlog item should wait for U1 and U3: the
 log-only version would lose its zone and position source (see
@@ -882,7 +950,10 @@ taken on 2026-12-03: yes.)
 
 8. **Star Citizen SDK licence** (2026-12-19): yes or no to building on
    CIG's telemetry SDK under its Developer Terms (free-only, data stays on
-   the player's PC, 18+ developer). See "Star Citizen 5.0 plan".
+   the player's PC, 18+ developer). Neo said "Yes, plan on the SDK"
+   (planning only); accepting the terms, Eric's view on the free-only
+   clause, and a support and privacy contact are still open. See "Star
+   Citizen 5.0 plan".
 
 ## Known gaps and next steps
 
