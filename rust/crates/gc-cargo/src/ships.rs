@@ -102,15 +102,37 @@ pub const BUILT_IN: &[(&str, &str, u32)] = &[
     ("CRUS_Starlifter_C2", "C2 Hercules", 696),
 ];
 
+/// Ships new in Star Citizen 5.0 (RSI patch notes, via the 5.0 reference
+/// Doc, 2026-12-18): class name, name, hold SCU when a source gives one.
+/// The ship wiki API still showed 4.10.3 on 2026-12-18, so only the
+/// Pelican's 2 SCU bed is sourced; the rest are `None` (unknown, not
+/// guessed) and get no built-in size. The class names are inferred from
+/// CIG's maker-code naming and were not in any of Neo's logs yet: check
+/// them against the first log line that names one. Not offered in the
+/// picker until the log names one.
+pub const NEW_IN_5_0: &[(&str, &str, Option<u32>)] = &[
+    ("ORIG_M60", "M60", None),
+    ("MISC_Raptor", "Raptor", None),
+    ("MISC_Pelican", "Pelican", Some(2)),
+    ("GRIN_MFC", "MFC", None),
+    ("ANVL_HM6_Auxilia", "HM6 Auxilia", None),
+];
+
 /// A built-in entry as a spec with no grids.
 pub fn built_in(model: &str) -> Option<Spec> {
     BUILT_IN
         .iter()
+        .copied()
+        .chain(
+            NEW_IN_5_0
+                .iter()
+                .filter_map(|&(m, n, s)| s.map(|s| (m, n, s))),
+        )
         .find(|(m, _, _)| *m == model)
         .map(|(m, n, s)| Spec {
-            model: (*m).into(),
-            name: (*n).into(),
-            scu: *s,
+            model: m.into(),
+            name: n.into(),
+            scu: s,
             grids: Vec::new(),
             fetched_ms: None,
         })
@@ -123,6 +145,9 @@ pub fn display_name(model: &str, saved: Option<&Spec>) -> String {
         return s.name.clone();
     }
     if let Some((_, n, _)) = BUILT_IN.iter().find(|(m, _, _)| *m == model) {
+        return (*n).into();
+    }
+    if let Some((_, n, _)) = NEW_IN_5_0.iter().find(|(m, _, _)| *m == model) {
         return (*n).into();
     }
     let mut parts = model.split('_');
@@ -440,6 +465,15 @@ mod tests {
         });
         assert_eq!(f.current(3), Some(("RSI_Hermes".into(), ShipFrom::Crew)));
         assert_eq!(f.current(4).unwrap().1, ShipFrom::LogEarlier);
+    }
+
+    #[test]
+    fn new_5_0_ships_have_only_sourced_sizes() {
+        assert_eq!(built_in("MISC_Pelican").map(|s| s.scu), Some(2));
+        for m in ["ORIG_M60", "MISC_Raptor", "GRIN_MFC", "ANVL_HM6_Auxilia"] {
+            assert!(built_in(m).is_none(), "{m} has no sourced size");
+        }
+        assert_eq!(display_name("ANVL_HM6_Auxilia", None), "HM6 Auxilia");
     }
 
     #[test]
