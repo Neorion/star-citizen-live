@@ -146,6 +146,37 @@ As the log records pickups and deliveries: the Fly view's next stop says what to
 unload and where ("the blue block by the ramp"), Plan cards say where each
 contract's cargo sits ("Grid 1, rear left"), delivered blocks clear.
 
+## 5.0 freight elevator candidates (U1, 2026-12-18; not wired)
+
+Read only on Neo's logs: 10 logs on 5.0 (builds 13119881 and 13468618) and
+150 on 4.10.0. Counts are lines (verified); what a line means is inferred
+from its text and team tags. Neo had run no 5.0 contract yet, so none of
+this is wired into the Cargo board.
+
+| Line | Shape (placeholders) | 4.10 | 5.0 | What it is |
+|---|---|---|---|---|
+| `<CSCLoadingPlatformManager::OnLoadingPlatformStateChanged>` | `Loading Platform Manager [LoadingPlatformManager_FreightElevator_<hangar>_<place>] Platform state changed to <state>` | 11,812 freight-elevator state changes | 294 | **The freight elevator itself** (team tag `[Cargo]`). States seen: OpenIdle, ClosedIdle, LoweringPlatform, RaisingPlatform, OpeningFrontGate, ClosingFrontGate (both); OpeningLoadingGate, ClosingLoadingGate, ObstructedAtFrontGateClose (4.10 only so far). Names the hangar size and place (`..._HangarXL_Nyx`), not the player or the cargo |
+| `<Player entered carriage>` / `<Player exited carriage>` | `[TRANSPORT] Player <name>[<id>] entered this carriage, which is NOT authoritative` | 251 / 250 | 5 / 5 | Trams, lifts and elevator cars (`[TRANSPORT]`). Not new in 5.0, and it names other players too, so never store the name |
+| `<Claim request sent>` / `<RmTokenResponseClaim>` | `Sending claim request [<id>] to server for entitlement [urn:sc:…]` / `Received claim response [<id>] from server, result: Success` | 0 / 0 | 4 / 4 | **Ship insurance claim** (`[Insurance][Entitlement][ASOP]`), not cargo. A candidate for Fleets and the last-ship-location item |
+| `<Deliver request sent>` / `<RmTokenResponseDeliver>` | `Sending deliver request [<id>] to server for entitlement [urn:sc:…]` / `Received deliver response [<id>] …` | 0 / 0 | 2 / 2 | **Ship delivered to a hangar** from the ship terminal (ASOP), not cargo. Same use as above |
+| `<CWarehouseManager::PlayerExitedLocation>` | `[Error] … Called on [non-server]` | 12 | 6 | A warehouse (`[Cargo]`) client-side error when leaving a place. No cargo data |
+
+What one 5.0 hauling session must show before anything is wired:
+
+1. The 4.10 contract lines still appear unchanged: `Contract Accepted:`,
+   `<ObjectiveUpserted>` with `objective_id pickup_` / dropoff, the
+   "N SCU of …" notification and `<EndMission>` with `Complete`. Re-run
+   `cargo run -p gc-cargo --example rule_check -- "<LIVE folder>"` and
+   `--example check_logs`.
+2. A drop-off at a freight elevator: the platform states above around the
+   delivery, and whether one elevator cycle (lowering, open, closing,
+   raising) completes **several** contracts' drop-offs within seconds
+   (several dropoff objectives `COMPLETED` close together). That is the
+   "several deliveries at once" change in the patch notes.
+3. Whether any new line names the SCU or commodity moved by the elevator
+   or warehouse (none does in the logs so far).
+4. One 5.0 contract screenshot from Medal, for the screenshot reader.
+
 ## Build order
 
 1. Ships and grids: ship from the log, crew picker, hold size filled in, grid data

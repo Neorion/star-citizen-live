@@ -994,6 +994,16 @@ in `gc_parse::current` (re-run of the rule check, verified on real logs):
   Gateway (Stanton); codes not in the table are tidied and shown as
   unnamed).
 
+**Freight elevator candidates (step 4, 2026-12-18, documented, not
+wired).** See `docs/cargo-load-planner.md`, "5.0 freight elevator
+candidates". In short: `Claim request sent`, `Deliver request sent` and
+`RmTokenResponseClaim` / `Deliver` are **ship insurance and ship delivery**
+lines (team tags `[Insurance][Entitlement][ASOP]`), not cargo; the
+`carriage` lines are trams and lifts and were already in 4.10; the freight
+elevator itself is the `CSCLoadingPlatformManager` platform-state line
+(11,812 state changes on 4.10, 294 on 5.0). The doc lists what Neo's first
+5.0 hauling session must show before the Cargo board uses any of them.
+
 ## Open decisions (need Neo)
 
 Each has options and a recommendation in
