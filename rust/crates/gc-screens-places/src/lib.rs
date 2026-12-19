@@ -21,11 +21,14 @@
 //! `UniverseExplorer` ("3D" mode) and the member markers (the Map tab does
 //! not pass members in the JS either).
 //!
-//! No line observers: location reports are kept by the sidecar
-//! (`functions/locationReports.js`), not by this crate.
+//! Location reports are kept by the sidecar
+//! (`functions/locationReports.js`), not by this crate. One line observer,
+//! [`here`], keeps "where you are" from the live Game.log in memory
+//! (inferred, shown on the Map tab, never saved or sent).
 
 pub mod assets;
 mod draw;
+pub mod here;
 pub mod location_page;
 pub mod map_page;
 pub mod model;
@@ -51,14 +54,23 @@ pub const LOCATION_PREFIXES: [&str; 2] = ["/locations/", "/location/"];
 
 /// Adds this crate's screens. `data_dir` is unused: this crate keeps no
 /// files of its own (reports live in the sidecar's store).
-pub fn install(_data_dir: &Path, _observers: &mut Observers, r: &mut Registry) {
-    register_with(r, MapAssets::discover());
+pub fn install(_data_dir: &Path, observers: &mut Observers, r: &mut Registry) {
+    let here = here::HereHandle::default();
+    observers.add(here.observer());
+    register_full(r, MapAssets::discover(), here);
 }
 
 /// Like [`install`] with a chosen map assets folder (tests, or a shell that
 /// knows where the JS app lives).
 pub fn register_with(r: &mut Registry, assets: Arc<MapAssets>) {
-    r.tab(MAP_TAB.1, map_page::MapScreen::new(Arc::clone(&assets)));
+    register_full(r, assets, here::HereHandle::default());
+}
+
+fn register_full(r: &mut Registry, assets: Arc<MapAssets>, here: here::HereHandle) {
+    r.tab(
+        MAP_TAB.1,
+        map_page::MapScreen::new(Arc::clone(&assets)).with_here(here),
+    );
     for prefix in LOCATION_PREFIXES {
         r.page(location_page::LocationPageFactory {
             prefix,

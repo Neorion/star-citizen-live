@@ -153,6 +153,13 @@ static SIGS: LazyLock<Vec<Sig>> = LazyLock::new(|| {
             make: |c| Some(Kind::LoginHandle { handle: s(c, 1) }),
         },
         Sig {
+            // Since 5.0 (verified on builds 13119881 and 13468618), where
+            // `<Legacy login response>` is gone.
+            hint: "<CLoginSession>",
+            re: re(r"<CLoginSession> \[CompleteAuthentication\] .*?handle\[([^\]]+)\]"),
+            make: |c| Some(Kind::LoginHandle { handle: s(c, 1) }),
+        },
+        Sig {
             hint: "<Join PU>",
             re: re(&format!(
                 r"<Join PU> address\[{IP}\] port\[(\d+)\] shard\[([A-Za-z0-9_-]{{1,64}})\](?: locationId\[(-?\d+)\])?"

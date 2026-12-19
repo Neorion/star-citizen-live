@@ -208,6 +208,114 @@ pub fn name(id: &str) -> Name {
     }
 }
 
+/// Location codes as `<RequestLocationInventory>` names them
+/// (`Location[Stanton3_Area18]`, `RR_P2_L4`, `Nyx_Levski`): fixed names
+/// first, then the rest stop and gateway patterns, then the code tidied.
+/// Codes read in Neo's 4.10 and 5.0 logs (2026-12-18).
+const LOCATIONS: &[(&str, &str, Sureness)] = &[
+    ("GrimHEX", "GrimHEX", FromId),
+    ("Nyx_Levski", "Levski", FromId),
+    ("RR_HUR_LEO", "Everus Harbor", Known),
+    ("RR_CRU_LEO", "Seraphim Station", Known),
+    ("RR_ARC_LEO", "Baijini Point", Known),
+    ("RR_MIC_LEO", "Port Tressler", Known),
+];
+
+/// The readable name of a location code (see [`LOCATIONS`]).
+pub fn location(code: &str) -> Name {
+    let code = code.trim();
+    let named = |n: &str, s| Name {
+        text: n.to_string(),
+        sure: Some(s),
+    };
+    if let Some(&(_, n, s)) = LOCATIONS
+        .iter()
+        .find(|(k, _, _)| k.eq_ignore_ascii_case(code))
+    {
+        return named(n, s);
+    }
+    if let Some((n, s)) = lookup(code) {
+        return named(n, s);
+    }
+    if let Some(r) = code.strip_prefix("RR_") {
+        let mut parts = r.split('_');
+        match (parts.next(), parts.next(), parts.next()) {
+            // Jump point gateways: `RR_JP_StantonPyro` is the Pyro gateway
+            // in Stanton.
+            (Some("JP"), Some(pair), None) => {
+                let up: Vec<usize> = pair
+                    .char_indices()
+                    .filter(|(i, c)| *i > 0 && c.is_ascii_uppercase())
+                    .map(|(i, _)| i)
+                    .collect();
+                if let [i] = up[..] {
+                    let text = format!("{} Gateway ({})", &pair[i..], &pair[..i]);
+                    return Name {
+                        text,
+                        sure: Some(FromId),
+                    };
+                }
+            }
+            // Pyro stations: `RR_P2_L4` is the station at Pyro II's L4,
+            // the same place as the quantum id `rs_ext_pyro2_l4`.
+            (Some(p), Some(pt), None) if p.len() == 2 && p.starts_with('P') => {
+                let id = format!("rs_ext_pyro{}_{}", &p[1..], pt.to_ascii_lowercase());
+                if let Some((n, s)) = lookup(&id) {
+                    return named(n, s);
+                }
+                return Name {
+                    text: tidy(&id),
+                    sure: None,
+                };
+            }
+            // Stanton rest stops: `RR_CRU_L1` is `LOC_RR_S2_L1`.
+            (Some(body), Some(pt), None) => {
+                let n = ["HUR", "CRU", "ARC", "MIC"]
+                    .iter()
+                    .position(|b| b.eq_ignore_ascii_case(body));
+                if let Some(n) = n {
+                    if let Some((t, s)) = lookup(&format!("LOC_RR_S{}_{pt}", n + 1)) {
+                        return named(t, s);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // `Stanton3_Area18`, `Stanton4_NewBabbage`, `Pyro1_Outpost_...`:
+    // drop the body prefix and split the words.
+    let rest = match code.split_once('_') {
+        Some((body, rest))
+            if body.len() > 1
+                && body.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && body.chars().any(|c| c.is_ascii_digit())
+                && ["Stanton", "Pyro", "Nyx"]
+                    .iter()
+                    .any(|s| body.starts_with(s)) =>
+        {
+            rest
+        }
+        _ => code,
+    };
+    let mut text = String::new();
+    let mut prev: Option<char> = None;
+    for c in rest.chars() {
+        if c == '_' {
+            text.push(' ');
+        } else {
+            if c.is_ascii_uppercase() && prev.is_some_and(|p| p.is_ascii_lowercase()) {
+                text.push(' ');
+            }
+            text.push(c);
+        }
+        prev = Some(c);
+    }
+    Name {
+        text: text.split_whitespace().collect::<Vec<_>>().join(" "),
+        sure: None,
+    }
+}
+
 /// True when trips to this id are worth learning: a fixed, single place.
 /// Not party members, dynamic nav points, mission beacons, parked ships,
 /// rest stops in general, or ids that are only a number.
@@ -273,6 +381,20 @@ pub fn tidy(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn location_codes_get_names() {
+        assert_eq!(location("Nyx_Levski").text, "Levski");
+        assert_eq!(location("RR_P2_L4").text, "Checkmate");
+        assert_eq!(location("RR_CRU_L1").text, "CRU-L1 Ambitious Dream Station");
+        assert_eq!(location("RR_CRU_LEO").text, "Seraphim Station");
+        assert_eq!(location("RR_JP_StantonPyro").text, "Pyro Gateway (Stanton)");
+        assert_eq!(location("RR_JP_NyxCastra").text, "Castra Gateway (Nyx)");
+        let a = location("Stanton3_Area18");
+        assert_eq!(a.text, "Area18");
+        assert!(a.unnamed());
+        assert_eq!(location("Stanton4_NewBabbage").text, "New Babbage");
+    }
 
     #[test]
     fn known_ids_get_names() {

@@ -43,6 +43,7 @@ pub struct MapScreen {
     typed_at: Option<Instant>,
     browse: Load,
     reports: Load,
+    here: crate::here::HereHandle,
 }
 
 impl MapScreen {
@@ -53,7 +54,14 @@ impl MapScreen {
             typed_at: None,
             browse: Load::default(),
             reports: Load::default(),
+            here: Default::default(),
         }
+    }
+
+    /// Shows "where you are" from this handle (fed by the live log).
+    pub fn with_here(mut self, here: crate::here::HereHandle) -> Self {
+        self.here = here;
+        self
     }
 
     /// Where the map is looking (tests).
@@ -202,6 +210,48 @@ pub fn row(ui: &mut Ui, name: &str, meta: &str) -> egui::Response {
     resp
 }
 
+/// `05:03` (log time, UTC) from an ISO timestamp.
+fn hhmm(at: &Option<String>) -> String {
+    at.as_deref()
+        .and_then(|t| t.get(11..16))
+        .map(|t| format!(" at {t} UTC"))
+        .unwrap_or_default()
+}
+
+/// One line: what the live Game.log says about where you are. Inferred,
+/// never reported by the game as a position.
+pub fn here_text(h: &crate::here::Here) -> String {
+    if h.is_empty() {
+        return "Where you are: nothing in this game session's log yet. \
+                Inferred from Game.log when the game names a place."
+            .to_string();
+    }
+    let mut parts = Vec::new();
+    if let Some(p) = &h.place {
+        parts.push(format!("last place {}{}", p.value, hhmm(&p.at)));
+    }
+    if let Some(a) = &h.arrived {
+        parts.push(format!("quantum arrival {}{}", a.value, hhmm(&a.at)));
+    }
+    if let Some(m) = &h.monitored {
+        let s = if m.value {
+            "in monitored space"
+        } else {
+            "out of monitored space"
+        };
+        parts.push(format!("{s}{}", hhmm(&m.at)));
+    }
+    format!(
+        "Where you are (inferred from your Game.log, not reported by the game): {}",
+        parts.join(" \u{b7} ")
+    )
+}
+
+fn here_strip(ui: &mut Ui, h: &crate::here::Here) {
+    ui.label(RichText::new(here_text(h)).color(theme::MUTED));
+    ui.add_space(6.0);
+}
+
 fn map_panel(ui: &mut Ui, map: &mut UniverseMap, remote: &gc_screen::Remote) -> Option<String> {
     panel(ui, "Universe map", |ui| map.show(ui, remote, MAP_H)).inner
 }
@@ -218,6 +268,7 @@ impl Screen for MapScreen {
     }
 
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        here_strip(ui, &self.here.get());
         if self.offline(cx) {
             let r = empty_state(
                 ui,

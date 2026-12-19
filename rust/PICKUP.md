@@ -964,6 +964,36 @@ Line tags seen on 5.0 and in no older branch (no rule reads them):
 `OnInstancedJourneyBegin`. `Player entered carriage` and `exited
 carriage` are **not** new: 251 and 250 lines on 4.10 already.
 
+**Where you are, login and ship list (step 3, 2026-12-18).** New readings
+in `gc_parse::current` (re-run of the rule check, verified on real logs):
+
+- `location:inventory` from `<RequestLocationInventory>` (the place code
+  only, no player field): 1,808 of 1,809 lines on 4.10, 5 and 23 on the
+  two 5.0 builds, and 117 to 1,357 per older branch.
+- `player:login` from `<CLoginSession> [CompleteAuthentication] … handle[…]`:
+  3 and 4 lines on the 5.0 builds (one per launch that logged in). Deaths
+  and shard capture read it too, so "is this line mine" works again on 5.0.
+- `vehicle:list:result` in its 5.0 shape: 14 lines on build 13468618.
+- Monitored space needs no new rule: "Entered / Exited Monitored Space"
+  are HUD notifications the port already reads (1,869 and 302 on 4.10, 18
+  on 5.0). They carry no place name.
+- Still parse on 5.0 lines (verified): `ClearDriver` (2 and 3 lines),
+  quantum select / route / arrive (3 / 3 / 27 on build 13119881; none on
+  13468618 yet), `<CLoginSession>` as above. `SetVehicleSpawningInformations`
+  (1 and 2 lines) is not read by any rule: it names the landing area, which
+  can be a player's own hangar name, so it stays unread until the ship
+  location item needs it.
+- The Map tab now has a "Where you are" line above the map: last place,
+  last quantum arrival and in or out of monitored space, from the live
+  Game.log only, in memory only, labelled "inferred from your Game.log,
+  not reported by the game" (`gc-screens-places` `here`). Like the rest of
+  the Map tab it shows only while the sidecar runs (inferred from the
+  screen class; not seen in the running app yet). Place codes get names
+  through `gc_travel::names::location` (`RR_P2_L4` is Checkmate,
+  `RR_CRU_L1` CRU-L1 Ambitious Dream Station, `RR_JP_StantonPyro` Pyro
+  Gateway (Stanton); codes not in the table are tidied and shown as
+  unnamed).
+
 ## Open decisions (need Neo)
 
 Each has options and a recommendation in

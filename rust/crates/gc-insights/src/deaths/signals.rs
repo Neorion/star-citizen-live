@@ -283,6 +283,13 @@ static SIGS: LazyLock<Vec<Sig>> = LazyLock::new(|| {
             make: |c| Kind::LoginHandle { handle: s(c, 1) },
         },
         Sig {
+            // Since 5.0 (verified on builds 13119881 and 13468618), where
+            // `<Legacy login response>` is gone.
+            hint: "<CLoginSession>",
+            re: re(r"<CLoginSession> \[CompleteAuthentication\] .*?handle\[([^\]]+)\]"),
+            make: |c| Kind::LoginHandle { handle: s(c, 1) },
+        },
+        Sig {
             // CIG's own typo "occured" is in the real line.
             hint: "<FatalCollision>",
             re: re(&fatal),

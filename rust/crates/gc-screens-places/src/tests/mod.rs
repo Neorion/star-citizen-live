@@ -266,14 +266,15 @@ fn register_adds_map_tab_and_pages() {
 }
 
 #[test]
-fn install_adds_no_observers_or_files() {
+fn install_adds_one_observer_and_no_files() {
     let dir = tempfile::tempdir().unwrap();
     let mut obs = gc_core::Observers::default();
     let mut r = gc_screen::Registry::default();
     crate::install(dir.path(), &mut obs, &mut r);
     assert_eq!(r.tabs.len(), 1);
     assert_eq!(r.pages.len(), 2);
-    assert!(obs.is_empty());
+    // "Where you are" (U1, in memory only).
+    assert_eq!(obs.len(), 1);
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
@@ -288,4 +289,16 @@ fn hidden_screens_send_nothing() {
     }
     std::thread::sleep(Duration::from_millis(50));
     assert!(fake.requests().is_empty());
+}
+
+#[test]
+fn where_you_are_is_labelled_inferred() {
+    let empty = crate::map_page::here_text(&Default::default());
+    assert!(empty.contains("nothing in this game session"));
+    let mut h = crate::here::Here::default();
+    h.line(&gc_parse::parse_line_current("<2026-12-19T05:00:00.000Z> [Notice] <RequestLocationInventory> Player[TestPilot] requested inventory for Location[RR_P2_L4] [Team_CoreGameplayFeatures][Inventory]").unwrap());
+    let t = crate::map_page::here_text(&h);
+    assert!(t.contains("inferred"), "{t}");
+    assert!(t.contains("last place Checkmate at 05:00 UTC"), "{t}");
+    assert!(!t.contains("TestPilot"));
 }
