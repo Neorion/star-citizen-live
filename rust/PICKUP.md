@@ -58,7 +58,7 @@ These rules are not optional:
 | Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
 | Voice | Group voice and push-to-talk | Built 2026-12-03, final merge `0c29aeb`: two app copies talk over a real WebRTC mesh with fake audio devices and push-to-talk gates the sound; the mesh links with a real headless Chrome both ways, including Chrome's hidden (mDNS) addresses, here and on the Linux CI machine (verified). CI run 47089648029 passed the Windows and Linux tests and both speed tests (Windows 4 GiB: launch to live feed 675 and 633 ms, 55 to 59 MB, idle CPU 0.01 to 0.03 %) (verified); the MSI installed, passed its self-check with the bundled Node sidecar healthy, and uninstalled cleanly (verified). macOS was not tested: GitHub had no macOS machine free on three runs (jobs cancelled with "not acquired by Runner"); run `cargo test --workspace` on the MacBook first. Real microphones, speakers, an Electron peer and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
 | Round 5 | Review findings 9 to 17 (not 14), Passport leftovers, stability and ship-usage tracking | Built 2026-12-03, merged at `8019c11`: 915 Rust tests pass (verified, Linux). CI run 47198402588 on `0b5d865` (same code plus docs) passed the Windows and Linux tests, both speed tests (Windows 4 GiB: launch to live feed 640 and 639 ms, 55 to 64 MB, idle CPU 0.01 to 0.03 %, no archive re-read) and the MSI install, self-check and uninstall (verified); macOS was cancelled again for lack of a free machine, so run `cargo test --workspace` on the MacBook first. Real game logs on SNOWFLAKE, an installed Electron history folder and a real phone scanning the QR code not tried yet (inferred) |
-| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | Planned 2026-12-19, not started; waits on Neo (see "Star Citizen 5.0 plan") |
+| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check waits on Neo's first 5.0 hauling session; U2 and U3 wait on his SDK licence decision |
 | Next | Try voice and the Stability tab on SNOWFLAKE; finding 14 and the open decisions below (Neo's call); per-app account-sync rows; new features in "Feature backlog" below | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
@@ -506,6 +506,12 @@ Open questions for Neo (record answers in DECISIONS):
   until he resets them (DECISIONS).
 - **L2.** Check our five layouts in game, Railen and Hull B first (rough
   guesses), and the largest box per grid where Erec and the wiki disagree. Neo 2026-12-18: "will check when ready". Open until he does.
+  Added by U1 (2026-12-18): 5.0 corrected the **RSI Galaxy** and **Anvil
+  Liberator** cargo layouts and sells **cargo pods** and **MPUV modules**
+  (RSI patch notes via the 5.0 reference Doc). Check in game: the Galaxy
+  and Liberator grids (both are in Neo's logs as `RSI_Galaxy` and
+  `ANVL_Liberator`), the MPUV cargo module (`ARGO_MPUV_1T` in his logs),
+  and what a pod adds to a hold. No built-in layout changed for these.
 - **L3.** Answered 2026-12-18. Neo: "give an option to load from any
   direction, the ironclad and railen load uniquely". Built: each grid
   loads from the ramp by default, or a side picked in the Load plan view
@@ -714,7 +720,7 @@ O2). The CZ card timer and ruin door timer wait for Neo to say what they
 track. Account-sync rows and the `FabricAccountVault` import stay in
 "Known gaps".
 
-## Star Citizen 5.0 plan (2026-12-19, planned, not started)
+## Star Citizen 5.0 plan (2026-12-19; U1 done 2026-12-18, U2 and U3 waiting)
 
 Neo's words (2026-12-19): "Star citizen was just updated. ... have them plan
 updates to feature and re-review the telemetry options. I need the API/SDK
@@ -1003,6 +1009,41 @@ lines (team tags `[Insurance][Entitlement][ASOP]`), not cargo; the
 elevator itself is the `CSCLoadingPlatformManager` platform-state line
 (11,812 state changes on 4.10, 294 on 5.0). The doc lists what Neo's first
 5.0 hauling session must show before the Cargo board uses any of them.
+
+**New places and ships (step 5, 2026-12-18).**
+
+- `gc_travel::names` (used by Travel times, the Cargo route strip and the
+  Map tab's "Where you are") now names `nyx1` (Nyx I, the game's own start
+  name in route lines), eight Nyx I sectors and 14 settlements and hubs,
+  taken from Neo's 5.0 logs, where the game writes each name in brackets
+  beside its id (for example `sector_ht_a_swamp_001 (Planters Claim)`).
+  The ninth sector was not in the logs yet. Guild halls appear only as a
+  building inside a hub (`ht_a_guildhall`) and as contract-board consoles
+  (Interstellar Transport Guild, Mercenary Guild): no named guild hall
+  place to add. Whether quantum targets on Nyx I use these ids is not
+  known yet (inferred: they are the planet's surface containers).
+- Ship hold sizes: the five new ships are in `gc_cargo::ships::NEW_IN_5_0`.
+  Only the MISC Pelican's 2 SCU bed is sourced (patch notes); M60, Raptor,
+  MFC and HM6 Auxilia are unknown and get no built-in size (the wiki API
+  is still on 4.10.3). Their class names are inferred from CIG's naming
+  and were in none of Neo's logs: check them against the first log line
+  that names one. Galaxy, Liberator, pods and MPUV are noted under L2.
+
+**U1: what is still waiting, and the next step.**
+
+1. **U1's cargo check (Neo):** play one 5.0 hauling contract, ideally to a
+   freight elevator with two or more contracts at once, then re-run
+   `rule_check` and `check_logs` on the LIVE folder. What it must show is
+   in `docs/cargo-load-planner.md` ("5.0 freight elevator candidates").
+2. **One 5.0 contract screenshot (Neo)** from Medal, for the screenshot
+   reader: the 5.0 contract boards are new, so the reader's layout may
+   have changed.
+3. **Ship destroyed on 5.0:** verified on 4.10 only; confirm on the first
+   5.0 log with a `<Vehicle Destroyed>` line (the rule check counts it).
+4. **Not checked in the running app:** the Map tab's "Where you are" line
+   and the Deaths changes were tested by unit tests only.
+5. U2 (telemetry reader) still waits on Neo's licence decision; nothing of
+   the SDK is in the code.
 
 ## Open decisions (need Neo)
 
