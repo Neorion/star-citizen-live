@@ -170,6 +170,7 @@ rust/
   crates/gc-insights     deaths, shards, quiet servers     crates/gc-ledger  ledger, mining
   crates/gc-cargo        hauling board, board by location, suggested cargo route, contract screenshot reading (Cargo tab); ships, grids and load planner (src/ships.rs, layouts.rs); every contract type (Game contracts tab, src/contracts)
                          examples/check_logs.rs: read-only check of its rules on real logs
+                         examples/rule_check.rs: every rule (gc-parse, gc_parse::current, cargo, travel) per game branch and build, plus unread line tags; counts only
   crates/gc-travel       quantum travel times learned from Game.log, place names for destination ids, estimate(origin, destination) for route work (page: Cargo > More > Travel times, route /travel-times)
                          examples/scan.rs: read-only check on real logs
   crates/gc-overlay      in-game overlay    crates/gc-capture screen capture
@@ -919,6 +920,49 @@ Alerts (T2) only show or sound; they never press anything in the game
 The "Last ship location" backlog item should wait for U1 and U3: the
 log-only version would lose its zone and position source (see
 `vehicle:destroy` above), while the feed gives the place by name.
+
+### U1 results (round started 2026-12-18 on Neo's "Start U1")
+
+**Rule check on Neo's own logs (verified on real logs, read only).**
+`cargo run -p gc-cargo --example rule_check -- "<LIVE folder>"` reads
+`Game.log` and `logbackups`, skips logs over 50 MB (8 skipped), and prints
+counts per rule and per unread line tag, never line text. Run 2026-12-18 on
+656 logs: 10 on branch `sc-alpha-5.0.0` (5 of build 13119881, 31,636 lines;
+5 of build 13468618, FileVersion 5.0.205, 13,169 lines), 150 on
+`sc-alpha-4.10.0` (builds 12311913 to 13220821), the rest 4.5 to 4.9.
+Neo had run no 5.0 contract yet, so the 5.0 sample has no missions or
+hauling.
+
+| Rule or line | 4.10.0 | 5.0 build 13119881 | 5.0 build 13468618 | Result |
+|---|---|---|---|---|
+| `player:login` (`<Legacy login response>`) | 152 | 0 | 0 | **Gone in 5.0.** The handle is now in `<CLoginSession>` (13 and 12 lines) |
+| `character:status` (GEID line) | 146 | 5 | 4 | Still parses |
+| `vehicle:destroy` (`<Vehicle Destruction>`) | 0 | 0 | 0 | Old line gone since 4.3; the current `<Vehicle Destroyed>` has 1,300 lines on 4.10 (builds 13165946 and 13220821 only), 0 on 5.0 yet |
+| `kill` (`<Actor Death>`) | 0 | 0 | 0 | Gone, as known |
+| `player:death` (corpse marker) | 149 | 1 | 0 | Parses (9 marker lines per 5.0 build; the rest are not the body port) |
+| `quantum:select` / `route` / `arrive` | 834 / 1,022 / 405 | 3 / 3 / 27 | 0 / 0 / 0 | Parse on 5.0; no quantum trip on 13468618 yet. `gc-travel` reads the same lines (same counts) |
+| `vehicle:control` (`ClearDriver`) | 732 | 2 | 3 | Parses on 5.0 |
+| `vehicle:list:result` (`<VehicleListQuery>`) | 1,092 | 5 | **0** | **Changed on 13468618:** "completed (vehicle info request [id]). Retrieved …" no longer matches (13 lines) |
+| `vehicle:stow`, `vehicle:list:request`, `session:*`, `grpc:*`, `social:group-cache`, `comms:connection`, `inventory:attachment`, `inventory:personal`, `inventory:query:*`, `inventory:token`, `hud:notification*` | match | match | match | Parse on 5.0 |
+| `inventory:request`, `inventory:request:processing`, `inventory:move:add` | 0 | 0 | 0 | Their tags were renamed before 4.10 (now `<Inventory Mgmt Request …>`); not used by any screen |
+| Mission, contract, CrimeStat, incap, party marker rules; `gc-cargo` hauling patterns | match on 4.10 (545 contract accepts) | 0 | 0 | Not testable: no 5.0 contract yet |
+| `<RequestLocationInventory>` | 1,809 | 5 | 23 | Not read by any rule yet (step 3) |
+| `SetVehicleSpawningInformations` | 289 | 1 | 2 | Not read by any rule |
+| `BackupNameAttachment Build(…)` | every log | 5 of 5 | 5 of 5 | Present; shard capture can still key on it |
+
+Line tags seen on 5.0 and in no older branch (no rule reads them):
+`OM Nav Point Registering` (768), `ItemPortItemParked` (81),
+`ItemPortAttachFailedStillBound` (52), `ItemPortParkedItemAttached` (33),
+`CInsuranceComponent::ResolveInsurancePromise` (17),
+`VehicleListQuery Future Resolved` (16),
+`ShipListProvider AsyncQueryPlayerOrders callback` (13),
+`Claim request sent` (4), `RmTokenResponseClaim` (4),
+`Deliver request sent` (2), `RmTokenResponseDeliver` (2),
+`Planet Scatter Assets Loaded` / `Load Skipped`,
+`CEntityComponentMissionBoardUIProvider::…` (the new contract boards, 30),
+`CMapDisplayStarMap::PopulateQuantumPath` and `CancelQuantumRoute`,
+`OnInstancedJourneyBegin`. `Player entered carriage` and `exited
+carriage` are **not** new: 251 and 250 lines on 4.10 already.
 
 ## Open decisions (need Neo)
 

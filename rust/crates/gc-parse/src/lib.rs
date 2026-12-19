@@ -13,8 +13,10 @@ use std::sync::LazyLock;
 
 use gc_model::ParsedLine;
 
+pub mod current;
 mod helpers;
 pub mod stability;
+pub use current::parse_line_current;
 pub use helpers::{
     is_npc, mission_faction, mission_type, rules, session_info, ship_name, RuleInfo,
 };
