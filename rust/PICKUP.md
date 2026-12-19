@@ -58,6 +58,7 @@ These rules are not optional:
 | Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
 | Voice | Group voice and push-to-talk | Built 2026-12-03, final merge `0c29aeb`: two app copies talk over a real WebRTC mesh with fake audio devices and push-to-talk gates the sound; the mesh links with a real headless Chrome both ways, including Chrome's hidden (mDNS) addresses, here and on the Linux CI machine (verified). CI run 47089648029 passed the Windows and Linux tests and both speed tests (Windows 4 GiB: launch to live feed 675 and 633 ms, 55 to 59 MB, idle CPU 0.01 to 0.03 %) (verified); the MSI installed, passed its self-check with the bundled Node sidecar healthy, and uninstalled cleanly (verified). macOS was not tested: GitHub had no macOS machine free on three runs (jobs cancelled with "not acquired by Runner"); run `cargo test --workspace` on the MacBook first. Real microphones, speakers, an Electron peer and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
 | Round 5 | Review findings 9 to 17 (not 14), Passport leftovers, stability and ship-usage tracking | Built 2026-12-03, merged at `8019c11`: 915 Rust tests pass (verified, Linux). CI run 47198402588 on `0b5d865` (same code plus docs) passed the Windows and Linux tests, both speed tests (Windows 4 GiB: launch to live feed 640 and 639 ms, 55 to 64 MB, idle CPU 0.01 to 0.03 %, no archive re-read) and the MSI install, self-check and uninstall (verified); macOS was cancelled again for lack of a free machine, so run `cargo test --workspace` on the MacBook first. Real game logs on SNOWFLAKE, an installed Electron history folder and a real phone scanning the QR code not tried yet (inferred) |
+| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | Planned 2026-12-19, not started; waits on Neo (see "Star Citizen 5.0 plan") |
 | Next | Try voice and the Stability tab on SNOWFLAKE; finding 14 and the open decisions below (Neo's call); per-app account-sync rows; new features in "Feature backlog" below | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
@@ -712,6 +713,145 @@ O2). The CZ card timer and ruin door timer wait for Neo to say what they
 track. Account-sync rows and the `FabricAccountVault` import stay in
 "Known gaps".
 
+## Star Citizen 5.0 plan (2026-12-19, planned, not started)
+
+Neo's words (2026-12-19): "Star citizen was just updated. ... have them plan
+updates to feature and re-review the telemetry options. I need the API/SDK
+documentation understood for feature development and possible rework".
+Plan only; nothing below is built. A reference Doc on the update is being
+written in another thread; fold it in when it arrives.
+
+### What changed (sources read 2026-12-19)
+
+- **Alpha 5.0 is LIVE**, build 13459838, 18 Dec 2026
+  ([onlynuts.at patch notes](https://www.onlynuts.at/en/patchnotes), verified
+  by reading the page). Nyx I (a new planet, nine sectors), guild halls with
+  physical contract boards (local, regional, global), crafting blueprints,
+  more backpack space, Raptor, MPUV modules, a time-to-kill pass
+  ([starzen summary](https://www.starzen.space/t/whats-new-in-patch-5-0-star-citizen/41668), community, inferred).
+- **Planets split across several game servers** ("DGS Planet Subdivision",
+  [wiki](https://starcitizen.tools/Update:Star_Citizen_Alpha_5.0.0),
+  inferred). Expect more server changes inside one planet: Quiet servers,
+  Stability and shard capture may see more "change server" moments.
+- **CIG (Cloud Imperium Games) now publishes an official SDK (software
+  development kit)** for the local telemetry feed:
+  [cig-oss/starcitizen-sdk](https://github.com/cig-oss/starcitizen-sdk)
+  (read 2026-12-19 at `6142464`, game version "Star Citizen Alpha 5.0.0",
+  crates 0.2.0), and StarDeck, CIG's own Stream Deck plugin written in Rust
+  ([cig-oss/sc-stardeck-plugin](https://github.com/cig-oss/sc-stardeck-plugin),
+  [RSI support article](https://support.robertsspaceindustries.com/hc/en-us/articles/45890973872663-StarDeck-Using-Stream-Deck-With-Star-Citizen)).
+  This settles most open questions in "Game telemetry candidates" above
+  (verified by reading the SDK's docs and `.proto` files).
+- **There is still no official API (application programming interface) for
+  Game.log.** The SDK covers the telemetry feed only.
+
+### The official telemetry feed (verified from the SDK docs)
+
+- gRPC (Google's remote procedure call protocol) service
+  `sc.game.telemetry.v1.GameTelemetryService` on `127.0.0.1:2942` (port set
+  by `grpc.client.server.port`). Plain text, not encrypted.
+- **Off by default.** The player turns it on in Options > Comms, FOIP, VR &
+  Head Tracking > Game Telemetry, or with `server.game.telemetry.enabled = 1`
+  in `user.cfg`.
+- **Passphrase required** on every call as `authorization: Bearer <pass>`.
+  The player copies it from the same Options page; the game can regenerate
+  it, which closes open streams. (This replaces the "attributes.xml or no
+  login" guesses above.)
+- Three calls: `TelemetryStream` (about 20 frames a second),
+  `ListTriggerableActions`, `TriggerGameAction` (separate switch, off by
+  default).
+- What a frame carries that the app can use:
+  - **Game:** in menu, loading or in game; game mode; with the debug switch
+    on: frame rate, frame times, video memory, ping, packet loss, **server
+    frame rate and hitches**, universe time, **shard id and shard name**.
+  - **Actor (player):** vitals, on foot / EVA / seated, seat and crew role,
+    aUEC balance, **CrimeStat**, player name, **location as a list of place
+    names** (system, planet, moon, local place) plus jurisdiction and
+    armistice zone, **tracked contract** (title, giver, current objective,
+    objectives done of total, end time).
+  - **Vehicle (while you control one):** name, class, maker, type; doors,
+    lights, warning lights, flight state and instruments, power, shields,
+    hull health, master mode, **quantum travel state, destination, ETA and
+    distance left**.
+  - **Events:** spawn, dead, enter seat, leave seat, respawn, downed.
+  - **No coordinates** anywhere in the schema.
+- Schemas can change each patch; the package name (`v1`) changes only on a
+  breaking change. Each SDK release matches one game version.
+
+### The SDK licence: Neo's decision before any telemetry code
+
+The SDK and the feed are under the "Star Citizen Developer Terms and
+Licence" (`LICENSE` in the SDK, read in full 2026-12-19). Agents must not
+accept it or add SDK code until Neo says yes. What it asks, in short:
+
+1. **Free only (section 2):** the tool and **all its features** stay free:
+   no fees, ads, sponsorship, paywalls or tied purchases. Voluntary
+   donations are allowed with conditions. Neo and Eric (lead developer)
+   should confirm nothing in GoonCitizen, Fabric or Passport counts as a
+   paid feature (not checked here; inferred unknown).
+2. **Branding (section 3):** own name, plain-text "compatible with", state
+   that the project is independent and not endorsed by RSI or CIG. No game
+   art or logos; StarDeck icons are not for reuse.
+3. **Developer conditions (section 4):** the developer who connects a tool
+   must be 18 or over and accept the terms before integrating. Before
+   installation, explain what the tool does, its limits, how it uses data,
+   and give a support and privacy contact.
+4. **Player control (section 4):** show only data to the player it is
+   about; send only documented commands the player deliberately starts; a
+   display may update from telemetry but **must never trigger a gameplay
+   action**. No bots, macros, hidden data or other players' information.
+5. **Data stays local (section 5):** keep telemetry on the player's device
+   unless the docs expressly allow a transfer the player turns on. **No
+   pooling across players, tracking or profiling.** So telemetry must never
+   reach Fabric, the group overlay, voice or the browser dashboard over the
+   network. This matches the house rule "log-derived data is local-only".
+6. RSI may change or retire fields and can end access; 24-hour incident
+   reporting applies to the developer.
+
+Two ways to build once Neo says yes:
+
+- **A. Use the SDK's Rust crates** (`sc-telemetry-client`, `sc-telemetry-proto`;
+  tonic 0.14, prost 0.14, needs `protoc` to build): least code, matches each
+  game version. Adds tonic to the workspace and `protoc` to CI.
+- **B. Our own small client** from the `.proto` files: the `.proto` files are
+  SDK material too, so the licence applies either way. Only worth it if the
+  SDK crates' dependencies clash with ours.
+
+Recommendation: A, read-only (never call `TriggerGameAction`), passphrase
+pasted by the player and kept in the OS (operating system) keychain, never
+logged.
+
+### Game.log re-review (what the app reads today)
+
+Checked 2026-12-19 by running the app's 55 `gc-parse` rules against
+verbatim 5.0.202 PTU (Public Test Universe) lines published as test
+fixtures by another open project (sc-feeder-client; third-party sample,
+**inferred**, not Neo's log, not copied into this repo):
+
+| Rule or area | 5.0 PTU sample | Action |
+|---|---|---|
+| `quantum:select`, `quantum:route`, `quantum:arrive` | Match | None; confirm on Neo's log |
+| `inventory:attachment`, `mission:objective`, `vehicle:list:result`, `player:incap`, `hud:notification` | Match | None; confirm |
+| `vehicle:destroy` (`<Vehicle Destruction>`, with zone and position) | **No match.** Samples from Nov 2026 use `<Vehicle Destroyed> Vehicle '…' [id] class '…' (owner player [id], driver [id]) destroyed: reason [Collision] level [0] -> [2] … killer '…'`: no zone, no position | Add a rule for the new line; ship losses feed Deaths, Ledger and the ship location item. The code already marks the old line "SC <= 4.3.0" |
+| `kill` (`<Actor Death>`, also "SC <= 4.3.0" in the code) | No sample | Check Neo's log for the current death line before changing |
+| `<RequestLocationInventory>` (readable place, e.g. a sector with its name in brackets) | Present; read by shard capture only | Use it for "where am I" and last ship location (log-based, labelled inferred) |
+| Monitored space enter / exit, medical bed, hangar queue, ship delivered (`SetVehicleSpawningInformations`) | Present; not parsed | Candidates for Places, Fleets and the ship location item |
+| Build id | 8-digit builds (`ptu-sc-alpha-500-13248297-…`) | Check `BackupNameAttachment Build(…)` still appears; shard capture keys on it |
+| Cargo and contract lines (`gc-cargo`, `gc-travel`) | Not in the samples | Contract boards and guild contracts are new in 5.0: re-run `gc-cargo/examples/check_logs.rs` on a 5.0 log |
+| Everything else (`session:*`, `social:*`, `grpc:*`, `comms:connection`, inventory flow, stability disconnects) | No sample | Confirm on Neo's log |
+
+### Proposed rounds (each needs Neo's go)
+
+| Round | Work | Needs |
+|---|---|---|
+| **U1. 5.0 log check** | Neo plays one 5.0 session and gives the agent that session's Game.log (stays on his PC or the project folder, never committed). A new read-only tool counts, per rule, matched lines and lists unmatched line tags, so new or changed lines show up. Fix rules found broken (`vehicle:destroy` first), add `<RequestLocationInventory>` and monitored space, add Nyx I places (sectors, guild halls) to the location catalog, add 5.0 ships to the ship tables. Fixtures use placeholders only | Neo's 5.0 Game.log |
+| **U2. Telemetry reader (T0)** | New crate on the SDK (option A), read-only, off until the player turns it on and pastes the passphrase; clear "off", "no passphrase", "wrong passphrase", "game not running" states; frames dropped, not queued, when busy; recorded frames for tests via the SDK's mock server; nothing leaves the PC | Neo's yes to the licence; Eric's view on the free-only clause |
+| **U3. Features on the feed** | T3 last ship location (place names when you leave the seat, "reported by the game"), T5 session health in Stability (server frame rate, ping, packet loss, shard name), T8 cargo "you are here" and tracked contract, T4 tracked contract on the overlay; then T1, T2, T6 | U2, and Neo picking the order |
+
+The "Last ship location" backlog item should wait for U1 and U3: the
+log-only version would lose its zone and position source (see
+`vehicle:destroy` above), while the feed gives the place by name.
+
 ## Open decisions (need Neo)
 
 Each has options and a recommendation in
@@ -739,6 +879,10 @@ taken on 2026-12-03: yes.)
    and two feature branches hold player handles, ids that may be real and an
    IP address (review, backlog report). Leave, rewrite history (destructive)
    or make the fork private.
+
+8. **Star Citizen SDK licence** (2026-12-19): yes or no to building on
+   CIG's telemetry SDK under its Developer Terms (free-only, data stays on
+   the player's PC, 18+ developer). See "Star Citizen 5.0 plan".
 
 ## Known gaps and next steps
 
