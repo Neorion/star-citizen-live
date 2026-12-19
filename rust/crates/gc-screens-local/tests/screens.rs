@@ -681,11 +681,57 @@ fn unnamed_controls<S>(h: &Harness<'static, St<S>>) -> Vec<String> {
     .collect()
 }
 
+/// A "where you are" handle fed one live place line, as gc-travel's
+/// observer is in the app (placeholder player name).
+fn here_at_levski() -> gc_travel::here::HereHandle {
+    use gc_core::LineObserver;
+    let here = gc_travel::here::HereHandle::default();
+    let lines = [gc_parse::parse_line_current(
+        "<2026-12-19T05:00:00.000Z> [Notice] <RequestLocationInventory> Player[TestPilot] requested inventory for Location[Nyx_Levski] [Team_CoreGameplayFeatures][Inventory]",
+    )
+    .unwrap()];
+    here.observer().on_lines(&gc_core::ObservedBatch {
+        source: "Game.log",
+        role: gc_model::LogRole::Live,
+        live: true,
+        lines: &lines,
+        replay: false,
+        end_of_file: false,
+    });
+    here
+}
+
+#[test]
+fn home_shows_where_you_are_with_no_sidecar_and_offline() {
+    let home = HomeScreen::new().with_here(here_at_levski());
+    let mut h = harness(home, FakeLocal::new());
+    {
+        let g = &mut h.state_mut().env.gates;
+        g.sidecar_up = false;
+        g.offline = true;
+        assert!(!g.allows(gc_screen::ScreenClass::Sidecar));
+        assert!(h.state().screen.visible(&h.state().env.gates));
+    }
+    h.step();
+    assert!(has(
+        &h,
+        "Where you are (inferred from your Game.log, not reported by the game): last place Levski at 05:00 UTC"
+    ));
+    assert!(!has(&h, "TestPilot"));
+
+    // Without a handle (a shell that did not wire one), no line at all.
+    let mut bare = harness(HomeScreen::new(), FakeLocal::new());
+    bare.step();
+    assert!(!has(&bare, "Where you are"));
+}
+
 #[test]
 fn home_with_data_names_its_controls() {
     let e = engine();
-    let mut h = harness(HomeScreen::new(), e.core.api());
+    let mut h = harness(HomeScreen::new().with_here(here_at_levski()), e.core.api());
     until(&mut h, "the donut legend", |h| has(h, "Completed: 1"));
+    // The "where you are" line is in the accessibility tree as text.
+    assert!(has(&h, "Where you are (inferred"));
     let mut bad: Vec<String> = unnamed_controls(&h)
         .into_iter()
         .map(|c| format!("Missions: {c}"))

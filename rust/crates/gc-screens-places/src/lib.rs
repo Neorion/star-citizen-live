@@ -22,13 +22,14 @@
 //! not pass members in the JS either).
 //!
 //! Location reports are kept by the sidecar
-//! (`functions/locationReports.js`), not by this crate. One line observer,
-//! [`here`], keeps "where you are" from the live Game.log in memory
-//! (inferred, shown on the Map tab, never saved or sent).
+//! (`functions/locationReports.js`), not by this crate. "Where you are"
+//! ([`here`], gc-travel's `here`, re-exported) is kept from the live
+//! Game.log in memory by one line observer (inferred, never saved or
+//! sent); the Map tab and the Home tab share it.
 
 pub mod assets;
 mod draw;
-pub mod here;
+pub use gc_travel::here;
 pub mod location_page;
 pub mod map_page;
 pub mod model;
@@ -54,8 +55,18 @@ pub const LOCATION_PREFIXES: [&str; 2] = ["/locations/", "/location/"];
 
 /// Adds this crate's screens. `data_dir` is unused: this crate keeps no
 /// files of its own (reports live in the sidecar's store).
-pub fn install(_data_dir: &Path, observers: &mut Observers, r: &mut Registry) {
-    let here = here::HereHandle::default();
+pub fn install(data_dir: &Path, observers: &mut Observers, r: &mut Registry) {
+    install_with_here(data_dir, observers, r, here::HereHandle::default());
+}
+
+/// Like [`install`], over a "where you are" handle the caller also gives
+/// the Home tab. Adds the handle's one observer.
+pub fn install_with_here(
+    _data_dir: &Path,
+    observers: &mut Observers,
+    r: &mut Registry,
+    here: here::HereHandle,
+) {
     observers.add(here.observer());
     register_full(r, MapAssets::discover(), here);
 }

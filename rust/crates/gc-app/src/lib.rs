@@ -42,13 +42,16 @@ pub fn registry(data_dir: &std::path::Path) -> Registry {
 pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers, ServerFeeds) {
     let mut r = Registry::default();
     let mut obs = Observers::default();
-    gc_screens_local::register(&mut r);
+    // "Where you are": one observer (added by the places crate), shown on
+    // Home (no sidecar needed) and on the Map tab.
+    let here = gc_travel::here::HereHandle::default();
+    gc_screens_local::register_with_here(&mut r, here.clone());
     gc_screens_identity::register_with(
         &mut r,
         gc_screens_identity::IdentityConfig::with_data_dir(data_dir),
     );
     gc_screens_social::register(&mut r);
-    gc_screens_places::install(data_dir, &mut obs, &mut r);
+    gc_screens_places::install_with_here(data_dir, &mut obs, &mut r, here);
     let insights = gc_insights::install(data_dir, &mut obs, &mut r);
     let ledger = gc_ledger::install(data_dir, &mut obs, &mut r);
     let stability = gc_stability::install(data_dir, &data_dir.join(runtime::ENGINE_DIR), &mut obs);

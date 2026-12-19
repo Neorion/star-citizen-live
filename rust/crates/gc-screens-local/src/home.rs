@@ -260,6 +260,9 @@ pub struct HomeScreen {
     t_dest: TableState,
     t_leaves: TableState,
     t_rules: TableState,
+
+    /// "Where you are" from the live log, when the app gives one.
+    here: Option<gc_travel::here::HereHandle>,
 }
 
 impl Default for HomeScreen {
@@ -304,6 +307,7 @@ impl Default for HomeScreen {
             t_dest: TableState::default(),
             t_leaves: TableState::default(),
             t_rules: TableState::default(),
+            here: None,
         }
     }
 }
@@ -311,6 +315,13 @@ impl Default for HomeScreen {
 impl HomeScreen {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Shows "where you are" from this handle, the one the Map tab reads.
+    /// Game-log only, so it shows with no sidecar and in Offline Mode.
+    pub fn with_here(mut self, here: gc_travel::here::HereHandle) -> Self {
+        self.here = Some(here);
+        self
     }
 
     /// The current view model (tests).
@@ -1487,6 +1498,13 @@ impl Screen for HomeScreen {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 self.header(ui, cx);
+                if let Some(here) = &self.here {
+                    ui.label(
+                        egui::RichText::new(gc_travel::here::text(&here.get()))
+                            .color(theme::MUTED),
+                    );
+                    ui.add_space(6.0);
+                }
                 if let Some(d) = self.data.clone() {
                     if self.filters_open {
                         self.filters_panel(ui, cx, &d);

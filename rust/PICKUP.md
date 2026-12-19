@@ -992,9 +992,15 @@ in `gc_parse::current` (re-run of the rule check, verified on real logs):
 - The Map tab now has a "Where you are" line above the map: last place,
   last quantum arrival and in or out of monitored space, from the live
   Game.log only, in memory only, labelled "inferred from your Game.log,
-  not reported by the game" (`gc-screens-places` `here`). Like the rest of
-  the Map tab it shows only while the sidecar runs (inferred from the
-  screen class; not seen in the running app yet). Place codes get names
+  not reported by the game" (`gc_travel::here`, re-exported by
+  gc-screens-places). Like the rest of the Map tab it shows only while the
+  sidecar runs (inferred from the screen class; not seen in the running
+  app yet).
+- **Also on Home (2026-12-19, Neo: "Add it to Home").** The same line, from
+  the same observer and state, now sits under the Home tab's header, so it
+  shows with the sidecar down and in Offline Mode (tested headless:
+  `home_shows_where_you_are_with_no_sidecar_and_offline`; not yet seen in
+  the running app). The Map tab keeps its copy. Place codes get names
   through `gc_travel::names::location` (`RR_P2_L4` is Checkmate,
   `RR_CRU_L1` CRU-L1 Ambitious Dream Station, `RR_JP_StantonPyro` Pyro
   Gateway (Stanton); codes not in the table are tidied and shown as
@@ -1040,8 +1046,8 @@ elevator itself is the `CSCLoadingPlatformManager` platform-state line
    have changed.
 3. **Ship destroyed on 5.0:** verified on 4.10 only; confirm on the first
    5.0 log with a `<Vehicle Destroyed>` line (the rule check counts it).
-4. **Not checked in the running app:** the Map tab's "Where you are" line
-   and the Deaths changes were tested by unit tests only.
+4. **Not checked in the running app:** the "Where you are" line (Home and
+   Map tabs) and the Deaths changes were tested by unit tests only.
 5. U2 (telemetry reader) still waits on Neo's licence decision; nothing of
    the SDK is in the code.
 

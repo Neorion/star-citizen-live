@@ -5,7 +5,8 @@
 //!
 //! - [`HomeScreen`] (tab `home`): Analyze filters, KPIs, Missions, Quantum,
 //!   Pilots, Deaths & kills, When you fly; Advanced mode adds Activity Tree,
-//!   Parser rules and Raw log.
+//!   Parser rules and Raw log. With [`register_with_here`] it also shows
+//!   "where you are" (inferred from the live log, no sidecar needed).
 //! - [`FeedScreen`] (Network sub-view `network/feed`): the live feed.
 //! - [`MyLogsPage`] (page `/logs`): corpus, folder browser, import, re-scan.
 //! - [`LibraryScreen`] (tab `library`, feature `library`): snapshots.
@@ -38,7 +39,17 @@ use gc_screen::Registry;
 
 /// Adds this crate's tabs, Network sub-view and pages.
 pub fn register(r: &mut Registry) {
-    r.tab(0, HomeScreen::new());
+    register_tabs(r, HomeScreen::new());
+}
+
+/// Like [`register`], with Home showing "where you are" from this handle
+/// (the app feeds it with gc-travel's observer, shared with the Map tab).
+pub fn register_with_here(r: &mut Registry, here: gc_travel::here::HereHandle) {
+    register_tabs(r, HomeScreen::new().with_here(here));
+}
+
+fn register_tabs(r: &mut Registry, home: HomeScreen) {
+    r.tab(0, home);
     r.tab(90, LibraryScreen::new());
     r.network(0, FeedScreen::new());
     r.page(LogsPages);

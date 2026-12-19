@@ -1,24 +1,25 @@
 //! "Where you are", inferred from the live Game.log: the last place the
-//! game named for you and whether you are in monitored space. Candidate
-//! events for the Map tab and the planned last-ship-location item. The
-//! game does not report your position in the log, so every value here is
-//! labelled inferred on screen.
+//! game named for you and whether you are in monitored space. One observer
+//! and one state, shown on the Home tab (works with no sidecar and in
+//! Offline Mode) and the Map tab, and the base of the planned
+//! last-ship-location item. The game does not report your position in the
+//! log, so every value here is labelled inferred on screen ([`text`]).
 //!
 //! Lines read (all verified present on 4.10 and 5.0, see `rust/PICKUP.md`
 //! "U1 results"):
 //! - `location:inventory` (`<RequestLocationInventory>`, read by
 //!   `gc_parse::current`): the place whose inventory the game asked for,
-//!   a station, city or outpost code. Shown through
-//!   `gc_travel::names::location`.
+//!   a station, city or outpost code. Shown through [`names::location`].
 //! - `hud:notification` "Entered Monitored Space" / "Exited Monitored
 //!   Space" / "Monitored Space Restored" / "Monitored Space Down": no place
 //!   name, only in or out.
 //! - `quantum:select` then `quantum:arrive` for the same ship: arrived at
-//!   that destination (named through `gc_travel::names::name`).
+//!   that destination (named through [`names::name`]).
 //!
 //! Only the live log's new lines count (not replays or old logs), kept in
 //! memory, never saved or sent anywhere. A new game launch clears it.
 
+use crate::names;
 use gc_core::{LineObserver, ObservedBatch};
 use gc_model::ParsedLine;
 use std::sync::{Arc, Mutex};
@@ -54,7 +55,7 @@ impl Here {
             "location:inventory" => {
                 if let Some(code) = l.str_field("location") {
                     self.place = Some(Seen {
-                        value: gc_travel::names::location(code).text,
+                        value: names::location(code).text,
                         at,
                     });
                 }
@@ -89,9 +90,9 @@ impl Here {
                 let v = l.str_field("vehicle").unwrap_or("");
                 if let Some(i) = self.picked.iter().position(|(s, _)| s == v) {
                     let (_, d) = self.picked.remove(i);
-                    if gc_travel::names::learnable(&d) {
+                    if names::learnable(&d) {
                         self.arrived = Some(Seen {
-                            value: gc_travel::names::name(&d).text,
+                            value: names::name(&d).text,
                             at,
                         });
                     }
@@ -102,7 +103,7 @@ impl Here {
     }
 }
 
-/// Shared between the observer and the Map tab.
+/// Shared between the observer and the screens that show it (Home, Map).
 #[derive(Clone, Default)]
 pub struct HereHandle(Arc<Mutex<Here>>);
 
@@ -133,6 +134,43 @@ impl LineObserver for HereObserver {
             }
         }
     }
+}
+
+/// `" at HH:MM UTC"` from a log timestamp, or nothing.
+fn hhmm(at: &Option<String>) -> String {
+    at.as_deref()
+        .and_then(|t| t.get(11..16))
+        .map(|t| format!(" at {t} UTC"))
+        .unwrap_or_default()
+}
+
+/// The one line both tabs show: what the live Game.log says about where
+/// you are. Inferred, never reported by the game as a position.
+pub fn text(h: &Here) -> String {
+    if h.is_empty() {
+        return "Where you are: nothing in this game session's log yet. \
+                Inferred from Game.log when the game names a place."
+            .to_string();
+    }
+    let mut parts = Vec::new();
+    if let Some(p) = &h.place {
+        parts.push(format!("last place {}{}", p.value, hhmm(&p.at)));
+    }
+    if let Some(a) = &h.arrived {
+        parts.push(format!("quantum arrival {}{}", a.value, hhmm(&a.at)));
+    }
+    if let Some(m) = &h.monitored {
+        let s = if m.value {
+            "in monitored space"
+        } else {
+            "out of monitored space"
+        };
+        parts.push(format!("{s}{}", hhmm(&m.at)));
+    }
+    format!(
+        "Where you are (inferred from your Game.log, not reported by the game): {}",
+        parts.join(" \u{b7} ")
+    )
 }
 
 #[cfg(test)]

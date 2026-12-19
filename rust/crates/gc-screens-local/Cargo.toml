@@ -19,6 +19,9 @@ gc-ui-kit = { path = "../gc-ui-kit" }
 gc-capture = { path = "../gc-capture" }
 # The Stability tab reads the stability observer's store.
 gc-stability = { path = "../gc-stability" }
+# "Where you are" on Home: gc-travel's in-memory state from the live log
+# (the same state the Map tab shows).
+gc-travel = { path = "../gc-travel" }
 egui = "0.38"
 serde.workspace = true
 serde_json.workspace = true

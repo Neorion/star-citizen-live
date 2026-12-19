@@ -6,6 +6,8 @@
 //! - [`learn`]: pairs a selection with the same ship's arrival into a
 //!   [`Trip`]; the plausibility rule lives there.
 //! - [`names`]: readable names for the game's destination ids.
+//! - [`here`]: "where you are", inferred from the live log (in memory
+//!   only), shown on the Home and Map tabs.
 //! - [`store`]: the trips on the player's PC (`data_dir/travel/trips.json`),
 //!   the per-pair middle value and [`TravelHandle::estimate`], the lookup
 //!   for the route strip and stop-order suggestions.
@@ -20,6 +22,7 @@
 //! only: nothing is shared or sent anywhere; no ship id, player or path is
 //! kept.
 
+pub mod here;
 pub mod learn;
 pub mod names;
 pub mod parse;

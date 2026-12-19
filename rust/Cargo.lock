@@ -2342,6 +2342,7 @@ dependencies = [
  "gc-parse",
  "gc-screen",
  "gc-stability",
+ "gc-travel",
  "gc-ui-kit",
  "image",
  "regex",
