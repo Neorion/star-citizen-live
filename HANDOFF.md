@@ -1,0 +1,100 @@
+# HANDOFF: pick up here (any session, any machine)
+
+*Last updated 2026-12-19 at commit `0dda6a1` and after. Update this file whenever you
+stop work. Every hand-over must include it (Neo's rule, 2026-12-19).*
+
+## 1. Read these first, in this order
+
+1. **This file**: where work stands right now and what is in flight.
+2. [`rust/BRIEF.md`](rust/BRIEF.md): plain-English picture of the app, for Neo
+   and newcomers.
+3. [`rust/PICKUP.md`](rust/PICKUP.md): the agents' guide. **Its rules section is
+   binding**: never push upstream, publish nothing without Neo's yes, no personal
+   game data in commits, label verified versus inferred.
+4. [`rust/DECISIONS.md`](rust/DECISIONS.md) before changing anything shared.
+
+The root `AGENTS.md` and `CLAUDE.md` describe the **older Node app** on
+`master`, not this branch. For the Rust app, `rust/AGENTS.md` and
+`rust/CLAUDE.md` apply.
+
+## 2. Where the work is
+
+| What | Where |
+|---|---|
+| Rust app (the active product) | branch `rust-rebuild` of `Neorion/star-citizen-live`, folder `rust/` |
+| Older Node app | branch `master`; open pull request #21 (`feature/ledger` → `master`), waiting on Neo |
+| Map ideas source | separate repo `Neorion/Verseview` (VERSEMAP), read-only for this work |
+| Windows app builds | GitHub Actions workflow `rust` on every push: artifact `gc-app-windows-x64-<sha>` (single exe) and `GoonCitizen-rs-msi-<sha>` (installer). Artifacts expire; they are not releases |
+
+Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
+`claude/u1-log-50-*` have **no work left that is not on `rust-rebuild`**
+(checked 2026-12-19).
+
+## 3. State as of 2026-12-19
+
+- **Star Citizen 5.0 round U1: done** (commits `03766d8` to `92c65ad`, follow-up
+  `0dda6a1`). Rule checker, new ship-destroyed line, "Where you are" on Home and
+  Map, Nyx I names, five new ships. Details: PICKUP, "U1 results".
+- **CI:** all jobs passed on `92c65ad` after one rerun. The Windows speed check
+  failed once at 3.6 s on a slow runner, then passed at 0.4 s. On `0dda6a1`, the
+  tests and the Windows exe passed; check the speed and MSI jobs.
+- **Not yet seen by a person in the running app:** the "Where you are" line and
+  the Deaths change. Only automated tests have checked them.
+
+## 4. In flight / next (each needs Neo's go unless marked)
+
+1. **Better Map** (Neo, 2026-12-19: "the experience is very lacking"). The ideas
+   list is in `rust/BRIEF.md`, "Proposed next: a better Map". **Not started:
+   Neo picks which ones.** Known flaw: the Map tab is `ScreenClass::Sidecar`, so
+   it is hidden when the sidecar is off, even for its log-only parts.
+2. **U1 cargo check**: waits on Neo playing a 5.0 hauling contract and taking
+   one contract screenshot.
+3. **U2/U3 telemetry**: wait on Neo's decision on CIG's SDK licence. Add **no**
+   SDK code until then.
+4. **Publishing** (GitHub Releases, signing key): Neo's decision. Do not create
+   releases or tags without his explicit yes.
+
+## 5. Running the test app on Neo's Windows PC
+
+Neo tests a GitHub-built exe, not a local build. The layout, relative to the
+projects folder:
+
+```
+rust-rebuild-run/
+  start-gooncitizen-rs.cmd   starts the app at Idle priority, data in .\data
+  app/gc-app.exe             current test build (gc-app.old.exe = previous)
+  app-new/<sha>/             downloaded builds
+  data/                      the app's own data (never commit it)
+```
+
+To update it: download the `gc-app-windows-x64-<sha>` artifact with
+`gh run download <run-id> -n <artifact> -D app-new/<sha>`. Stop the running
+`gc-app` and its sidecar `node`. Copy the current exe to `gc-app.old.exe`,
+copy the new one in, update the commit in the start script's comment, then run
+the script.
+
+The start script sets `GC_DATA_DIR`, `SC_FABRIC=0` (no peer network), and
+`GC_SIDECAR_NODE` / `GC_SIDECAR_APP_DIR`, which point at the Node and JS files of
+the copy installed on 2026-12-03 under `%LOCALAPPDATA%\Programs\GoonCitizen-rs`.
+The JS was unchanged since then (checked 2026-12-19). Without those two
+variables the sidecar can't start, and the Map and Missions tabs stay hidden.
+
+**Limits on Neo's PC:** he plays while agents work. Build at Idle priority with
+`cargo -j 2`, run tests for one crate at a time, and leave full builds to CI.
+Check C: has at least 20 GB free first (it filled up on 2026-12-18). The game
+install and its logs are read-only. Never write there.
+
+## 6. Moving to another machine
+
+- `git fetch origin && git switch rust-rebuild && git pull --ff-only`.
+- macOS notes are in PICKUP, "Set up on macOS". Never regenerate the golden
+  files on a Mac.
+- Personal data (Game.log files, screenshots, the app's `data/` folder) is not
+  in the repo and must not be. Ask Neo for sample logs if you need real lines,
+  and keep them out of commits.
+
+## 7. Before you stop
+
+Update section 3 and section 4 above, plus PICKUP's tables. Commit with the
+co-author line, and push to `origin rust-rebuild` (fetch, rebase, then
+`git push origin HEAD:rust-rebuild`, never force).

@@ -1,5 +1,8 @@
 # Pickup guide for the next agent
 
+> **Start with [`../HANDOFF.md`](../HANDOFF.md)** (what is in flight right now) and
+> [`BRIEF.md`](BRIEF.md) (plain-English picture for Neo). Update HANDOFF.md whenever you stop.
+
 You are picking up the Rust rebuild of the GoonCitizen desktop app on the
 `rust-rebuild` branch of `Neorion/star-citizen-live`. Read this file, then
 [`README.md`](README.md) for the picture, then [`DECISIONS.md`](DECISIONS.md)
