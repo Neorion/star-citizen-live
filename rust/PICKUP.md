@@ -973,6 +973,11 @@ Built on branch `u2/telemetry`, merged to `rust-rebuild`. What exists:
   `gc-app` depends on the crate; inside `gc-app` only the settings view,
   shell, settings and `main.rs` touch it (not the server feeds, overlay,
   voice or runtime); the SDK pin matches everywhere.
+- **CI (verified):** run 50565993951 on `b8f3644` passed every job: Windows
+  and Linux tests, both speed tests (Windows 4 GiB with the reader off:
+  launch to live feed 785 and 573 ms, 57 to 64 MB, idle CPU 0.00 to 0.01 %),
+  and the MSI build, upgrade, install (both SDK notice files present),
+  self-check and uninstall. 1,244 tests pass locally (Linux).
 
 **Not done or not checked (inferred unless tested):**
 
