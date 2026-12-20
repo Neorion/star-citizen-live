@@ -8,6 +8,7 @@
 
 use crate::overlay_view::{overlay_id, GroupGate, SharedOverlay};
 use crate::settings::AppSettings;
+use crate::telemetry_view::TelemetryPanel;
 use crate::tray::TrayCmd;
 use crate::voice::view::{group_from_route, overlay_line, Outcome};
 use crate::voice::VoiceUi;
@@ -352,6 +353,8 @@ pub struct Shell {
     voice: Option<VoiceUi>,
     /// The (sidecar up, identity) the voice state was last read for.
     voice_refreshed: Option<Option<String>>,
+    /// Settings > Game telemetry (gc-telemetry), when attached.
+    telemetry: Option<TelemetryPanel>,
 }
 
 impl Shell {
@@ -440,6 +443,7 @@ impl Shell {
             activity_sent: None,
             voice: None,
             voice_refreshed: None,
+            telemetry: None,
         }
     }
 
@@ -458,6 +462,10 @@ impl Shell {
     }
     pub fn voice(&self) -> Option<&VoiceUi> {
         self.voice.as_ref()
+    }
+    /// The game's own telemetry: the Settings > Game telemetry section.
+    pub fn attach_telemetry(&mut self, panel: TelemetryPanel) {
+        self.telemetry = Some(panel);
     }
     pub fn has_tray(&self) -> bool {
         self.tray.is_some()
@@ -1699,6 +1707,15 @@ impl Shell {
                 (VOICE_SECTION.to_string(), "Voice".to_string()),
             );
         }
+        if self.telemetry.is_some() {
+            sections.insert(
+                LOCAL_SECTIONS.len(),
+                (
+                    crate::telemetry_view::SECTION.to_string(),
+                    crate::telemetry_view::TITLE.to_string(),
+                ),
+            );
+        }
         if !sections.iter().any(|(id, _)| *id == self.settings_section) {
             self.settings_section = sections[0].0.clone();
         }
@@ -1748,6 +1765,13 @@ impl Shell {
             "app/overlay" => self.overlay_settings(ui, ctx),
             "app/updates" => self.update_settings(ui),
             VOICE_SECTION => self.voice_settings(ui),
+            crate::telemetry_view::SECTION => {
+                if let Some(t) = self.telemetry.as_mut() {
+                    if t.show(ui, &mut self.settings.telemetry) {
+                        self.save_settings();
+                    }
+                }
+            }
             "app/data" => {
                 widgets::section_label(ui, "Data folder");
                 ui.label("Settings, history and snapshots live here, apart from the Electron app.");

@@ -90,6 +90,7 @@ fn main() -> eframe::Result {
                 started.voice_remote,
                 Arc::new(move || voice_ctx.request_repaint_of(egui::ViewportId::ROOT)),
             );
+            let shell_telemetry = app_settings.telemetry.clone();
             let mut shell = Shell::new(ShellParts {
                 registry,
                 local: started.local,
@@ -103,6 +104,15 @@ fn main() -> eframe::Result {
                 overlay: Some(started.overlay),
             });
             shell.attach_voice(voice);
+            // The game's own telemetry (off by default; its thread starts
+            // only when the player turns it on).
+            let tele_ctx = cc.egui_ctx.clone();
+            let telemetry = gc_app::telemetry_view::TelemetryPanel::new(
+                &shell_telemetry,
+                Box::new(gc_telemetry::secret::Keychain),
+                Arc::new(move || tele_ctx.request_repaint_of(egui::ViewportId::ROOT)),
+            );
+            shell.attach_telemetry(telemetry);
             shell.attach_restart(restart_in);
             // Hide to tray where there is one; without it closing quits.
             let tray = if gc_app::tray::SUPPORTED {

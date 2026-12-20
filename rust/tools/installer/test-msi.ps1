@@ -152,7 +152,7 @@ foreach ($e in @(Get-MachineArpEntry)) {
     Write-Host "info HKLM Apps entry: $($e.PSChildName) InstallLocation=$($e.PSObject.Properties['InstallLocation'] | ForEach-Object Value)"
 }
 
-foreach ($rel in 'gc-app.exe', 'node\node.exe', 'node\LICENSE', 'app\scripts\node.js',
+foreach ($rel in 'gc-app.exe', 'STARCITIZEN-SDK-LICENSE.txt', 'STARCITIZEN-SDK-NOTICE.txt', 'node\node.exe', 'node\LICENSE', 'app\scripts\node.js',
     'app\package.json', 'app\assets\index.html', 'app\assets\map\manifest.json',
     'app\node_modules\@fabric\core\package.json', 'app\node_modules\@fabric\http\package.json',
     'app\node_modules\@fabric\hub\package.json', 'app\node_modules\@fabric\discord\package.json') {

@@ -61,7 +61,7 @@ These rules are not optional:
 | Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
 | Voice | Group voice and push-to-talk | Built 2026-12-03, final merge `0c29aeb`: two app copies talk over a real WebRTC mesh with fake audio devices and push-to-talk gates the sound; the mesh links with a real headless Chrome both ways, including Chrome's hidden (mDNS) addresses, here and on the Linux CI machine (verified). CI run 47089648029 passed the Windows and Linux tests and both speed tests (Windows 4 GiB: launch to live feed 675 and 633 ms, 55 to 59 MB, idle CPU 0.01 to 0.03 %) (verified); the MSI installed, passed its self-check with the bundled Node sidecar healthy, and uninstalled cleanly (verified). macOS was not tested: GitHub had no macOS machine free on three runs (jobs cancelled with "not acquired by Runner"); run `cargo test --workspace` on the MacBook first. Real microphones, speakers, an Electron peer and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
 | Round 5 | Review findings 9 to 17 (not 14), Passport leftovers, stability and ship-usage tracking | Built 2026-12-03, merged at `8019c11`: 915 Rust tests pass (verified, Linux). CI run 47198402588 on `0b5d865` (same code plus docs) passed the Windows and Linux tests, both speed tests (Windows 4 GiB: launch to live feed 640 and 639 ms, 55 to 64 MB, idle CPU 0.01 to 0.03 %, no archive re-read) and the MSI install, self-check and uninstall (verified); macOS was cancelled again for lack of a free machine, so run `cargo test --workspace` on the MacBook first. Real game logs on SNOWFLAKE, an installed Electron history folder and a real phone scanning the QR code not tried yet (inferred) |
-| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check waits on Neo's first 5.0 hauling session; Neo accepted CIG's Developer Terms on 2026-12-20 (UTC); U2 and U3 wait on Eric confirming nothing in the app is paid |
+| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check waits on Neo's first 5.0 hauling session; Neo accepted CIG's Developer Terms on 2026-12-20 (UTC) and Eric confirmed nothing in the app is paid; U2 (the telemetry reader) built 2026-12-20, see "U2 results"; U3 waits on Neo picking the order |
 | Next | Try voice and the Stability tab on SNOWFLAKE; finding 14 and the open decisions below (Neo's call); per-app account-sync rows; new features in "Feature backlog" below | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
@@ -875,13 +875,14 @@ fixtures by another open project (sc-feeder-client; third-party sample,
 |---|---|---|
 | **U1. 5.0 log check** | Neo plays one 5.0 session and gives the agent that session's Game.log (stays on his PC or the project folder, never committed). A new read-only tool counts, per rule, matched lines and lists unmatched line tags, so new or changed lines show up. Fix rules found broken (`vehicle:destroy` first), add `<RequestLocationInventory>` and monitored space, add Nyx I places (sectors, hubs, guild halls) to the location catalog, add the 5.0 ships, pods and MPUV modules to the ship and cargo-grid tables, re-check the Galaxy and Liberator grids, and check whether freight-elevator turn-ins batch in the cargo board. Fixtures use placeholders only | Neo's 5.0 Game.log |
 | **U0. Feed check on LIVE** | Neo turns on Game Telemetry once on 5.0 LIVE and runs CIG's own Telemetry Viewer as a player, to confirm frames arrive and at what rate (CIG's guide says about 20 a second, its API page about 30; 5.0 PTU builds served none). No code; a player using a finished tool needs no developer sign-up (licence section 4) | Neo, about 10 minutes |
-| **U2. Telemetry reader (T0)** | New crate on the SDK (option A), read-only, off until the player turns it on and pastes the passphrase; clear "off", "no passphrase", "wrong passphrase", "game not running" states; frames dropped, not queued, when busy; recorded frames for tests via the SDK's mock server; nothing leaves the PC | Neo's yes to the licence; Eric's view on the free-only clause |
+| **U2. Telemetry reader (T0)** | New crate on the SDK (option A), read-only, off until the player turns it on and pastes the passphrase; clear "off", "no passphrase", "wrong passphrase", "game not running" states; frames dropped, not queued, when busy; recorded frames for tests via the SDK's mock server; nothing leaves the PC | Built 2026-12-20 (see "U2 results") |
 | **U3. Features on the feed** | T3 last ship location (place names when you leave the seat, "reported by the game"), T5 session health in Stability (server frame rate, ping, packet loss, shard name), T8 cargo "you are here" and tracked contract, T4 tracked contract on the overlay; then T1, T2, T6 | U2, and Neo picking the order |
 
 ### U2 and U3 in detail (planned on the SDK, Neo 2026-12-19)
 
-Neo accepted the Developer Terms on 2026-12-20 (UTC). U2 starts once Eric
-confirms nothing in GoonCitizen, Fabric or Passport is paid. Any release that
+Neo accepted the Developer Terms on 2026-12-20 (UTC), and Eric confirmed the
+same day that nothing in GoonCitizen, Fabric or Passport is paid (Neo's
+words: "Eric confirmed"). U2 is built (see "U2 results"). Any release that
 includes the reader must also carry the SDK `LICENSE` and `NOTICE`, the
 "independent, not endorsed by RSI or CIG" line, and the pre-install
 explanation with a support and privacy contact. The pre-release
@@ -920,6 +921,89 @@ explanation with a support and privacy contact. The pre-release
 8. Tests use the SDK's mock server and recorded frames with placeholder
    names; the speed test gains a "telemetry on" run (target: idle CPU stays
    under 0.1 %).
+
+### U2 results (2026-12-20)
+
+Built on branch `u2/telemetry`, merged to `rust-rebuild`. What exists:
+
+- **Crate `gc-telemetry`.** Depends on CIG's SDK at commit
+  `6142464dc436238ea2b69ba714de5605272742ea` (release `sc-5.0.4`, game
+  "Star Citizen Alpha 5.0.0"), `sc-telemetry-client` and
+  `sc-telemetry-proto` from git, not vendored or changed. A pin bump means
+  changing the three `rev`s in its `Cargo.toml`, `SDK_PIN`, `SDK_RELEASE`
+  and `SDK_GAME` in `src/lib.rs`, this paragraph, and copying `LICENSE` and
+  `NOTICE` again into `rust/third_party/starcitizen-sdk/`
+  (`tests/boundaries.rs` checks the pin matches here).
+- **One background thread**, started only when the player first turns the
+  switch on. It runs the SDK's own game task (connect, reconnect with
+  back-off, stop after a refused passphrase) and rebuilds one latest-frame
+  snapshot twice a second: place names, jurisdiction, armistice, ship,
+  quantum travel, tracked contract, CrimeStat, and (when the game's Debug
+  Info option is on) shard, server frame rate and hitches, ping, packet
+  loss. The player handle and the aUEC balance are never read. The window
+  is woken only when the status changes kind; the Settings section
+  refreshes once a second while it is open and connected.
+- **Settings > Game telemetry** (shown in the app): the explanation the
+  licence asks for (what it does, what it never does, how data is used,
+  the passphrase, limits), the independence line, the contact line, an
+  off-by-default switch, the port (default 2942), a password box with Save
+  and Forget, the status line ("Off", "Connecting", "Game not running, or
+  Game Telemetry is off", "No passphrase", "Wrong passphrase", "Connected,
+  N frames a second", or the SDK's error), a "Try now" button, a preview of
+  what the game reports, and the SDK licence and NOTICE. The setting is
+  `telemetry: { enabled, port }` in `app-settings.json`.
+- **Passphrase** in the OS keychain through `keyring` 3.6.3 (Windows
+  Credential Manager, macOS Keychain, Linux kernel keyring; service
+  `GoonCitizen-rs`, account `game-telemetry`). Never in a file, settings,
+  SQLite, a log or a crash report.
+- **Nothing goes to SQLite yet.** The "derived moments" in item 6 belong to
+  the U3 features that use them.
+- **Installer:** `STARCITIZEN-SDK-LICENSE.txt` and
+  `STARCITIZEN-SDK-NOTICE.txt` next to `gc-app.exe` (new component
+  `SdkNotices`); `test-msi.ps1` checks both are installed.
+- **CI:** every job that compiles gets `arduino/setup-protoc` v3.0.0,
+  pinned by commit, protoc 29.x.
+- **Tests (verified, Linux):** 5 against CIG's mock server (off dials
+  nothing; connects, fills the snapshot without the handle or balance,
+  counts frames, makes **zero** TriggerGameAction calls, wakes the window a
+  handful of times, not per frame; a wrong passphrase stops retrying until
+  a new one; no passphrase asks for one; nothing listening reads as "game
+  not running"), 5 unit tests, and 4 boundary tests: no code of ours names
+  the action calls or reads the SDK's actions or channel receivers; only
+  `gc-app` depends on the crate; inside `gc-app` only the settings view,
+  shell, settings and `main.rs` touch it (not the server feeds, overlay,
+  voice or runtime); the SDK pin matches everywhere.
+
+**Not done or not checked (inferred unless tested):**
+
+- Never run against the real game. Neo's first try is the real test: turn
+  on Game Telemetry in the game, paste the passphrase in Settings > Game
+  telemetry, and read the status line.
+- No "telemetry on" speed-test run yet; the design keeps the thread asleep
+  while off and wakes it twice a second while connected.
+- "Schema newer than this app" is not shown: the stream's protocol ignores
+  fields it doesn't know, so the app can't tell. The SDK release the app
+  was built with is shown instead.
+- The SDK's own connect step lists the game's triggerable actions (a read,
+  inside the SDK). Our code never reads that list. If the game refuses the
+  list when Game Telemetry Actions is off, the connection would fail; not
+  checked against the real game yet.
+- The Linux kernel keyring forgets the passphrase at sign-out (inferred);
+  Windows and macOS keep it.
+- macOS not compiled or tested (no Mac machine; Mac work is off).
+
+**Before any release that includes the reader (release blockers):**
+
+1. A support and privacy contact (Neo to name it); it goes in
+   `gc_telemetry::CONTACT` and on the release page.
+2. The release page carries the explanation (`gc_telemetry::EXPLANATION`,
+   also shown in Settings) before download, and the independence line.
+3. Neo's yes to the release itself.
+
+**Building on Neo's PC now needs `protoc`** (the Protocol Buffers compiler)
+on PATH, because the SDK generates its code at build time. CI installs it
+itself. Installing it on Neo's PC needs his yes (for example
+`winget install Google.Protobuf`); agents never install it unasked.
 
 **U3, features (Neo picks the order):**
 
@@ -1099,8 +1183,9 @@ taken on 2026-12-03: yes.)
    CIG's telemetry SDK under its Developer Terms (free-only, data stays on
    the player's PC, 18+ developer). Neo said "Yes, plan on the SDK"
    (planning only), then on 2026-12-20 (UTC) "I accept the terms".
-   Still open: Eric's view on the free-only clause (U2 waits on it), and a
-   support and privacy contact (needed before any release with the reader). See "Star
+   Eric confirmed the free-only clause the same day ("Eric confirmed"), and
+   U2 is built. Still open: a support and privacy contact (needed before any
+   release with the reader). See "Star
    Citizen 5.0 plan".
 
 ## Known gaps and next steps

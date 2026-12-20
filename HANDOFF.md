@@ -50,9 +50,12 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
    it is hidden when the sidecar is off, even for its log-only parts.
 2. **U1 cargo check**: waits on Neo playing a 5.0 hauling contract and taking
    one contract screenshot.
-3. **U2/U3 telemetry**: Neo accepted CIG's Developer Terms on 2026-12-20 (UTC).
-   Add **no** SDK code until Eric confirms nothing in the app is paid (Neo's
-   condition). A release with the reader also needs a support and privacy contact.
+3. **U2/U3 telemetry**: Neo accepted CIG's Developer Terms on 2026-12-20 (UTC)
+   and Eric confirmed nothing in the app is paid. U2, the read-only reader
+   (`gc-telemetry`, Settings > Game telemetry), is built; see "U2 results" in
+   `rust/PICKUP.md`. Building now needs `protoc` on PATH; installing it on Neo's
+   PC needs his yes. A release with the reader also needs a support and privacy
+   contact. U3 waits on Neo picking the order.
 4. **Publishing:** on 2026-12-19, Neo said "Publish pre-release". The first public
    **pre-release** is `rust-v0.1.0-pre.20261219`: the unsigned MSI from commit
    `0dda6a1` plus `SHA256SUMS.txt`. Still open: the signing key, the real version

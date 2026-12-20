@@ -19,6 +19,7 @@ pub mod self_check;
 pub mod server_feeds;
 pub mod settings;
 pub mod shell;
+pub mod telemetry_view;
 pub mod tray;
 pub mod voice;
 

@@ -45,6 +45,7 @@
     <Feature Id="Main" Title="GoonCitizen-rs" AllowAbsent="no">
       <ComponentRef Id="AppExe" />
       <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="SdkNotices" />
       <ComponentGroupRef Id="BundleFiles" />
     </Feature>
 
@@ -56,6 +57,18 @@
       <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
       <!-- Removed only when empty (other per-user apps live there too). -->
       <RemoveFolder Id="RemoveProgramsDir" Directory="ProgramsDir" On="uninstall" />
+    </Component>
+
+    <!-- CIG's Star Citizen SDK (used by gc-telemetry): its licence says the
+         LICENSE and NOTICE go with every copy. Copied unchanged from the
+         pinned SDK commit into rust/third_party/starcitizen-sdk/. -->
+    <Component Id="SdkNotices" Directory="INSTALLFOLDER" Guid="4078D25A-F436-4550-9B00-0B461F90AD70">
+      <File Id="SdkLicense" Name="STARCITIZEN-SDK-LICENSE.txt"
+            Source="$(sys.SOURCEFILEDIR)..\..\third_party\starcitizen-sdk\LICENSE" KeyPath="no" />
+      <File Id="SdkNotice" Name="STARCITIZEN-SDK-NOTICE.txt"
+            Source="$(sys.SOURCEFILEDIR)..\..\third_party\starcitizen-sdk\NOTICE" KeyPath="no" />
+      <RegistryValue Root="HKCU" Key="Software\GoonCitizen-rs\Installer" Name="SdkNotices"
+                     Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
     <StandardDirectory Id="ProgramMenuFolder">

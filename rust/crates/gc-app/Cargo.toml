@@ -41,6 +41,8 @@ gc-voice-rtc = { path = "../gc-voice-rtc" }
 gc-audio = { path = "../gc-audio" }
 gc-ptt = { path = "../gc-ptt", features = ["egui"] }
 gc-screens-voice = { path = "../gc-screens-voice" }
+# The game's own telemetry (CIG's SDK), read-only and local only.
+gc-telemetry = { path = "../gc-telemetry" }
 serde.workspace = true
 serde_json.workspace = true
 egui = "0.38"

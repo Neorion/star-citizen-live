@@ -124,6 +124,25 @@ pub struct VoiceLocalSettings {
     pub peer_volumes: BTreeMap<String, f32>,
 }
 
+/// The game's own telemetry (gc-telemetry). Off by default; the
+/// passphrase is in the OS keychain, never here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TelemetrySettings {
+    pub enabled: bool,
+    /// The game's telemetry port on this PC (`127.0.0.1` only).
+    pub port: u16,
+}
+
+impl Default for TelemetrySettings {
+    fn default() -> Self {
+        TelemetrySettings {
+            enabled: false,
+            port: gc_telemetry::DEFAULT_PORT,
+        }
+    }
+}
+
 /// `app-settings.json`: what only this machine needs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -151,6 +170,8 @@ pub struct AppSettings {
     pub identity_auto_lock_minutes: u32,
     /// Group voice: per-member volumes.
     pub voice: VoiceLocalSettings,
+    /// Settings > Game telemetry (off by default).
+    pub telemetry: TelemetrySettings,
     /// The Electron app's history folder the player asked to import (review
     /// finding 12). The core imports it at the next start; the outcome
     /// clears it.
@@ -175,6 +196,7 @@ impl Default for AppSettings {
             quit_on_close: false,
             identity_auto_lock_minutes: crate::autolock::DEFAULT_MINUTES,
             voice: VoiceLocalSettings::default(),
+            telemetry: TelemetrySettings::default(),
             electron_import: None,
             electron_imported: false,
         }
@@ -359,6 +381,20 @@ mod tests {
 
     /// A saved overlay position survives a quit and a restart: it is
     /// written, read back, and placed as the overlay window's position.
+    #[test]
+    fn game_telemetry_is_off_by_default_and_old_files_still_load() {
+        let s = AppSettings::default();
+        assert!(!s.telemetry.enabled);
+        assert_eq!(s.telemetry.port, gc_telemetry::DEFAULT_PORT);
+        // A file from before the telemetry setting existed.
+        let old: AppSettings = serde_json::from_str(r#"{"notifications":false}"#).unwrap();
+        assert!(!old.telemetry.enabled);
+        // The passphrase is never part of the settings file.
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"telemetry\":{\"enabled\":false,\"port\":2942}"));
+        assert!(!json.to_lowercase().contains("passphrase"));
+    }
+
     #[test]
     fn a_moved_overlay_position_comes_back_after_a_restart() {
         let dir = tempfile::tempdir().unwrap();

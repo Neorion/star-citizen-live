@@ -1,0 +1,32 @@
+[package]
+name = "gc-telemetry"
+description = "Reads the game's own telemetry stream (CIG's Star Citizen SDK) on this PC, read-only: no game actions, nothing leaves the device."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# CIG's official Star Citizen SDK, pinned to one commit ("Publish Star
+# Citizen SDK sc-5.0.4", game "Star Citizen Alpha 5.0.0"). Used as is, never
+# vendored or changed. Its licence is the Star Citizen Developer Terms
+# (rust/third_party/starcitizen-sdk/LICENSE); building needs `protoc`.
+# tests/boundaries.rs checks the pin matches SDK_PIN in src/lib.rs.
+sc-telemetry-client = { git = "https://github.com/cig-oss/starcitizen-sdk", rev = "6142464dc436238ea2b69ba714de5605272742ea" }
+sc-telemetry-proto = { git = "https://github.com/cig-oss/starcitizen-sdk", rev = "6142464dc436238ea2b69ba714de5605272742ea" }
+tokio = { version = "1.45", features = ["rt", "sync", "time", "macros"] }
+zeroize = "1.8"
+
+# The passphrase lives in the OS keychain: Windows Credential Manager, the
+# macOS Keychain, the Linux kernel keyring (no D-Bus, so no second zbus).
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["linux-native"] }
+
+[dev-dependencies]
+sc-telemetry-mock = { git = "https://github.com/cig-oss/starcitizen-sdk", rev = "6142464dc436238ea2b69ba714de5605272742ea" }
+tokio = { version = "1.45", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }

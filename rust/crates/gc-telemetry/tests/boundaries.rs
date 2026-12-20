@@ -1,0 +1,185 @@
+//! The licence's rules, checked on the source tree:
+//!
+//! - read-only: no code of ours can trigger a game action;
+//! - local only: telemetry reaches no server route, Fabric message, overlay
+//!   group view, voice payload or dashboard field;
+//! - the SDK pin in Cargo.toml matches the one the docs and code name.
+
+use std::path::{Path, PathBuf};
+
+fn rust_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        if p.is_dir() {
+            if name == "target" || name.starts_with('.') {
+                continue;
+            }
+            rust_files(&p, out);
+        } else if name.ends_with(".rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// Names that reach the game's action calls, anywhere in our code.
+const ACTION_WORDS: &[&str] = &[
+    "trigger_game_action",
+    "TriggerGameAction",
+    "list_triggerable_actions",
+    "ListTriggerableActions",
+    "TriggerableAction",
+    "service_client",
+    "GameTelemetryServiceClient",
+    "ActionsReceiver",
+    "ChannelReceiver",
+];
+/// The SDK's actions list and its live channel (which can call any RPC),
+/// in files that use the SDK.
+const RECEIVER_WORDS: &[&str] = &[
+    "rx.actions",
+    "rx.channel",
+    ".actions.borrow",
+    ".channel.borrow",
+    ".actions.changed",
+    ".channel.changed",
+];
+
+#[test]
+fn no_code_of_ours_can_trigger_a_game_action() {
+    let mut files = Vec::new();
+    rust_files(&rust_dir().join("crates"), &mut files);
+    let me = Path::new(file!()).file_name().unwrap().to_owned();
+    let mut hits = Vec::new();
+    for f in &files {
+        if f.file_name() == Some(&me) {
+            continue;
+        }
+        let text = std::fs::read_to_string(f).unwrap();
+        let uses_sdk = text.contains("sc_telemetry");
+        for (n, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            let receivers = if uses_sdk { RECEIVER_WORDS } else { &[] };
+            for w in ACTION_WORDS.iter().chain(receivers) {
+                if code.contains(w) {
+                    hits.push(format!("{}:{}: {}", f.display(), n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "game-action code found:\n{}",
+        hits.join("\n")
+    );
+}
+
+/// Crates that carry data off the PC or to other players.
+const SHARING_CRATES: &[&str] = &[
+    "gc-server",
+    "gc-bridge",
+    "gc-overlay",
+    "gc-voice",
+    "gc-voice-rtc",
+    "gc-screens-social",
+    "gc-core",
+    "gc-model",
+];
+
+#[test]
+fn only_the_app_depends_on_the_reader() {
+    let crates = rust_dir().join("crates");
+    let mut dependents = Vec::new();
+    for e in std::fs::read_dir(&crates).unwrap() {
+        let dir = e.unwrap().path();
+        let name = dir.file_name().unwrap().to_string_lossy().to_string();
+        if name == "gc-telemetry" {
+            continue;
+        }
+        let Ok(toml) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
+            continue;
+        };
+        if toml.contains("gc-telemetry") {
+            dependents.push(name);
+        }
+    }
+    assert_eq!(dependents, vec!["gc-app".to_string()]);
+    for c in SHARING_CRATES {
+        assert!(
+            !dependents.iter().any(|d| d == c),
+            "{c} depends on gc-telemetry"
+        );
+    }
+}
+
+#[test]
+fn the_app_keeps_telemetry_out_of_what_it_shares() {
+    // Inside gc-app, only the settings view, the shell and main.rs may
+    // touch the reader; the server feeds, overlay view, voice and runtime
+    // (which feed the dashboard, Fabric and other players) may not.
+    let src = rust_dir().join("crates/gc-app/src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    let allowed = ["telemetry_view.rs", "shell.rs", "main.rs", "settings.rs"];
+    let mut hits = Vec::new();
+    for f in &files {
+        let name = f.file_name().unwrap().to_string_lossy().to_string();
+        if allowed.contains(&name.as_str()) {
+            continue;
+        }
+        // lib.rs may declare the module, and nothing more.
+        let text = std::fs::read_to_string(f)
+            .unwrap()
+            .replace("pub mod telemetry_view;", "");
+        if text.contains("gc_telemetry") || text.contains("telemetry_view") {
+            hits.push(f.display().to_string());
+        }
+    }
+    assert!(hits.is_empty(), "telemetry used in: {hits:?}");
+}
+
+#[test]
+fn the_sdk_pin_is_the_same_everywhere() {
+    let toml =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    let revs: Vec<&str> = toml
+        .lines()
+        .filter_map(|l| l.split("rev = \"").nth(1))
+        .map(|r| r.split('"').next().unwrap())
+        .collect();
+    assert_eq!(revs.len(), 3, "client, proto and mock are pinned");
+    for r in &revs {
+        assert_eq!(*r, gc_telemetry::SDK_PIN);
+    }
+    let pickup = std::fs::read_to_string(rust_dir().join("PICKUP.md")).unwrap();
+    assert!(
+        pickup.contains(gc_telemetry::SDK_PIN) && pickup.contains(gc_telemetry::SDK_RELEASE),
+        "PICKUP.md names the SDK pin and release"
+    );
+    let notes =
+        std::fs::read_to_string(rust_dir().join("third_party/starcitizen-sdk/README.md")).unwrap();
+    assert!(notes.contains(gc_telemetry::SDK_PIN));
+    // The licence files are the SDK's own.
+    assert!(gc_telemetry::SDK_LICENSE.starts_with("Star Citizen Developer Terms and Licence"));
+    assert!(gc_telemetry::SDK_NOTICE.starts_with("Star Citizen SDK"));
+}
+
+#[test]
+fn the_release_page_text_matches_the_app() {
+    let doc = std::fs::read_to_string(rust_dir().join("docs/game-telemetry.md")).unwrap();
+    for (head, body) in gc_telemetry::EXPLANATION {
+        assert!(
+            doc.contains(&format!("## {head}")),
+            "missing heading {head}"
+        );
+        assert!(
+            doc.contains(body),
+            "docs/game-telemetry.md differs under {head}"
+        );
+    }
+    assert!(doc.contains(gc_telemetry::INDEPENDENCE));
+}
