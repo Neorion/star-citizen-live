@@ -24,6 +24,7 @@ The root `AGENTS.md` and `CLAUDE.md` describe the **older Node app** on
 | Rust app (the active product) | branch `rust-rebuild` of `Neorion/star-citizen-live`, folder `rust/` |
 | Older Node app | branch `master`; open pull request #21 (`feature/ledger` → `master`), waiting on Neo |
 | Map ideas source | separate repo `Neorion/Verseview` (VERSEMAP), read-only for this work |
+| Public test download | GitHub pre-release `rust-v0.1.0-pre.20261219` (unsigned MSI, built from `0dda6a1`) |
 | Windows app builds | GitHub Actions workflow `rust` on every push: artifact `gc-app-windows-x64-<sha>` (single exe) and `GoonCitizen-rs-msi-<sha>` (installer). Artifacts expire; they are not releases |
 
 Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
@@ -51,8 +52,11 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
    one contract screenshot.
 3. **U2/U3 telemetry**: wait on Neo's decision on CIG's SDK licence. Add **no**
    SDK code until then.
-4. **Publishing** (GitHub Releases, signing key): Neo's decision. Do not create
-   releases or tags without his explicit yes.
+4. **Publishing:** on 2026-12-19, Neo said "Publish pre-release". The first public
+   **pre-release** is `rust-v0.1.0-pre.20261219`: the unsigned MSI from commit
+   `0dda6a1` plus `SHA256SUMS.txt`. Still open: the signing key, the real version
+   numbers, and whether the updater ever reads Releases. Each **new** release or
+   tag still needs Neo's explicit yes.
 
 ## 5. Running the test app on Neo's Windows PC
 

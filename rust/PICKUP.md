@@ -1074,7 +1074,11 @@ taken on 2026-12-03: yes.)
    do not contact upstream.
 5. **Release signing key and where releases go** (item 15): who holds the
    private key, and whether to publish on the fork's GitHub Releases.
-   Nothing is published until he decides.
+   Partly taken on 2026-12-19, when Neo said "Publish pre-release". The
+   pre-release `rust-v0.1.0-pre.20261219` holds the **unsigned** MSI from
+   `0dda6a1` and a SHA-256 checksum file (verified on GitHub). The signing
+   key, real version numbers and the updater source are still open. Each
+   further release or tag needs his yes.
 6. **Beside Electron or instead of it** (item 4), and the sidecar's inbound
    Fabric connections (item 6).
 7. **Privacy in old branches.** The fork is public, and its `master` history
