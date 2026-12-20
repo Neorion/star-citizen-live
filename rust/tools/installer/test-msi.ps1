@@ -158,7 +158,8 @@ foreach ($rel in 'gc-app.exe', 'STARCITIZEN-SDK-LICENSE.txt', 'STARCITIZEN-SDK-N
     'app\node_modules\@fabric\hub\package.json', 'app\node_modules\@fabric\discord\package.json') {
     Check (Test-Path -LiteralPath (Join-Path $InstallDir $rel) -PathType Leaf) "installed $rel"
 }
-$staged = @(Get-RelativeFile $StageDir)
+# The SDK notices come from rust/third_party, not the stage (gc-app.wxs).
+$staged = @(Get-RelativeFile $StageDir) + @('STARCITIZEN-SDK-LICENSE.txt', 'STARCITIZEN-SDK-NOTICE.txt')
 $installed = @(Get-RelativeFile $InstallDir)
 $stagedSet = [Collections.Generic.HashSet[string]]::new([string[]]$staged, [StringComparer]::OrdinalIgnoreCase)
 $installedSet = [Collections.Generic.HashSet[string]]::new([string[]]$installed, [StringComparer]::OrdinalIgnoreCase)
