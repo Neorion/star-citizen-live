@@ -50,8 +50,9 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
    it is hidden when the sidecar is off, even for its log-only parts.
 2. **U1 cargo check**: waits on Neo playing a 5.0 hauling contract and taking
    one contract screenshot.
-3. **U2/U3 telemetry**: wait on Neo's decision on CIG's SDK licence. Add **no**
-   SDK code until then.
+3. **U2/U3 telemetry**: Neo accepted CIG's Developer Terms on 2026-12-20 (UTC).
+   Add **no** SDK code until Eric confirms nothing in the app is paid (Neo's
+   condition). A release with the reader also needs a support and privacy contact.
 4. **Publishing:** on 2026-12-19, Neo said "Publish pre-release". The first public
    **pre-release** is `rust-v0.1.0-pre.20261219`: the unsigned MSI from commit
    `0dda6a1` plus `SHA256SUMS.txt`. Still open: the signing key, the real version

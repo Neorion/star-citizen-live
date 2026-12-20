@@ -61,7 +61,7 @@ These rules are not optional:
 | Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
 | Voice | Group voice and push-to-talk | Built 2026-12-03, final merge `0c29aeb`: two app copies talk over a real WebRTC mesh with fake audio devices and push-to-talk gates the sound; the mesh links with a real headless Chrome both ways, including Chrome's hidden (mDNS) addresses, here and on the Linux CI machine (verified). CI run 47089648029 passed the Windows and Linux tests and both speed tests (Windows 4 GiB: launch to live feed 675 and 633 ms, 55 to 59 MB, idle CPU 0.01 to 0.03 %) (verified); the MSI installed, passed its self-check with the bundled Node sidecar healthy, and uninstalled cleanly (verified). macOS was not tested: GitHub had no macOS machine free on three runs (jobs cancelled with "not acquired by Runner"); run `cargo test --workspace` on the MacBook first. Real microphones, speakers, an Electron peer and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
 | Round 5 | Review findings 9 to 17 (not 14), Passport leftovers, stability and ship-usage tracking | Built 2026-12-03, merged at `8019c11`: 915 Rust tests pass (verified, Linux). CI run 47198402588 on `0b5d865` (same code plus docs) passed the Windows and Linux tests, both speed tests (Windows 4 GiB: launch to live feed 640 and 639 ms, 55 to 64 MB, idle CPU 0.01 to 0.03 %, no archive re-read) and the MSI install, self-check and uninstall (verified); macOS was cancelled again for lack of a free machine, so run `cargo test --workspace` on the MacBook first. Real game logs on SNOWFLAKE, an installed Electron history folder and a real phone scanning the QR code not tried yet (inferred) |
-| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check waits on Neo's first 5.0 hauling session; U2 and U3 wait on his SDK licence decision |
+| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check waits on Neo's first 5.0 hauling session; Neo accepted CIG's Developer Terms on 2026-12-20 (UTC); U2 and U3 wait on Eric confirming nothing in the app is paid |
 | Next | Try voice and the Stability tab on SNOWFLAKE; finding 14 and the open decisions below (Neo's call); per-app account-sync rows; new features in "Feature backlog" below | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
@@ -734,7 +734,8 @@ Plan only; nothing below is built. Folded in 2026-12-19: the reference Doc
 session from the RSI patch notes and community trackers). Neo's answers the
 same day: "yes" to starting the U1 log check, and "Yes, plan on the SDK"
 (plan the telemetry rounds on CIG's SDK; this is **not** acceptance of the
-Developer Terms, so still no SDK code).
+Developer Terms, so still no SDK code). On 2026-12-20 (UTC) Neo wrote
+"I accept the terms" in the rebuild task's thread.
 
 ### What changed (sources read 2026-12-19)
 
@@ -805,8 +806,11 @@ Developer Terms, so still no SDK code).
 ### The SDK licence: Neo's decision before any telemetry code
 
 The SDK and the feed are under the "Star Citizen Developer Terms and
-Licence" (`LICENSE` in the SDK, read in full 2026-12-19). Agents must not
-accept it or add SDK code until Neo says yes. What it asks, in short:
+Licence" (`LICENSE` in the SDK, read in full 2026-12-19). **Neo accepted
+the terms on 2026-12-20 (UTC)** ("I accept the terms"). Agents never accept
+them for him. SDK code still waits on Eric confirming point 1 below, because
+Neo picked "the reader can be built next, after Eric confirms nothing in the
+app is paid". What it asks, in short:
 
 1. **Free only (section 2):** the tool and **all its features** stay free:
    no fees, ads, sponsorship, paywalls or tied purchases. Voluntary
@@ -876,7 +880,12 @@ fixtures by another open project (sc-feeder-client; third-party sample,
 
 ### U2 and U3 in detail (planned on the SDK, Neo 2026-12-19)
 
-Nothing here starts before Neo accepts the Developer Terms himself.
+Neo accepted the Developer Terms on 2026-12-20 (UTC). U2 starts once Eric
+confirms nothing in GoonCitizen, Fabric or Passport is paid. Any release that
+includes the reader must also carry the SDK `LICENSE` and `NOTICE`, the
+"independent, not endorsed by RSI or CIG" line, and the pre-install
+explanation with a support and privacy contact. The pre-release
+`rust-v0.1.0-pre.20261219` has no SDK code, so none of this applies to it.
 
 **U2, the reader (new crate `gc-telemetry`):**
 
@@ -1089,8 +1098,9 @@ taken on 2026-12-03: yes.)
 8. **Star Citizen SDK licence** (2026-12-19): yes or no to building on
    CIG's telemetry SDK under its Developer Terms (free-only, data stays on
    the player's PC, 18+ developer). Neo said "Yes, plan on the SDK"
-   (planning only); accepting the terms, Eric's view on the free-only
-   clause, and a support and privacy contact are still open. See "Star
+   (planning only), then on 2026-12-20 (UTC) "I accept the terms".
+   Still open: Eric's view on the free-only clause (U2 waits on it), and a
+   support and privacy contact (needed before any release with the reader). See "Star
    Citizen 5.0 plan".
 
 ## Known gaps and next steps
