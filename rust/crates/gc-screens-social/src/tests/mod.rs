@@ -3,6 +3,7 @@
 //! network. Fixture values are placeholders (`TestPilot`, `02aa…`).
 
 mod chat;
+mod chat_people;
 mod contracts;
 mod discord;
 mod groups;

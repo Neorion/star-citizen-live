@@ -5,13 +5,16 @@
 //! Polls `P/chat/messages?channel=global&limit=80` every 10 s while
 //! collapsed and every 3 s while open (the JS polls 3 s always). Unread
 //! counts only messages that arrived after the dock first loaded, as in the
-//! JS. Desktop notifications cover the global channel only (the JS watcher
+//! JS. A shared file shows as its name here; sending and saving files is in
+//! the Chat tab. Desktop notifications cover the global channel only (the JS watcher
 //! also fetched every group channel each tick; the Chat tab covers groups).
 //!
 //! While the Chat tab is the active tab ([`Cx::active_tab`]) the dock stands
 //! down: it is not drawn, does not poll and does not notify (the JS dock kept
 //! polling under the Chat tab). Messages that arrive meanwhile count as read.
 
+use crate::chat_attach::preview;
+use crate::chat_keys::{plain, same_key};
 use crate::util::{self, err_text, list, opt, p, s, Busy, Flash};
 use egui::{RichText, ScrollArea, Ui};
 use gc_screen::{Action, Cx, Gates, Poller, Screen, ScreenClass};
@@ -108,7 +111,7 @@ impl GlobalChatDock {
         if !self.bootstrapped || open {
             self.ack_all();
         }
-        let mine = |m: &Value| me.as_deref().is_some_and(|k| k == s(m, "author"));
+        let mine = |m: &Value| me.as_deref().is_some_and(|k| same_key(k, s(m, "author")));
         self.unread = if open {
             0
         } else {
@@ -127,7 +130,7 @@ impl GlobalChatDock {
                 let who = opt(m, "handle")
                     .map(str::to_string)
                     .unwrap_or_else(|| util::short_key(s(m, "author")));
-                let body: String = s(m, "body").chars().take(180).collect();
+                let body: String = plain(&preview(m)).chars().take(180).collect();
                 cx.actions.push(Action::Notify {
                     title: format!("Public shoutbox · {who}"),
                     body,
@@ -255,7 +258,7 @@ impl Screen for GlobalChatDock {
                                 .small()
                                 .color(theme::MUTED),
                         );
-                        ui.label(RichText::new(s(m, "body")).color(theme::INK));
+                        ui.label(RichText::new(preview(m)).color(theme::INK));
                     }
                 });
             ui.horizontal(|ui| {

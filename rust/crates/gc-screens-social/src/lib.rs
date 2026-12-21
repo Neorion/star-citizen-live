@@ -10,6 +10,15 @@
 //! polling at that rate and no faster).
 
 pub mod chat;
+mod chat_attach;
+mod chat_audience;
+mod chat_compose;
+mod chat_keys;
+pub mod chat_open;
+mod chat_people;
+mod chat_search;
+mod chat_side;
+mod chat_slash;
 pub mod contracts;
 pub mod discord;
 pub mod dock;
