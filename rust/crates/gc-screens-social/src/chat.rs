@@ -7,14 +7,18 @@
 //! 3 s while shown (Chat.js:427,636). The Discord catalog (`P/discord/guilds`,
 //! 30 s; JS caches 25 s), the group list (`P/groups`, 15 s, for bridged pins)
 //! and `/settings` (60 s, for listen-only Discord channels) are slower.
-//! Not ported yet: file attachments, slash commands, the people sidebar,
-//! creating channels from the rail.
+//! People, search, files, slash commands and direct messages live in the
+//! `chat_*` modules. Not ported: creating channels from the rail (Groups tab).
 
+use crate::chat_attach::{self as files, FileNews, Files, PendingFile};
+use crate::chat_keys::{person_key, plain, same_key};
+use crate::chat_people::PeoplePanel;
+use crate::chat_search::KindFilter;
 use crate::util::{self, arr, enc, err_text, list, opt, p, s, Busy, Flash, Reopen};
-use egui::{Align, Layout, RichText, ScrollArea, Ui};
-use gc_screen::{Cx, Gates, Poller, Screen, ScreenClass};
+use egui::{Align, Layout, RichText, ScrollArea, Sense, Ui};
+use gc_screen::{Cx, Gates, Poller, Screen, ScreenClass, ShellEvent};
 use gc_ui_kit::theme;
-use gc_ui_kit::widgets::{badge, ghost_button, pill, primary_button, section_label};
+use gc_ui_kit::widgets::{badge, ghost_button};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -37,6 +41,8 @@ pub struct ChannelRow {
     pub bridged: bool,
     pub guild_name: Option<String>,
     pub group_id: Option<String>,
+    /// The other person's key in a direct conversation.
+    pub peer: Option<String>,
 }
 
 impl ChannelRow {
@@ -236,6 +242,7 @@ pub fn flatten(
             bridged: false,
             guild_name: None,
             group_id: group_id.clone(),
+            peer: opt(ch, "peerPubkey").map(str::to_string),
         };
         if kind == "group" {
             if let Some(keys) = group_id.as_ref().and_then(|g| by_group.get(g)) {
@@ -265,6 +272,7 @@ pub fn flatten(
             bridged: false,
             guild_name: opt(ch, "guildName").map(str::to_string),
             group_id: None,
+            peer: None,
         };
         if let Some((gid, _gname)) = by_discord.get(key) {
             let fk = format!("group:{gid}");
@@ -290,6 +298,7 @@ pub fn flatten(
                     bridged: false,
                     guild_name: None,
                     group_id: None,
+                    peer: None,
                 });
             }
         }
@@ -341,24 +350,45 @@ pub fn merge_discord(stored: &[Value], insight: &[Value]) -> Vec<Value> {
 
 /// What a finished chat request was for.
 pub(crate) enum ChatOp {
-    Send,
+    Send { file: bool },
     Pin { id: String, pinned: bool },
     Receipt,
 }
 
 pub struct ChatScreen {
     pub(crate) channel: String,
-    channels: Poller,
+    pub(crate) channels: Poller,
     messages: Poller,
-    insight: Option<Poller>,
-    discord: Poller,
-    groups: Poller,
-    settings: Poller,
+    pub(crate) insight: Option<Poller>,
+    pub(crate) discord: Poller,
+    pub(crate) groups: Poller,
+    pub(crate) settings: Poller,
     pub(crate) draft: String,
-    busy: Busy<ChatOp>,
+    pub(crate) busy: Busy<ChatOp>,
     pin_override: BTreeMap<String, bool>,
-    flash: Flash,
+    pub(crate) flash: Flash,
     reopen: Reopen,
+    pub(crate) people: PeoplePanel,
+    /// `None`: shown when the window is wide enough.
+    pub(crate) people_open: Option<bool>,
+    /// Conversations opened here that may have no messages yet.
+    pub(crate) opened: Vec<Value>,
+    /// The "paste a key" form, when open, and its error.
+    pub(crate) new_dm: Option<(String, Option<&'static str>)>,
+    pub(crate) channel_query: String,
+    pub(crate) channel_kind: KindFilter,
+    pub(crate) files: Files,
+    /// A file read from disk, waiting for Send.
+    pub(crate) file: Option<PendingFile>,
+    /// Download fee typed by the player; `None` uses the sidecar's default.
+    pub(crate) fee: Option<String>,
+    pub(crate) slash_at: usize,
+    pub(crate) slash_closed: bool,
+    pub(crate) help_open: bool,
+    pins_open: bool,
+    /// Message to scroll to on this frame, and the one kept marked.
+    pub(crate) jump: Option<String>,
+    pub(crate) highlight: Option<String>,
 }
 
 fn messages_path(channel: &str) -> String {
@@ -389,6 +419,21 @@ impl ChatScreen {
             pin_override: BTreeMap::new(),
             flash: Flash::default(),
             reopen: Reopen::default(),
+            people: PeoplePanel::default(),
+            people_open: None,
+            opened: Vec::new(),
+            new_dm: None,
+            channel_query: String::new(),
+            channel_kind: KindFilter::All,
+            files: Files::default(),
+            file: None,
+            fee: None,
+            slash_at: 0,
+            slash_closed: false,
+            help_open: false,
+            pins_open: false,
+            jump: None,
+            highlight: None,
         }
     }
 
@@ -408,18 +453,26 @@ impl ChatScreen {
         });
         self.pin_override.clear();
         self.flash.clear();
+        self.jump = None;
+        self.highlight = None;
     }
 
     fn rows(&self) -> Vec<ChannelRow> {
         let catalog = self.discord.value().map(gc_screen::data);
         let drows = catalog.map(discord_rows).unwrap_or_default();
         let bot = catalog.and_then(bot_dm_row);
-        flatten(
-            list(self.channels.value()),
-            &drows,
-            list(self.groups.value()),
-            bot.as_ref(),
-        )
+        let mut fabric = list(self.channels.value()).to_vec();
+        // `flatten` keeps the first row of each key: the sidecar's wins.
+        fabric.extend(self.opened.iter().cloned());
+        let mut rows = flatten(&fabric, &drows, list(self.groups.value()), bot.as_ref());
+        let names = self.people.names();
+        for r in rows.iter_mut().filter(|r| r.kind == "dm") {
+            let name = r.peer.as_deref().and_then(|k| names.get(&person_key(k)));
+            if let Some(n) = name {
+                r.label = format!("DM {n}");
+            }
+        }
+        rows
     }
 
     fn listen_only(&self, row: Option<&ChannelRow>) -> bool {
@@ -460,26 +513,21 @@ impl ChatScreen {
         msgs
     }
 
-    pub(crate) fn send(&mut self, cx: &mut Cx<'_>) {
-        let body = self.draft.trim().to_string();
-        if body.is_empty() || self.busy.is_busy() {
-            return;
-        }
-        let payload = json!({ "channel": self.channel, "body": body });
-        let pending = cx.remote.post(&p("/chat/messages"), &payload);
-        self.busy.start(ChatOp::Send, pending);
-        self.flash.clear();
-    }
-
     fn finish(&mut self) {
         let Some((op, res)) = self.busy.poll() else {
             return;
         };
         match (op, res) {
             (_, Err(e)) => self.flash.err(err_text(&e)),
-            (ChatOp::Send, Ok(_)) => {
+            (ChatOp::Send { file }, Ok(v)) => {
                 self.draft.clear();
+                self.file = None;
                 self.messages.refresh();
+                self.channels.refresh();
+                if file && files::attachment(gc_screen::data(&v)).is_none() {
+                    self.flash
+                        .err("The message was sent, but without the file.");
+                }
             }
             (ChatOp::Pin { id, pinned }, Ok(v)) => {
                 let got = gc_screen::data(&v)
@@ -492,55 +540,27 @@ impl ChatScreen {
         }
     }
 
-    fn rail(&mut self, ui: &mut Ui, rows: &[ChannelRow]) -> Option<String> {
-        let mut picked = None;
-        section_label(ui, "Channels");
-        ScrollArea::vertical()
-            .id_salt("chat-rail")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if rows.is_empty() {
-                    util::muted(ui, "No channels yet.");
-                }
-                for row in rows {
-                    let active = row.matches(&self.channel);
-                    ui.horizontal(|ui| {
-                        let text = RichText::new(&row.label).color(if active {
-                            theme::INK_STRONG
-                        } else {
-                            theme::MUTED
-                        });
-                        if ui.selectable_label(active, text).clicked() {
-                            picked = Some(row.pick_key());
-                        }
-                        if row.bridged {
-                            pill(ui, "bridged", theme::ACCENT_INK);
-                        } else if row.discord_only() {
-                            pill(ui, "discord", theme::NEUTRAL);
-                        }
-                    });
-                    if let Some(g) = &row.guild_name {
-                        ui.label(RichText::new(g).small().color(theme::FAINT));
-                    }
-                }
-            });
-        picked
-    }
-
     fn message(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, m: &Value, me: Option<&str>) {
         let id = s(m, "id").to_string();
         let author = s(m, "author");
         let who = opt(m, "handle")
             .map(str::to_string)
             .unwrap_or_else(|| util::short_key(author));
+        let who = plain(&who);
         let pinned = m.get("pinned").and_then(Value::as_bool) == Some(true);
+        let mine = me.is_some_and(|k| same_key(k, author));
+        let top = ui.cursor().min;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&who).strong().color(if me == Some(author) {
+            let name = egui::Label::new(RichText::new(&who).strong().color(if mine {
                 theme::ACCENT_INK
             } else {
                 theme::INK
             }))
-            .on_hover_text(author);
+            .sense(Sense::click());
+            if ui.add(name).on_hover_text(author).clicked() && !author.is_empty() {
+                self.people_open = Some(true);
+                self.people.show_card(author);
+            }
             ui.label(RichText::new(util::short_time(&m["ts"])).color(theme::FAINT))
                 .on_hover_text(m["ts"].as_str().unwrap_or(""));
             if pinned {
@@ -551,7 +571,12 @@ impl ChatScreen {
                 if can_pin {
                     ui.add_enabled_ui(!self.busy.is_busy(), |ui| {
                         let label = if pinned { "Unpin" } else { "Pin" };
-                        if ghost_button(ui, label).clicked() {
+                        let who_sees = if self.channel.starts_with("group:") {
+                            "Pins are shared with the group."
+                        } else {
+                            "Pins in this channel stay on this computer."
+                        };
+                        if ghost_button(ui, label).on_hover_text(who_sees).clicked() {
                             let pending = cx.remote.post(
                                 &p(&format!("/chat/messages/{}/pin", enc(&id))),
                                 &json!({ "pinned": !pinned }),
@@ -568,9 +593,34 @@ impl ChatScreen {
                 }
             });
         });
-        ui.label(RichText::new(s(m, "body")).color(theme::INK));
+        let text = files::caption(m);
+        if !text.is_empty() {
+            ui.label(RichText::new(text).color(theme::INK));
+        }
+        if let Some(a) = files::attachment(m) {
+            self.file_card(ui, cx, &a);
+        }
         if let Some(d) = m.get("delivery").filter(|d| d.get("aggregate").is_some()) {
             self.delivery(ui, cx, &id, d);
+        } else if s(m, "channel").starts_with("group:")
+            && s(m, "kind") != "discord"
+            && opt(m, "wireHash").is_none()
+        {
+            ui.label(
+                RichText::new("not on the network yet")
+                    .small()
+                    .color(theme::FAINT),
+            );
+        }
+        let area =
+            egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
+        if self.jump.as_deref() == Some(id.as_str()) {
+            self.jump = None;
+            ui.scroll_to_rect(area, Some(Align::Center));
+        }
+        if self.highlight.as_deref() == Some(id.as_str()) {
+            ui.painter()
+                .rect_filled(area, theme::RADIUS, theme::WASH_SELECTED);
         }
         ui.add_space(4.0);
     }
@@ -613,7 +663,11 @@ impl ChatScreen {
             }
             if can_ack {
                 ui.add_enabled_ui(!self.busy.is_busy(), |ui| {
-                    if ui.small_button("Send receipt").clicked() {
+                    if ui
+                        .small_button("Send receipt")
+                        .on_hover_text("Tells the group, signed with your key, that you got this.")
+                        .clicked()
+                    {
                         let hash = wire.clone().unwrap_or_default().to_lowercase();
                         let mut body = json!({ "chatMessageId": chat_id });
                         if let Some(c) = opt(d, "contractId") {
@@ -644,7 +698,23 @@ impl Screen for ChatScreen {
         !gates.offline
     }
 
+    fn on_shell(&mut self, ev: &ShellEvent) {
+        match ev {
+            ShellEvent::Picked { id, paths } => self.files.on_picked(*id, paths),
+            ShellEvent::IdentityChanged => {
+                // Conversations and an unsent file belong to the old identity.
+                self.opened.clear();
+                self.file = None;
+                self.people.close_card();
+                self.pick("global");
+            }
+            ShellEvent::SettingsChanged => self.settings.refresh(),
+        }
+    }
+
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let me = util::me(cx);
+        self.take_request(cx, me.as_deref());
         if self.reopen.check(ui.ctx()) {
             self.channels.refresh();
             self.messages.refresh();
@@ -661,96 +731,107 @@ impl Screen for ChatScreen {
         self.groups.tick(ui.ctx(), cx.remote, now);
         self.settings.tick(ui.ctx(), cx.remote, now);
         self.finish();
+        match self.files.pump(ui.ctx(), cx.actions) {
+            Some(FileNews::Ready(f)) => self.file = Some(f),
+            Some(FileNews::Saved(path)) => self.flash.ok(format!("Saved to {}", path.display())),
+            Some(FileNews::Failed(e)) => self.flash.err(e),
+            None => {}
+        }
 
         let rows = self.rows();
-        let me = util::me(cx);
+        let msgs = self.current_messages();
+        let row = rows.iter().find(|r| r.matches(&self.channel)).cloned();
+        let people_open = self
+            .people_open
+            .unwrap_or_else(|| ui.available_width() >= 900.0);
         let mut picked = None;
         egui::Panel::left("chat-channels")
             .resizable(false)
             .exact_size(220.0)
-            .show(ui, |ui| picked = self.rail(ui, &rows));
+            .show(ui, |ui| picked = self.rail(ui, &rows, me.as_deref()));
+        if people_open {
+            egui::Panel::right("chat-people-panel")
+                .resizable(false)
+                .exact_size(240.0)
+                .show(ui, |ui| self.people_panel(ui, cx, row.as_ref(), &msgs));
+        }
+        egui::CentralPanel::default().show(ui, |ui| {
+            self.conversation(ui, cx, row.as_ref(), &msgs, people_open)
+        });
         if let Some(k) = picked {
             self.pick(&k);
+            ui.ctx().request_repaint();
         }
-        let row = rows.iter().find(|r| r.matches(&self.channel)).cloned();
-        let listen_only = self.listen_only(row.as_ref());
+    }
+}
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            let title = row
-                .as_ref()
-                .map(|r| r.label.clone())
-                .unwrap_or_else(|| self.channel.clone());
+impl ChatScreen {
+    fn conversation(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut Cx<'_>,
+        row: Option<&ChannelRow>,
+        msgs: &[Value],
+        people_open: bool,
+    ) {
+        let me = util::me(cx);
+        let listen_only = self.listen_only(row);
+        let title = row
+            .map(|r| r.label.clone())
+            .unwrap_or_else(|| self.channel.clone());
+        let pinned: Vec<&Value> = msgs
+            .iter()
+            .filter(|m| m.get("pinned").and_then(Value::as_bool) == Some(true))
+            .collect();
+        ui.horizontal(|ui| {
             util::heading(ui, &title);
-            self.flash.show(ui);
-            if let Some(e) = self.messages.error() {
-                ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
-            }
-            let msgs = self.current_messages();
-            let pinned: Vec<&Value> = msgs
-                .iter()
-                .filter(|m| m.get("pinned").and_then(Value::as_bool) == Some(true))
-                .collect();
-            if !pinned.is_empty() {
-                section_label(ui, &format!("Pinned ({})", pinned.len()));
-                for m in pinned.iter().take(3) {
-                    ui.label(
-                        RichText::new(format!(
-                            "{}: {}",
-                            opt(m, "handle")
-                                .map(str::to_string)
-                                .unwrap_or_else(|| util::short_key(s(m, "author"))),
-                            s(m, "body")
-                        ))
-                        .small()
-                        .color(theme::MUTED),
-                    );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = if people_open {
+                    "Hide people"
+                } else {
+                    "Show people"
+                };
+                if ghost_button(ui, label).clicked() {
+                    self.people_open = Some(!people_open);
                 }
-                ui.separator();
-            }
-            let composer_h = 44.0;
-            let avail = (ui.available_height() - composer_h).max(80.0);
-            ScrollArea::vertical()
-                .id_salt("chat-messages")
-                .max_height(avail)
-                .auto_shrink([false, false])
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    if self.messages.loading() {
-                        util::muted(ui, "Loading…");
-                    } else if msgs.is_empty() {
-                        util::muted(ui, "No messages yet. Say hello.");
-                    }
-                    for m in &msgs {
-                        self.message(ui, cx, m, me.as_deref());
-                    }
-                });
-            ui.separator();
-            if listen_only {
-                util::muted(
-                    ui,
-                    "Channel is listen-only — Chat → Discord posting is disabled.",
-                );
-                return;
-            }
-            ui.horizontal(|ui| {
-                let edit = egui::TextEdit::singleline(&mut self.draft)
-                    .hint_text("Message")
-                    .desired_width(ui.available_width() - 110.0);
-                let r = ui.add(edit);
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                // egui drops focus on Enter; keep the cursor for the next message.
-                if enter {
-                    r.request_focus();
-                }
-                let can = !self.draft.trim().is_empty() && !self.busy.is_busy();
-                let clicked = ui
-                    .add_enabled_ui(can, |ui| primary_button(ui, "Send"))
-                    .inner
-                    .clicked();
-                if (clicked || enter) && can {
-                    self.send(cx);
+                if ghost_button(ui, &format!("Pinned ({})", pinned.len())).clicked() {
+                    self.pins_open = !self.pins_open;
                 }
             });
         });
+        self.flash.show(ui);
+        if let Some(e) = self.messages.error() {
+            ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+        }
+        if self.pins_open {
+            self.pins(ui, &pinned);
+        }
+        egui::Panel::bottom("chat-compose")
+            .resizable(false)
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                if listen_only {
+                    util::muted(
+                        ui,
+                        "Channel is listen-only — Chat → Discord posting is disabled.",
+                    );
+                } else {
+                    self.composer(ui, cx, row);
+                }
+            });
+        ScrollArea::vertical()
+            .id_salt("chat-messages")
+            .auto_shrink([false, false])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if self.messages.loading() {
+                    util::muted(ui, "Loading…");
+                } else if msgs.is_empty() && self.messages.error().is_none() {
+                    util::muted(ui, "No messages yet. Say hello.");
+                }
+                for m in msgs {
+                    self.message(ui, cx, m, me.as_deref());
+                }
+            });
     }
 }

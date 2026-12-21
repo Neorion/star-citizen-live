@@ -287,10 +287,17 @@ fn dock_draws_nothing_on_the_chat_tab() {
     assert!(!has_label(&h, "Global chat"));
 }
 
-/// Type into the one message box and press Enter, as a player would.
+/// The message box (the page has search boxes too).
+fn message_box<S>(h: &H<S>) -> egui_kittest::Node<'_> {
+    h.get_by(|n| {
+        n.placeholder()
+            .is_some_and(|t| t == "Message" || t == "Message everyone")
+    })
+}
+
+/// Type into the message box and press Enter, as a player would.
 fn type_and_enter<S>(h: &mut H<S>, text: &str) {
-    h.get_by_role(egui::accesskit::Role::TextInput)
-        .type_text(text);
+    message_box(h).type_text(text);
     h.run_steps(1);
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
@@ -298,7 +305,7 @@ fn type_and_enter<S>(h: &mut H<S>, text: &str) {
 
 /// The message box holds keyboard focus.
 fn box_focused<S>(h: &H<S>) -> bool {
-    h.get_by_role(egui::accesskit::Role::TextInput).is_focused()
+    message_box(h).is_focused()
 }
 
 /// Review finding 8: after Enter sends a message the box keeps the cursor,
@@ -308,7 +315,7 @@ fn chat_box_keeps_focus_after_enter() {
     let fake = chat_fake();
     let mut h = harness(ChatScreen::new(), &fake);
     settle(&mut h, "messages", |h| has_label(h, "o7 pilots"));
-    h.get_by_role(egui::accesskit::Role::TextInput).focus();
+    message_box(&h).focus();
     h.run_steps(1);
     type_and_enter(&mut h, "hello");
     settle(&mut h, "first send", |_| {
@@ -346,7 +353,7 @@ fn dock_box_keeps_focus_after_enter() {
     settle(&mut h, "dock button", |h| has_label(h, "Global chat (1)"));
     h.get_by_label("Global chat (1)").click();
     settle(&mut h, "dock open", |h| has_label(h, "msg g1"));
-    h.get_by_role(egui::accesskit::Role::TextInput).focus();
+    message_box(&h).focus();
     h.run_steps(1);
     type_and_enter(&mut h, "hello");
     settle(&mut h, "send", |_| {
