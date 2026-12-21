@@ -1183,3 +1183,12 @@ fn notifications_sign_a_delegation_request() {
         has_request(&fake, "POST", &path).is_some()
     });
 }
+
+#[test]
+fn wallet_history_amounts_are_read_as_btc() {
+    use crate::wallet::tx_sats;
+    assert_eq!(tx_sats(&json!({"ourAmount": 0.00012345})), Some(12_345));
+    assert_eq!(tx_sats(&json!({"ourAmount": 1})), Some(100_000_000));
+    assert_eq!(tx_sats(&json!({"amountSats": 500})), Some(500));
+    assert_eq!(tx_sats(&json!({"txid": "a"})), None);
+}

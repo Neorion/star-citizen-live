@@ -26,6 +26,7 @@ const token = process.env.SC_SIDECAR_TOKEN || '';
 const ignoreShutdown = process.env.FAKE_IGNORE_SHUTDOWN === '1';
 let identity = null;
 let hung = false;
+let offline = false;
 
 record('start', {
   mode: process.env.SC_MODE,
@@ -33,6 +34,7 @@ record('start', {
   fabric: process.env.SC_FABRIC || null,
   inheritedXprv: !!process.env.FABRIC_XPRV,
   tokenLength: token.length,
+  history: process.env.SC_SIDECAR_HISTORY === '1' && fs.existsSync(path.join(dir, 'gooncitizen', 'history.json')),
   nice: os.getPriority()
 });
 process.on('exit', (code) => record('exit', { code }));
@@ -64,7 +66,12 @@ const server = http.createServer((req, res) => {
     }
     if (route === 'GET /settings') {
       // A route the web dashboard uses (gc-server's web allowlist).
-      return send(200, { fake: true, settings: {} });
+      return send(200, { fake: true, settings: {}, runtime: { offlineMode: offline } });
+    }
+    if (route === 'PUT /settings/offlineMode') {
+      offline = body.value === true;
+      record('offline', { value: offline });
+      return send(200, { success: true, runtime: { offlineMode: offline } });
     }
     if (route === `POST ${base}/identity/session`) {
       if (body.lock) { identity = null; record('lock'); return send(200, { ok: true, locked: true }); }

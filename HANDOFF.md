@@ -33,6 +33,12 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
 
 ## 3. State as of 2026-12-21
 
+- **Fabric review and first fixes (2026-12-21, Neo: "Start the fixes"): done.**
+  `rust/docs/fabric-parity.md` lists what the original app has and Rust does
+  not, and the six fixes: Offline Mode, peers' events in Feed, shared history,
+  Discord bot setup, wallet amounts, starting mid-game. The sidecar routes were
+  checked against the real JS sidecar with the peer network off; not tried with
+  real peers, Discord or a wallet. The missing features wait on Neo.
 - **Contracts tabs (2026-12-21, Neo: "Build both"): done.** Game contracts has
   the Cargo board's Resync, clears and quiet-log warning. The player Contracts
   tab hides in-game contracts unless "From log" is ticked. Tests pass for

@@ -11,7 +11,7 @@ use crate::model::Pick;
 use crate::rules::{self, Rule};
 use crate::widgets::{chip_row, short_time, sub};
 use gc_model::{BusMessage, LocalApi, ParsedLine};
-use gc_screen::{Cx, Gates, Prefs, Screen, ScreenClass};
+use gc_screen::{Cx, Gates, Poller, Prefs, Screen, ScreenClass};
 use gc_ui_kit::names::friendly_text;
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{
@@ -25,6 +25,23 @@ use std::time::Duration;
 
 pub const FEED_SOURCES_KEY: &str = "feedSources";
 const LIVE_CAP: usize = 500;
+/// Peers', groups' and chat events come from the sidecar, asked for only
+/// while the feed shows more than this PC's log.
+const SHARED_FEED: &str = "/services/star-citizen/feed?limit=1000";
+const SHARED_EVERY: Duration = Duration::from_secs(10);
+
+/// The sidecar's items this PC's own log does not already give.
+fn shared_items(v: &Value) -> Vec<FeedItem> {
+    v["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(FeedItem::from_json)
+        .filter(|i| {
+            i.source != "local" || matches!(i.category.as_str(), "chat" | "broadcast" | "note")
+        })
+        .collect()
+}
 
 /// One feed item (`FeedItem`, server.md section 3).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -450,6 +467,8 @@ pub struct FeedScreen {
     rules: Option<Vec<Rule>>,
     active_rules: Vec<Regex>,
     disabled: BTreeSet<String>,
+    shared_poll: Poller,
+    shared: Vec<FeedItem>,
     /// Provisional items from the bus, oldest first, with their sequence.
     live: VecDeque<(u64, FeedItem)>,
     live_seq: u64,
@@ -475,6 +494,8 @@ impl Default for FeedScreen {
             rules: None,
             active_rules: Vec::new(),
             disabled: BTreeSet::new(),
+            shared_poll: Poller::new(SHARED_FEED, SHARED_EVERY),
+            shared: Vec::new(),
             live: VecDeque::new(),
             live_seq: 0,
             categories: None,
@@ -498,6 +519,20 @@ impl FeedScreen {
         let mut all: Vec<FeedItem> = self.live.iter().rev().map(|(_, i)| i.clone()).collect();
         if let Some(d) = &self.data {
             all.extend(d.items.iter().cloned());
+        }
+        if !self.shared.is_empty() {
+            let known: std::collections::HashSet<&str> =
+                all.iter().map(|i| i.id.as_str()).collect();
+            let more: Vec<FeedItem> = self
+                .shared
+                .iter()
+                .filter(|i| !known.contains(i.id.as_str()))
+                .cloned()
+                .collect();
+            all.extend(more);
+            // Newest first; ISO times sort as text, and equal ones keep
+            // their order.
+            all.sort_by(|a, b| b.ts.cmp(&a.ts));
         }
         let filter = FeedFilter {
             categories: self.categories.clone(),
@@ -668,6 +703,15 @@ impl Screen for FeedScreen {
             self.dirty = true;
         }
         let mut sources = read_sources(cx.prefs);
+        let widened = !sources
+            .as_ref()
+            .is_some_and(|s| s.len() == 1 && s.contains("local"));
+        if widened && cx.gates.sidecar_up && self.shared_poll.tick(&ctx, cx.remote, cx.now) {
+            if let Some(v) = self.shared_poll.value() {
+                self.shared = shared_items(v);
+                self.dirty = true;
+            }
+        }
 
         // Header.
         ui.horizontal_wrapped(|ui| {
@@ -760,6 +804,12 @@ impl Screen for FeedScreen {
         );
         if let Some(e) = self.data.as_ref().and_then(|d| d.error.as_ref()) {
             ui.colored_label(theme::HOSTILE, e);
+        }
+        if widened && (!cx.gates.sidecar_up || self.shared_poll.error().is_some()) {
+            ui.colored_label(
+                theme::WARNING,
+                "Peers and groups can't be read right now \u{2014} showing this PC's log.",
+            );
         }
 
         if let Some(it) = self

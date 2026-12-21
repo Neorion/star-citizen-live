@@ -486,6 +486,14 @@ fn settings_modal_toggles_advanced_mode() {
         e.shell().prefs().str("snapshotsDir").is_some(),
         "Library finds snapshots"
     );
+    // Offline Mode is told to the host, which stops the sidecar's networking.
+    e.h.get_by_label("Offline Mode").click();
+    e.h.run();
+    assert!(e.shell().gates().offline);
+    assert!(e.host_cmds().contains(&"set-offline"));
+    e.h.get_by_label("Offline Mode").click();
+    e.h.run();
+    assert!(e.host_cmds().contains(&"set-offline"));
     e.h.get_by_label("Fabric").click();
     e.h.run();
     assert!(e.h.query_by_label("screen:settings/fabric").is_some());

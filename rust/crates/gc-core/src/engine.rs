@@ -186,3 +186,47 @@ fn seed(sh: &Shared, path: &Path) -> Option<u64> {
     flush(&mut chunk);
     Some(reader.cursor().offset)
 }
+
+/// Kinds [`session_context`] keeps, newest of each.
+const CONTEXT_KINDS: [&str; 6] = [
+    "session:start",
+    "player:login",
+    "vehicle:control",
+    "quantum:select",
+    "quantum:route",
+    "quantum:arrive",
+];
+
+/// See [`crate::Replayer::session_context`]. Looks at the last `max` bytes
+/// (0: the whole file), like the monitor's own seed.
+pub(crate) fn session_context(path: &Path, max: u64) -> Vec<String> {
+    let Ok(st) = gc_tail::stat(path) else {
+        return Vec::new();
+    };
+    let start = if max == 0 {
+        0
+    } else {
+        st.size.saturating_sub(max)
+    };
+    let Ok(reader) = ArchiveReader::open(path, LogRole::Live, start) else {
+        return Vec::new();
+    };
+    let mut newest: [Option<(usize, String)>; CONTEXT_KINDS.len()] = Default::default();
+    // The first line of a window that starts mid-file is probably partial.
+    for (n, line) in reader.enumerate().skip(usize::from(start > 0)) {
+        let Ok(line) = line else { break };
+        let Some(p) = gc_parse::parse_line_current(&line.text) else {
+            continue;
+        };
+        let Some(k) = CONTEXT_KINDS.iter().position(|k| *k == p.kind) else {
+            continue;
+        };
+        if p.kind == "session:start" {
+            newest = Default::default();
+        }
+        newest[k] = Some((n, p.raw));
+    }
+    let mut lines: Vec<(usize, String)> = newest.into_iter().flatten().collect();
+    lines.sort_by_key(|(n, _)| *n);
+    lines.into_iter().map(|(_, l)| l).collect()
+}

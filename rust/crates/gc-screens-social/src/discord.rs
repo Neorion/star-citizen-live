@@ -4,6 +4,8 @@
 //! (`PUT /settings/discordChannel`), from the bot's guild catalog
 //! (`P/discord/guilds`). Fetched when the section opens and on Refresh.
 //! Not ported yet: the Discord identity link, member/role browser, voice.
+//! Bot setup writes the token to the sidecar's own secrets file
+//! (`PUT /settings/discord/secrets`); it is never read back or shown.
 
 use crate::util::{self, arr, err_text, opt, p, s, Busy, Flash, Reopen};
 use egui::{RichText, Ui};
@@ -12,13 +14,34 @@ use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{ghost_button, panel, pill, secondary_button};
 use serde_json::{json, Map, Value};
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 /// Only fetched on open and on demand.
 const EVERY: Duration = Duration::from_secs(3600);
 
+/// What the bot can post: label, key in the runtime summary, setting.
+const ANNOUNCE: [(&str, &str, &str); 6] = [
+    ("Kills", "announceKills", "discordAnnounceKills"),
+    (
+        "Player logins",
+        "announcePlayerJoins",
+        "discordAnnouncePlayerJoins",
+    ),
+    ("Missions", "announceMissions", "discordAnnounceMissions"),
+    ("Combat", "announceCombat", "discordAnnounceCombat"),
+    ("Player down", "announceIncaps", "discordAnnounceIncaps"),
+    (
+        "Every log line",
+        "announceActivities",
+        "discordAnnounceActivities",
+    ),
+];
+
 pub(crate) enum DiscordOp {
     Direction,
     Announce,
+    Bot,
+    Secrets,
 }
 
 pub struct DiscordSettings {
@@ -27,6 +50,11 @@ pub struct DiscordSettings {
     busy: Busy<DiscordOp>,
     flash: Flash,
     reopen: Reopen,
+    /// Typed secrets, cleared as soon as they are sent or the page reopens.
+    token: Zeroizing<String>,
+    webhook: Zeroizing<String>,
+    /// `None` until the saved id is known or typed over.
+    app_id: Option<String>,
 }
 
 impl Default for DiscordSettings {
@@ -63,6 +91,9 @@ impl DiscordSettings {
             busy: Busy::default(),
             flash: Flash::default(),
             reopen: Reopen::default(),
+            token: Zeroizing::default(),
+            webhook: Zeroizing::default(),
+            app_id: None,
         }
     }
 
@@ -79,6 +110,114 @@ impl DiscordSettings {
             .put(&format!("/settings/{name}"), &json!({ "value": value }));
         self.flash.clear();
         self.busy.start(op, pending);
+    }
+
+    /// Token, webhook, app id and the on/off switch.
+    fn show_bot(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        let rt = self
+            .settings
+            .value()
+            .map(|v| v["runtime"]["discord"].clone())
+            .unwrap_or_default();
+        let on = |k: &str| rt.get(k).and_then(Value::as_bool) == Some(true);
+        let (saved_token, saved_hook) = (on("botConfigured"), on("webhookConfigured"));
+        let saved_id = opt(&rt, "appId").unwrap_or("").to_string();
+        let busy = self.busy.is_busy() || self.settings.value().is_none();
+        panel(ui, "Discord bot", |ui| {
+            ui.horizontal(|ui| {
+                if on("botReady") {
+                    pill(ui, "connected", theme::SUCCESS);
+                } else if on("enable") {
+                    pill(ui, "not connected", theme::WARNING);
+                } else {
+                    pill(ui, "off", theme::DIM);
+                }
+                if let Some(u) = opt(&rt, "botUser") {
+                    ui.label(u);
+                }
+            });
+            ui.add_enabled_ui(!busy, |ui| {
+                let mut enable = on("enable");
+                let can = saved_token || saved_hook;
+                let r = ui.add_enabled(can, egui::Checkbox::new(&mut enable, "Use the bot"));
+                if r.changed() {
+                    self.put(cx, DiscordOp::Bot, "discordBotEnable", json!(enable));
+                }
+                if !can {
+                    util::muted(ui, "Save a bot token or webhook first.");
+                }
+                let secret = |ui: &mut Ui, name: &str, saved: bool, text: &mut String| {
+                    let label = ui.label(name);
+                    ui.add(
+                        egui::TextEdit::singleline(text)
+                            .password(true)
+                            .hint_text(if saved { "saved" } else { "not set" })
+                            .desired_width(360.0),
+                    )
+                    .labelled_by(label.id);
+                };
+                secret(ui, "Bot token", saved_token, &mut self.token);
+                secret(ui, "Webhook address", saved_hook, &mut self.webhook);
+                util::muted(
+                    ui,
+                    "Stored on this PC only. Saving replaces both: a box left empty is removed. The bot \
+                     starts as soon as you save and posts what is ticked below.",
+                );
+                let typed = !self.token.trim().is_empty() || !self.webhook.trim().is_empty();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled_ui(typed, |ui| secondary_button(ui, "Save token and webhook"))
+                        .inner
+                        .clicked()
+                    {
+                        self.save_secrets(cx);
+                    }
+                    if can && ghost_button(ui, "Remove saved token and webhook").clicked() {
+                        self.token = Zeroizing::default();
+                        self.webhook = Zeroizing::default();
+                        self.save_secrets(cx);
+                    }
+                });
+                ui.label("Post to Discord:");
+                ui.horizontal_wrapped(|ui| {
+                    for (name, key, setting) in ANNOUNCE {
+                        let mut yes = on(key);
+                        if ui.checkbox(&mut yes, name).changed() {
+                            self.put(cx, DiscordOp::Bot, setting, json!(yes));
+                        }
+                    }
+                });
+                let label = ui.label("App ID (optional)");
+                let mut id = self.app_id.clone().unwrap_or_else(|| saved_id.clone());
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut id).desired_width(220.0))
+                        .labelled_by(label.id)
+                        .changed()
+                    {
+                        self.app_id = Some(id.clone());
+                    }
+                    if id.trim() != saved_id && secondary_button(ui, "Save App ID").clicked() {
+                        self.put(cx, DiscordOp::Bot, "discordAppId", json!(id.trim()));
+                    }
+                });
+            });
+        });
+        ui.add_space(6.0);
+    }
+
+    fn save_secrets(&mut self, cx: &mut Cx<'_>) {
+        if self.busy.is_busy() {
+            return;
+        }
+        let pending = cx.remote.put(
+            "/settings/discord/secrets",
+            &json!({ "token": self.token.trim(), "webhook": self.webhook.trim() }),
+        );
+        self.token = Zeroizing::default();
+        self.webhook = Zeroizing::default();
+        self.flash.clear();
+        self.busy.start(DiscordOp::Secrets, pending);
     }
 }
 
@@ -100,6 +239,9 @@ impl Screen for DiscordSettings {
         if self.reopen.check(ui.ctx()) {
             self.catalog.refresh();
             self.settings.refresh();
+            self.token = Zeroizing::default();
+            self.webhook = Zeroizing::default();
+            self.app_id = None;
         }
         self.catalog.tick(ui.ctx(), cx.remote, cx.now);
         self.settings.tick(ui.ctx(), cx.remote, cx.now);
@@ -110,7 +252,13 @@ impl Screen for DiscordSettings {
                     self.flash.ok(match op {
                         DiscordOp::Direction => "Chat direction saved.",
                         DiscordOp::Announce => "Announce channel saved.",
+                        DiscordOp::Bot => "Bot settings saved.",
+                        DiscordOp::Secrets => "Saved on this PC.",
                     });
+                    if matches!(op, DiscordOp::Bot | DiscordOp::Secrets) {
+                        self.app_id = None;
+                        self.catalog.refresh();
+                    }
                     self.settings.refresh();
                     cx.actions.push(Action::SettingsChanged);
                 }
@@ -130,6 +278,7 @@ impl Screen for DiscordSettings {
             "Choose which Discord channels Chat may post to, and where contract offers are announced.",
         );
         self.flash.show(ui);
+        self.show_bot(ui, cx);
         if let Some(e) = self.catalog.error() {
             ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
             return;
@@ -139,10 +288,7 @@ impl Screen for DiscordSettings {
             return;
         };
         if cat.get("botReady").and_then(Value::as_bool) == Some(false) {
-            util::muted(
-                ui,
-                "The Discord bot is not connected. Add its token under Settings first.",
-            );
+            util::muted(ui, "The Discord bot is not connected. Add its token above.");
         }
         let dirs = self
             .settings_obj()

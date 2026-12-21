@@ -4,6 +4,7 @@
 
 mod chat;
 mod contracts;
+mod discord;
 mod groups;
 mod pure;
 

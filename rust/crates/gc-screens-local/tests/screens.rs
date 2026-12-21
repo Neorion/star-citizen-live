@@ -751,3 +751,42 @@ fn home_with_data_names_its_controls() {
     }
     assert_eq!(bad, Vec::<String>::new());
 }
+
+#[test]
+fn feed_adds_what_peers_and_groups_shared_when_widened() {
+    use gc_screen::testing::FakeTransport;
+    let local = FakeLocal::new();
+    local.set("monitor", fake_monitor());
+    local.set("rules", json!({"type": "Collection", "data": []}));
+    let net = FakeTransport::new();
+    let path = "/services/star-citizen/feed?limit=1000";
+    net.on(
+        &format!("GET {path}"),
+        200,
+        json!({"type": "LiveFeed", "items": [
+            {"id": "p-1", "ts": "2026-06-17T09:30:00.000Z", "category": "quantum", "source": "peer",
+             "kind": "quantum:arrive", "label": "quantum", "body": "Peer arrived at Placeholder Station",
+             "provenance": {"label": "OtherPilot"}},
+            {"id": "l-1", "ts": "2026-06-17T09:31:00.000Z", "category": "log", "source": "local",
+             "kind": "log:raw", "label": "log", "body": "the sidecar's copy of a local line"}
+        ]}),
+    );
+    let mut h = harness(FeedScreen::new(), local);
+    h.state_mut().env.remote = net.remote();
+    h.state_mut().env.gates.sidecar_up = true;
+    until(&mut h, "the monitor items", |h| has(h, "TestPilot died"));
+    assert!(net.requests().is_empty(), "local only asks nobody");
+    let all = h.get_all_by_label("All").collect::<Vec<_>>();
+    all[1].click();
+    until(&mut h, "the peer's event", |h| {
+        has(h, "Peer arrived at Placeholder Station")
+    });
+    assert!(has(&h, "OtherPilot"));
+    assert!(!has(&h, "the sidecar's copy of a local line"));
+    // The sidecar stops: the last events stay, and the feed says so.
+    h.state_mut().env.gates.sidecar_up = false;
+    h.step();
+    assert!(h
+        .query_by_label_contains("Peers and groups can't be read right now")
+        .is_some());
+}

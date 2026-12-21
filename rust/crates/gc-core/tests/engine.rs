@@ -1235,3 +1235,62 @@ fn an_electron_history_is_imported_once_and_only_when_asked() {
     assert_eq!(counts(&api).missions, want.missions);
     core.shutdown();
 }
+
+#[test]
+fn session_context_is_the_newest_who_ship_and_place_of_this_launch() {
+    let l = layout();
+    let started =
+        |d: &str| format!("<2026-06-{d}T08:00:00.000Z> Log started on Mon Jun {d} 2026\n");
+    let select = |t: &str, to: &str| {
+        format!(
+            "<2026-06-17T{t}.000Z> [Notice] <Player Selected Quantum Target - Local> \
+             AEGS_Avenger_1[123]|CSCItemNavigation::OnPlayerSelectedQuantumTarget|\
+             Player has selected point {to} as their destination\n"
+        )
+    };
+    let text = [
+        started("16"),
+        login_line(1, "OldPilot"),
+        select("08:00:01", "PlaceOld"),
+        started("17"),
+        login_line(2, "TestPilot"),
+        select("08:10:00", "PlaceA"),
+        filler_line(3),
+        select("08:20:00", "PlaceB"),
+    ]
+    .concat();
+    fs::write(&l.live, text).unwrap();
+    let core = Core::start_with(config(&l, false), tuning(100)).unwrap();
+    wait_for("the log", || !core.replayer().session_context().is_empty());
+    let got = core.replayer().session_context();
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert!(got[0].contains("Log started on Mon Jun 17"));
+    assert!(got[1].contains("TestPilot"));
+    assert!(got[2].contains("PlaceB"));
+    let r = core.replayer();
+    core.shutdown();
+    assert!(r.session_context().is_empty());
+}
+
+#[test]
+fn the_history_file_for_the_sidecar_holds_the_whole_store() {
+    let l = layout();
+    fs::copy(fixture("sample-missions"), &l.live).unwrap();
+    fs::copy(fixture("sample-combat"), l.backups.join("a.log")).unwrap();
+    let core = Core::start_with(config(&l, true), tuning(100)).unwrap();
+    let api = core.api();
+    wait_for("the sync", || sync_done(&api));
+    let want = counts(&api);
+    let file = l.data.join("sidecar").join("history.json");
+    assert!(core.replayer().write_history(&file).unwrap());
+    let h: gc_model::History = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(!h.missions.is_empty());
+    assert_eq!(h.missions.len() as u64, want.missions);
+    assert_eq!(h.deaths.len() as u64, want.deaths);
+    assert_eq!(h.sessions.len() as u64, want.sessions);
+    // Written again over the old file at the next start.
+    assert!(core.replayer().write_history(&file).unwrap());
+    let r = core.replayer();
+    core.shutdown();
+    assert!(!r.write_history(&file).unwrap());
+}

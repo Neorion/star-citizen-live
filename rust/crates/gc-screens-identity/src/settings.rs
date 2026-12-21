@@ -332,7 +332,10 @@ impl SettingsSection {
             "requireSealedGroupChat",
             "Require sealed group chat (drop cleartext inbound)",
         );
-        muted(ui, "LAN access to the dashboard is under Relay.");
+        muted(
+            ui,
+            "The web dashboard only answers on this PC, not to others on your network.",
+        );
     }
 
     fn show_devices(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {

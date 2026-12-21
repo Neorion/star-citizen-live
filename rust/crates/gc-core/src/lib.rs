@@ -542,6 +542,42 @@ impl Replayer {
         ReplayStart::Started
     }
 
+    /// The lines of the current game session that say who is playing, in
+    /// which ship and where: the newest of each kind, in log order. For a
+    /// sidecar that starts mid-game (it only gets lines from then on).
+    /// Reads the end of the live log; empty when there is none.
+    pub fn session_context(&self) -> Vec<String> {
+        let Some(sh) = self.shared.upgrade() else {
+            return Vec::new();
+        };
+        match sh.log_loc().path {
+            Some(p) if !sh.stopping() => engine::session_context(&p, sh.tuning.seed_max_bytes),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Write the stored history to `file` in the JS `history.json` shape,
+    /// replacing it only once complete. False when the core is stopping.
+    pub fn write_history(&self, file: &std::path::Path) -> std::io::Result<bool> {
+        let Some(sh) = self.shared.upgrade() else {
+            return Ok(false);
+        };
+        let history = {
+            let r = sh.lock_reader();
+            let Some(store) = r.as_ref() else {
+                return Ok(false);
+            };
+            store.export_history().map_err(std::io::Error::other)?
+        };
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = file.with_extension("json.new");
+        std::fs::write(&tmp, serde_json::to_vec(&history)?)?;
+        std::fs::rename(&tmp, file)?;
+        Ok(true)
+    }
+
     /// True while a replay of `name` runs.
     pub fn running(&self, name: &str) -> bool {
         self.shared

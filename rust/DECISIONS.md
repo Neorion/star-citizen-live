@@ -2317,3 +2317,19 @@ Newest first. "Open" items wait for Neo.
     "Ship destroyed"; `SelfDestruct` names the ship itself as killer and
     is not combat. Tests: gc-insights `my_ship_lost_*`, gc-core
     `the_current_vehicle_destroyed_line_is_a_ship_loss`.
+
+## Fabric fixes (2026-12-21, Neo: "Start the fixes")
+
+- No JavaScript was changed; every fix uses a route or file the sidecar
+  already had. Tests use a fake sidecar, so the routes and the history file
+  were also checked once against the real one (Fabric off, temp folder).
+- Offline Mode: the app's own switch decides. It is applied when the sidecar
+  starts and on each change. If it is on and cannot be applied, an unlock
+  fails, because unlocking is what starts the peer network. Update checks and
+  game data downloads are not Fabric and keep working; Settings says so.
+- History hand-over overwrites the sidecar's file, so rows merged from peers
+  last only until the next start, as before.
+- Feed asks for `/feed` every 10 s, only on screen and only when widened. The
+  sidecar's copies of local log lines are dropped: gc-core has them.
+- Discord: saving a token starts the bot at once (sidecar behaviour), so the
+  page says so and shows what it posts. Secrets are never read back.

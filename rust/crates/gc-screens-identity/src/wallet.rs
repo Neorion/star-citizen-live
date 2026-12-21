@@ -93,6 +93,15 @@ pub fn balance_sats(summary: &Value) -> Option<i64> {
     num(&raw["summary"]["trusted"]).map(|b| (b * 1e8).round() as i64)
 }
 
+/// A transaction's amount in sats. The Hub's `ourAmount` is in BTC, as in
+/// `BitcoinWalletPanel.js`; `amountSats` is already sats.
+pub fn tx_sats(t: &Value) -> Option<i64> {
+    match t["ourAmount"].as_f64() {
+        Some(btc) => Some((btc * 1e8).round() as i64),
+        None => t["amountSats"].as_i64(),
+    }
+}
+
 /// Transactions from a `transactions` answer (`pickTxList`).
 pub fn tx_list(payload: &Value) -> Vec<Value> {
     for c in [&payload["transactions"], &payload["data"], payload] {
@@ -337,8 +346,7 @@ impl WalletTab {
             for t in txs.iter().take(25) {
                 ui.horizontal(|ui| {
                     common::mono(ui, &common::short_key(s(t, "txid")));
-                    let amt = t["amountSats"].as_i64().or_else(|| t["ourAmount"].as_i64());
-                    if let Some(a) = amt {
+                    if let Some(a) = tx_sats(t) {
                         ui.label(sats(a));
                     }
                     if let Some(c) = t["confirmations"].as_u64() {

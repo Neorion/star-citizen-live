@@ -250,6 +250,37 @@ fn fake_sidecar_gates_unlock_ingest_proxy_and_stop() {
         .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
     run_until(&mut h, "sidecar up", |s| s.gates().sidecar_up);
 
+    // It started with the saved history, and hears who is playing even
+    // though the login line was logged before it was up.
+    let first = |event: &str| {
+        fs::read_to_string(sidecar_dir.join("fake-record.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .find(|v| v["event"] == event)
+    };
+    assert_eq!(first("start").unwrap()["history"], true);
+    let start = Instant::now();
+    while first("ingest").is_none() {
+        assert!(
+            start.elapsed() < WAIT,
+            "no session context reached the sidecar"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Offline Mode reaches the sidecar, both ways.
+    assert_eq!(fake_records(&sidecar_dir, "offline"), 0);
+    for (n, on) in [(1, true), (2, false)] {
+        host.send(HostCmd::SetOffline(on)).unwrap();
+        let start = Instant::now();
+        while fake_records(&sidecar_dir, "offline") < n {
+            assert!(start.elapsed() < WAIT, "offline {on} never arrived");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let ingests = fake_records(&sidecar_dir, "ingest");
+
     // Screens reach the sidecar through the Remote (token added).
     let mut p = remote.get("/services/star-citizen/sidecar/health");
     let health = p.wait(WAIT).cloned().unwrap().unwrap();
@@ -294,7 +325,7 @@ fn fake_sidecar_gates_unlock_ingest_proxy_and_stop() {
         .unwrap();
     run_until(&mut h, "live event", |s| s.live_seen() > 0);
     let start = Instant::now();
-    while fake_records(&sidecar_dir, "ingest") == 0 {
+    while fake_records(&sidecar_dir, "ingest") <= ingests {
         assert!(start.elapsed() < WAIT, "no ingest reached the sidecar");
         std::thread::sleep(Duration::from_millis(50));
     }

@@ -21,8 +21,13 @@ Sidecar mode is the Android local-node mode on a desktop:
 - Differences from Android: a per-launch token is required on every request;
   Bitcoin proxy and Document Exchange follow `settings/local.js` and env
   instead of being forced off; Fabric seeds come from `settings/local.js`;
-  cumulative history is kept in memory only (the Rust app owns history), so
-  no `history.json` or `log-cursors.json` is written.
+  cumulative history is kept in memory only unless `SC_SIDECAR_HISTORY=1`;
+  no `log-cursors.json` is written.
+- The Rust app owns history. Before each start it writes its own to
+  `<SC_SETTINGS_DIR>/gooncitizen/history.json` and sets that variable, so
+  what the sidecar shares is the whole history. After each start, and after a
+  crash restart, it also sends the session's newest login, ship and place
+  lines.
 - The identity is never loaded from `FABRIC_XPRV`, `FABRIC_SEED`, a wallet
   file or `.env`; it arrives only through `POST …/identity/session`.
 - Clean shutdown (store flush, Fabric peer closed) on SIGTERM, SIGINT, the
@@ -43,7 +48,7 @@ Electron does not use `scripts/node.js`, and every other mode is unchanged.
 | `SC_FABRIC=0` | No Fabric peer. |
 | `SC_BITCOIN=1`, `SC_BITCOIN_HUB`, `SC_BTC_NETWORK`, `FABRIC_HUB_ADMIN_TOKEN(_FILE)` | Personal Bitcoin proxy (off unless enabled here or in `settings/local.js`). |
 | `SC_DOCUMENTS=1` | Document Exchange (off unless enabled here or in `settings/local.js`). |
-| `SC_SIDECAR_HISTORY=1` | Also persist `history.json` in the data directory. |
+| `SC_SIDECAR_HISTORY=1` | Load and persist `gooncitizen/history.json` in the data directory. gc-app sets it. |
 | `SC_SIDECAR_WATCH_STDIN=1` | Stop when stdin closes (the parent died). gc-bridge sets it and holds the pipe. |
 | `SC_SIDECAR_STOP_MS` | Exit anyway if stop takes longer (default 8000). |
 

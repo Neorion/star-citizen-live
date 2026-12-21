@@ -97,6 +97,8 @@ pub enum HostCmd {
     /// [`crate::autolock::ACTIVITY_PING`]): restart the auto-lock countdown.
     Activity,
     ReloadSidecarSettings,
+    /// Offline Mode was switched: stop (or resume) the sidecar's networking.
+    SetOffline(bool),
     Snapshot,
     Notify {
         title: String,
@@ -136,6 +138,7 @@ impl HostCmd {
             HostCmd::Lock => "lock",
             HostCmd::Activity => "activity",
             HostCmd::ReloadSidecarSettings => "reload-settings",
+            HostCmd::SetOffline(_) => "set-offline",
             HostCmd::Snapshot => "snapshot",
             HostCmd::Notify { .. } => "notify",
             HostCmd::SavePrefs(_) => "save-prefs",
@@ -1814,11 +1817,19 @@ impl Shell {
         let mut off = self.st.prefs.bool("offlineMode");
         if ui.checkbox(&mut off, "Offline Mode").changed() {
             self.st.prefs.set("offlineMode", Value::Bool(off));
+            if off {
+                // The call runs here, not in the sidecar.
+                self.voice_apply(gc_screens_voice::model::VoiceAction::Leave);
+            }
+            let _ = self.host.send(HostCmd::SetOffline(off));
         }
         ui.label(
-            RichText::new("Hides chat, groups, wallet, documents and the peer network.")
-                .small()
-                .color(theme::DIM),
+            RichText::new(
+                "Stops the peer network, chat, voice, Discord and all sharing. Update checks and \
+                 game data downloads keep working.",
+            )
+            .small()
+            .color(theme::DIM),
         );
         changed |= ui
             .checkbox(&mut self.settings.start_with_windows, "Start with Windows")

@@ -211,6 +211,10 @@ struct Inner {
     /// The unlocked key, kept (zeroized on drop) until the sidecar takes it.
     pending_key: Mutex<Option<(IdentityKey, Option<String>)>>,
     stopping: AtomicBool,
+    /// What the player wants for Offline Mode ([`sync_offline`]).
+    offline: AtomicBool,
+    /// One [`sync_offline`] at a time, so the last switch wins.
+    offline_sync: Mutex<()>,
     /// A sidecar is starting or running (an unlock can wait for it).
     sidecar_expected: AtomicBool,
     events: Sender<AppEvent>,
@@ -395,6 +399,11 @@ impl Runtime {
             start_with_windows: Mutex::new(cfg.settings.start_with_windows),
             pending_key: Mutex::new(None),
             stopping: AtomicBool::new(false),
+            offline: AtomicBool::new(
+                crate::settings::load_prefs(&cfg.data_dir).get("offlineMode")
+                    == Some(&Value::Bool(true)),
+            ),
+            offline_sync: Mutex::new(()),
             sidecar_expected: AtomicBool::new(sidecar_cfg.is_some()),
             events: ev_tx,
             waker,
@@ -598,7 +607,73 @@ impl HealthTracker {
     }
 }
 
-fn sidecar_loop(inner: &Arc<Inner>, cfg: SidecarConfig, stop: Receiver<()>) {
+/// Make the sidecar's Offline Mode match the player's switch. It stops the
+/// Fabric peer, Discord and voice there, and is saved, so a restarted
+/// sidecar starts that way. Blocks (HTTP).
+fn sync_offline(inner: &Inner, sc: &Sidecar) -> Result<(), String> {
+    let _one = lock(&inner.offline_sync);
+    let want = inner.offline.load(Ordering::Acquire);
+    let client = sc.client();
+    let is = |body: &[u8]| {
+        serde_json::from_slice::<Value>(body)
+            .is_ok_and(|v| v["runtime"]["offlineMode"].as_bool() == Some(true))
+    };
+    match client.raw("GET", "/settings", None) {
+        Ok((200, b)) if is(&b) == want => return Ok(()),
+        Ok(_) => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let body = json!({ "value": want }).to_string();
+    match client.raw("PUT", "/settings/offlineMode", Some(body.as_bytes())) {
+        Ok((200, b)) if is(&b) == want => Ok(()),
+        Ok((status, _)) => Err(format!("the sidecar answered {status}")),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// [`sync_offline`] with a warning when it fails.
+fn apply_offline(inner: &Inner, sc: &Sidecar) {
+    if let Err(e) = sync_offline(inner, sc) {
+        inner.toast(Toast::error(if inner.offline.load(Ordering::Acquire) {
+            format!("Offline Mode is not in effect: networking may still be running ({e})")
+        } else {
+            format!("Offline Mode could not be switched off ({e})")
+        }));
+    }
+}
+
+/// Tell a sidecar that starts mid-game who is playing, in which ship and
+/// where. The ingest handle must be set first: a line logged meanwhile is
+/// then in this read or follows it.
+fn send_context(inner: &Inner) {
+    let replayer = lock(&inner.core).as_ref().map(Core::replayer);
+    let ingest = lock(&inner.ingest).clone();
+    if let (Some(r), Some(h)) = (replayer, ingest) {
+        h.push_lines(r.session_context());
+    }
+}
+
+/// The folder the sidecar keeps its files in, inside its data folder
+/// (`STORE_NAME` in `functions/storePaths.js`).
+const SIDECAR_STORE: &str = "gooncitizen";
+
+/// Give the sidecar the saved history before it starts: it reads no logs,
+/// so what it shares would else begin with this launch.
+fn hand_over_history(inner: &Inner, cfg: &mut SidecarConfig) {
+    let Some(r) = lock(&inner.core).as_ref().map(Core::replayer) else {
+        return;
+    };
+    match r.write_history(&cfg.data_dir.join(SIDECAR_STORE).join("history.json")) {
+        Ok(true) => cfg
+            .extra_env
+            .push(("SC_SIDECAR_HISTORY".into(), "1".into())),
+        Ok(false) => {}
+        Err(e) => eprintln!("gc-app: history for the sidecar not written: {e}"),
+    }
+}
+
+fn sidecar_loop(inner: &Arc<Inner>, mut cfg: SidecarConfig, stop: Receiver<()>) {
+    hand_over_history(inner, &mut cfg);
     // Shared with the status callback; events are sent while it is held so
     // the window sees them in the order the tracker decided them.
     let health = Arc::new(Mutex::new(HealthTracker::default()));
@@ -636,7 +711,9 @@ fn sidecar_loop(inner: &Arc<Inner>, cfg: SidecarConfig, stop: Receiver<()>) {
     let mut url = sc.base_url();
     let live = gc_server::LivePort::new(sc.live_port());
     set_server_sidecar(inner, &url, sc.token(), &live);
+    apply_offline(inner, &sc);
     *lock(&inner.ingest) = Some(sc.ingest());
+    send_context(inner);
     *lock(&inner.sidecar) = Some(Arc::clone(&sc));
     drop(sc);
     inner.send(AppEvent::Sidecar(SidecarPhase::Running));
@@ -672,7 +749,9 @@ fn sidecar_loop(inner: &Arc<Inner>, cfg: SidecarConfig, stop: Receiver<()>) {
             }
         }
         if ok && now_url != url {
+            // A new sidecar process: it knows nothing of this session.
             url = now_url;
+            send_context(inner);
             set_server_sidecar(inner, &url, &token, &live);
         }
     }
@@ -704,6 +783,16 @@ fn unlock_now(inner: &Arc<Inner>, key: IdentityKey, nickname: Option<String>) {
         }
         return;
     };
+    // Unlocking starts the peer network: never do that against the switch.
+    if inner.offline.load(Ordering::Acquire) {
+        if let Err(e) = sync_offline(inner, &sc) {
+            drop(key);
+            inner.send(AppEvent::UnlockFailed(format!(
+                "Offline Mode could not be applied, so the identity stays locked ({e})"
+            )));
+            return;
+        }
+    }
     match sc.unlock(key) {
         Ok(pubkey) => inner.send(AppEvent::Unlocked { pubkey, nickname }),
         Err(e) => inner.send(AppEvent::UnlockFailed(e.to_string())),
@@ -796,6 +885,16 @@ fn host_loop(inner: &Arc<Inner>, local: &Arc<dyn LocalApi>, rx: Receiver<HostCmd
                         if let Ok(v) = serde_json::from_slice::<Value>(&body) {
                             i.send(AppEvent::SidecarSettings(v));
                         }
+                    }
+                });
+            }
+            HostCmd::SetOffline(on) => {
+                inner.offline.store(on, Ordering::Release);
+                let i = Arc::clone(inner);
+                let _ = spawn("gc-app-offline", move || {
+                    // Not up yet: applied when it starts.
+                    if let Some(sc) = i.sidecar() {
+                        apply_offline(&i, &sc);
                     }
                 });
             }

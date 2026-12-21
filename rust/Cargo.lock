@@ -2415,6 +2415,7 @@ dependencies = [
  "gc-ui-kit",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
