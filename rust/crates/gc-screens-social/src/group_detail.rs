@@ -11,7 +11,8 @@
 
 use crate::group_data::{self, member_count, now_ms, same_key, signers, Guarded};
 use crate::group_presence::{self, presence_for, who};
-use crate::group_tree::Subgroups;
+use crate::group_settings::{color32, facts_ui, GroupSettings};
+use crate::group_tree::{self, Subgroups};
 use crate::group_wallet::GroupWallet;
 use crate::util::{self, arr, enc, err_text, list, num, opt, p, s, Busy, Flash, Reopen};
 use egui::{RichText, Ui};
@@ -32,7 +33,6 @@ pub(crate) enum GroupOp {
     Share,
     Apply,
     Member { remove: bool },
-    Visibility,
 }
 
 pub struct GroupDetail {
@@ -57,6 +57,7 @@ pub struct GroupDetail {
     last_share: Option<String>,
     pub(crate) vault: GroupWallet,
     pub(crate) tree: Subgroups,
+    pub(crate) settings: GroupSettings,
     busy: Busy<GroupOp>,
     pub(crate) flash: Flash,
     reopen: Reopen,
@@ -86,6 +87,7 @@ impl GroupDetail {
             last_share: None,
             vault: GroupWallet::default(),
             tree: Subgroups::default(),
+            settings: GroupSettings::default(),
             busy: Busy::default(),
             flash: Flash::default(),
             reopen: Reopen::default(),
@@ -170,6 +172,16 @@ impl GroupDetail {
             .flatten()
         {
             p.tick(ctx, cx.remote, now);
+        }
+    }
+
+    /// A page opened by its address must survive a change of that address.
+    fn follow_id(&mut self) {
+        let id = self.group().map_or("", |g| s(g, "id")).to_string();
+        if !id.is_empty() && id != self.key {
+            let path = p(&format!("/groups/{}", enc(&id)));
+            self.group = Guarded::new(Poller::new(path, GROUP_EVERY));
+            self.key = id;
         }
     }
 
@@ -278,7 +290,6 @@ impl GroupDetail {
                     "Member added.".into()
                 }
             }
-            GroupOp::Visibility => "Visibility updated.".into(),
         };
         self.flash.ok(msg);
         self.changed = true;
@@ -297,6 +308,11 @@ impl GroupDetail {
             if let Some(l) = &mut self.list {
                 l.refresh();
             }
+        }
+        if self.settings.poll() {
+            self.follow_id();
+            self.changed = true;
+            self.refresh_all();
         }
         let wallet_id = self
             .group()
@@ -352,6 +368,10 @@ impl GroupDetail {
 
         // Header.
         ui.horizontal_wrapped(|ui| {
+            if let Some(c) = opt(&g, "primaryColor").and_then(color32) {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter().rect_filled(r, 2.0, c);
+            }
             util::heading(ui, opt(&g, "name").unwrap_or(&id));
             badge(
                 ui,
@@ -377,6 +397,7 @@ impl GroupDetail {
             );
         });
         ui.label(RichText::new(&id).small().color(theme::FAINT));
+        facts_ui(ui, cx, &g);
         self.flash.show(ui);
         let busy = self.busy.is_busy();
 
@@ -665,34 +686,18 @@ impl GroupDetail {
             });
 
             ui.add_space(8.0);
-            panel(ui, "Group settings", |ui| {
-                ui.add_enabled_ui(!busy, |ui| {
-                    let next = if public { "private" } else { "public" };
-                    let label = if public {
-                        "Make private"
-                    } else {
-                        "Make public"
-                    };
-                    util::muted(
-                        ui,
-                        if public {
-                            "Public — anyone with the link can view and apply to join."
-                        } else {
-                            "Private — only members can open this page."
-                        },
-                    );
-                    if secondary_button(ui, label).clicked() {
-                        if self.busy.is_busy() {
-                            return;
-                        }
-                        let pending = cx.remote.put(
-                            &p(&format!("/groups/{}", enc(&id))),
-                            &json!({ "visibility": next, "actor": me }),
-                        );
-                        self.busy.start(GroupOp::Visibility, pending);
-                    }
-                });
-            });
+            let kids: Vec<(String, String)> = group_tree::children(&self.groups, &id)
+                .iter()
+                .map(|k| {
+                    let kid = s(k, "id");
+                    (kid.to_string(), opt(k, "name").unwrap_or(kid).to_string())
+                })
+                .collect();
+            let (props, _) = self.open_proposals();
+            self.settings.show(ui, cx, &g, &props, &kids);
+        } else if member {
+            ui.add_space(8.0);
+            util::muted(ui, "Only the group's creator can change its settings.");
         }
 
         // Wallet.

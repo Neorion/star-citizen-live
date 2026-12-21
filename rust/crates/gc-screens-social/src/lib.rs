@@ -16,6 +16,7 @@ pub mod dock;
 mod group_data;
 pub mod group_detail;
 mod group_presence;
+mod group_settings;
 mod group_tree;
 pub mod group_wallet;
 pub mod groups;

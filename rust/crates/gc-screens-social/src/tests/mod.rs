@@ -6,6 +6,7 @@ mod chat;
 mod contracts;
 mod discord;
 mod group_page;
+mod group_settings;
 mod group_tree;
 mod groups;
 mod pure;
