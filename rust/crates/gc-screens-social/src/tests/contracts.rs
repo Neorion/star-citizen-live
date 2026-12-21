@@ -288,3 +288,60 @@ fn approving_while_locked_shows_the_error_and_validates_nothing() {
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, format!("{P}/identity/sign"));
 }
+
+#[test]
+fn log_titles_lose_the_notice_words_and_tags() {
+    use crate::contracts::log_title;
+    for (raw, want) in [
+        (
+            "Contract Accepted:  Placeholder Run <EM4>[200 Rep]</EM4>:",
+            "Placeholder Run [200 Rep]",
+        ),
+        (
+            "Contract Accepted:  A <EM3>DIRECT</EM3> Haul <EM4>[150 Rep] [BP]*</EM4>: ",
+            "A DIRECT Haul [150 Rep] [BP]*",
+        ),
+        ("Plain title", "Plain title"),
+        ("Under < 5 SCU <b>now</b>", "Under < 5 SCU <b>now</b>"),
+        ("Cut <EM4", "Cut <EM4"),
+    ] {
+        assert_eq!(log_title(raw), want, "{raw}");
+    }
+}
+
+#[test]
+fn log_rows_are_hidden_until_asked_for_and_only_leave_the_list() {
+    let fake = board_fake();
+    fake.on(
+        &format!("GET {P}/missions"),
+        200,
+        json!({"type": "Collection", "data": [
+            {"id": "m-2", "title": "Mine Aaron Halo", "status": "open", "reward": 1000,
+             "createdBy": pk('b')},
+            {"id": "g-1", "title": "Contract Accepted:  Placeholder Run <EM4>[200 Rep]</EM4>:",
+             "status": "in_progress", "source": "gamelog", "participantIds": ["TestPilot"]}
+        ]}),
+    );
+    fake.on(
+        &format!("POST {P}/missions/g-1/cancel"),
+        200,
+        json!({"type": "Mission", "data": {"id": "g-1", "status": "cancelled"}}),
+    );
+    let mut h = harness(ContractsScreen::new(), &fake);
+    settle(&mut h, "board", |h| has_label(h, "Mine Aaron Halo"));
+    assert!(!has_label(&h, "Placeholder Run [200 Rep]"));
+    assert!(has_label(&h, "Open Game contracts"));
+    h.get_by_label("From log").click();
+    h.run_steps(3);
+    assert!(has_label(&h, "Placeholder Run [200 Rep]"));
+    assert!(!has_label(&h, "Cancel contract"));
+    h.get_by_label("Remove from list").click();
+    settle(&mut h, "remove", |_| !sent(&fake, "POST", P).is_empty());
+    assert_eq!(
+        sent(&fake, "POST", P)[0].0,
+        format!("{P}/missions/g-1/cancel")
+    );
+    settle(&mut h, "notice", |h| {
+        has_label(h, "Removed from the list. Nothing changed in game.")
+    });
+}

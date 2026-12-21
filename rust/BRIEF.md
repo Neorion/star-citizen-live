@@ -26,14 +26,14 @@ code. The Rust app never rewrites that code.
 | Tab | What it shows | Needs the helper? |
 |---|---|---|
 | Home | Session summary, and a "Where you are" line read from your log (marked *inferred*) | No |
-| Missions | Missions from your log | Yes |
+| Contracts | Contracts players post for each other, with bitcoin rewards. In-game contracts are hidden unless you tick "From log" | Yes |
 | Map | A clickable galaxy → system → planet map, a place search and recent location reports | Yes |
 | Deaths | Your deaths and ship losses, and what caused them | No |
 | Ledger | Money spent and earned at kiosks and terminals, rebuilt from the log (*inferred*) | No |
 | Stability | Server crashes, disconnects and how long sessions lasted | No |
 | Mining | A calculator: pick your ship, lasers, modules and gadget, type a rock's scan values, and see whether it will crack | No |
 | Cargo | Your hauling contracts as a pickup → drop-off board, with travel times between stops and a "suggest order" button | No |
-| Game contracts | Every contract of this game session from your log, active and done, with each objective's progress | No |
+| Game contracts | Every contract of this game session from your log, active and done, with each objective's progress, plus Resync, Clear carried over and Clear finished | No |
 | Quiet servers | Estimated quiet times by region, in your own time zone | No |
 | Network, Groups, Chat, Wallet, Library, Files | Group and sharing features | Yes, plus an unlocked identity for some |
 

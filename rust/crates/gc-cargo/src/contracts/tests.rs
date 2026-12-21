@@ -423,3 +423,81 @@ fn fix_by_hand_remove_restore_and_undo() {
     assert_eq!(c.outcome(), Some(End::Complete));
     assert!(!c.set_by_hand());
 }
+
+/// Last launch: one open job; this launch: a finished and an open one.
+fn two_launches() -> ContractsHandle {
+    let h = ContractsHandle::in_memory();
+    h.apply_lines(&[
+        start("2026-06-28T18:00:00.000Z"),
+        accept("2026-06-28T18:01:00.000Z", M1, "Placeholder Old Job"),
+        start("2026-06-29T10:00:00.000Z"),
+        accept("2026-06-29T10:01:00.000Z", M2, "Placeholder Done Job"),
+        end("2026-06-29T10:20:00.000Z", M2, "Complete", "Mission Ended"),
+        accept("2026-06-29T10:30:00.000Z", M3, "Placeholder Open Job"),
+    ]);
+    h
+}
+
+#[test]
+fn clears_take_only_their_contracts_and_undo_puts_them_back() {
+    let h = two_launches();
+    assert_eq!(h.clear_carried_over(), 1);
+    assert_eq!(h.clear_carried_over(), 0);
+    assert_eq!(h.clear_finished(), 1);
+    let ids: Vec<String> = h.board().contracts.keys().cloned().collect();
+    assert_eq!(ids, [M3]);
+    assert_eq!(h.undo(), Some("clear"));
+    assert_eq!(h.undo(), Some("clear"));
+    assert_eq!(h.undo(), None);
+    assert_eq!(h.board().contracts.len(), 3);
+}
+
+#[test]
+fn a_resync_closes_a_missed_end_and_reads_only_the_logs_it_needs() {
+    use gc_core::LineObserver;
+    let h = two_launches();
+    let mut o = h.observer();
+    assert!(o.replay_live_first());
+    let margin = crate::RESYNC_MARGIN.as_secs_f64() * 1000.0;
+    let ms = |t| crate::board::log_ms(t).unwrap() - margin;
+    assert_eq!(o.replay_since_ms(), Some(ms("2026-06-28T18:01:00.000Z")));
+    let now = std::time::Instant::now();
+    o.on_replay_start();
+    o.on_replay_progress(1, 4);
+    assert_eq!(h.health(now).resync_files, Some((1, 4)));
+    h.apply_from(
+        &[end(
+            "2026-06-28T19:00:00.000Z",
+            M1,
+            "Abandon",
+            "Player left",
+        )],
+        Source::Archive,
+        now,
+    );
+    o.on_replay_end();
+    assert!(!h.health(now).resyncing);
+    assert_eq!(h.board().contracts[M1].outcome(), Some(End::Abandoned));
+    assert_eq!(o.replay_since_ms(), Some(ms("2026-06-29T10:30:00.000Z")));
+    // A full resync reads everything, once.
+    h.full_resync_next();
+    assert_eq!(o.replay_since_ms(), None);
+    o.on_replay_end();
+    assert!(o.replay_since_ms().is_some());
+    // Nothing open: today's log only.
+    let empty = ContractsHandle::in_memory();
+    assert_eq!(empty.observer().replay_since_ms(), Some(f64::MAX));
+}
+
+#[test]
+fn a_silent_log_with_open_contracts_is_reported() {
+    use std::time::{Duration, Instant};
+    let h = two_launches();
+    let now = Instant::now();
+    assert!(h.health(now).heard_live && !h.health(now).log_quiet());
+    let later = now + crate::QUIET_LOG + Duration::from_secs(1);
+    assert!(h.health(later).log_quiet());
+    // Old log lines do not count as the game talking.
+    h.apply_from(&bounty(), Source::Archive, later);
+    assert!(h.health(later).log_quiet());
+}

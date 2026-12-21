@@ -17,19 +17,24 @@
 //!
 //! Fix by hand: Mark done, Mark abandoned, Reopen, Remove (and Restore),
 //! each undone by Undo. The log's own end line wins over a hand mark.
+//!
+//! Resync, Full resync, Clear carried over, Clear finished and the
+//! quiet-log warning are the Cargo tab's. The clears take every family,
+//! also those the filter hides; Undo puts them back.
 
 use super::board::{Contract, ContractBoard, End, ObjState, Objective};
-use super::ContractsHandle;
+use super::{ContractsHandle, OBSERVER};
 use crate::board::{log_secs, Manual, Outcome};
 use crate::card::{self, LINE_H};
 use crate::route::Stage;
-use crate::{CargoHandle, QUIET_CARD_MINUTES};
+use crate::{CargoHandle, Health, QUIET_CARD_MINUTES};
 use egui::{vec2, Align, Layout, Margin, Rect, RichText, Sense, Ui};
-use gc_screen::{Cx, Screen, ScreenClass};
+use gc_screen::{Action, Cx, Screen, ScreenClass};
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{empty_state, ghost_button, panel, panel_frame, secondary_button};
 use serde_json::json;
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 /// Preference: how the Active cards are drawn, `compact` (or missing) or
 /// `full`.
@@ -161,6 +166,54 @@ impl ContractsScreen {
                 };
                 cx.prefs.set(PREF_DENSITY, json!(key));
             }
+            ui.add_space(16.0);
+            let board = &self.board;
+            let carried = board
+                .contracts
+                .values()
+                .filter(|c| board.carried_over(c))
+                .count();
+            let finished = board
+                .contracts
+                .values()
+                .filter(|c| c.outcome().is_some())
+                .count();
+            if carried > 0 {
+                let r = secondary_button(ui, "Clear carried over").on_hover_text(format!(
+                    "Takes {carried} contract(s) from an earlier game launch off this list, of \
+                     every type. Nothing changes in game; one the game names again comes back."
+                ));
+                if r.clicked() {
+                    let n = self.h.clear_carried_over();
+                    self.message = Some(format!("Cleared {n} carried-over contract(s)."));
+                }
+            }
+            if finished > 0 {
+                let r = secondary_button(ui, "Clear finished").on_hover_text(format!(
+                    "Takes {finished} finished contract(s) off this list, of every type. They \
+                     also leave by themselves at the next game launch."
+                ));
+                if r.clicked() {
+                    let n = self.h.clear_finished();
+                    self.message = Some(format!("Cleared {n} finished contract(s)."));
+                }
+            }
+            let resync = ghost_button(ui, "Resync").on_hover_text(
+                "Re-read today's log, and older logs back to your oldest open contract, to catch \
+                 contracts that ended while the app was not watching.",
+            );
+            if resync.clicked() {
+                self.resync(cx, false);
+            }
+            ui.menu_button(RichText::new("More").size(12.0), |ui| {
+                let full = ui.button("Full resync").on_hover_text(
+                    "Re-read every saved game log. Slow; use it if the list still looks wrong \
+                     after a Resync.",
+                );
+                if full.clicked() {
+                    self.resync(cx, true);
+                }
+            });
             if let Some(what) = self.undo {
                 ui.add_space(16.0);
                 if secondary_button(ui, &format!("Undo {what}")).clicked() {
@@ -170,6 +223,74 @@ impl ContractsScreen {
                 }
             }
         });
+    }
+
+    fn resync(&mut self, cx: &mut Cx<'_>, full: bool) {
+        if full {
+            self.h.full_resync_next();
+        }
+        cx.actions.push(Action::Replay(OBSERVER.into()));
+        self.message = Some(
+            if full {
+                "Full resync started: re-reading every saved game log."
+            } else {
+                "Resync started: reading the logs since your oldest open contract."
+            }
+            .into(),
+        );
+    }
+
+    /// Says when the list may be out of step with the game.
+    fn banner(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, h: Health) {
+        if h.resyncing {
+            match h.resync_files {
+                Some((done, total)) if total > 0 => {
+                    sub(
+                        ui,
+                        if done == 0 {
+                            "Resync running: reading today's log first.".to_string()
+                        } else {
+                            format!("Resync running. Log files: {done} of {total}.")
+                        },
+                    );
+                    ui.add(
+                        egui::ProgressBar::new(done as f32 / total as f32)
+                            .desired_width(320.0)
+                            .show_percentage(),
+                    );
+                }
+                _ => sub(ui, "Resync running: re-reading the game logs."),
+            }
+            return;
+        }
+        if h.open > 0 {
+            // The quiet time grows with no new line to wake the screen.
+            ui.ctx().request_repaint_after(Duration::from_secs(60));
+        }
+        if !h.log_quiet() {
+            return;
+        }
+        panel_frame().inner_margin(Margin::same(10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let mins = h.quiet.as_secs() / 60;
+            let open = h.open;
+            let what = if h.heard_live {
+                format!("No new lines from Game.log for {mins} min, and {open} contract(s) are open.")
+            } else {
+                format!("No lines from Game.log since the app started ({mins} min), and {open} contract(s) are open.")
+            };
+            ui.label(RichText::new(what).color(theme::WARNING));
+            sub(
+                ui,
+                "Is the game running? Settings > Game log shows which file is followed. If you \
+                 finished or dropped contracts while the app was closed, Resync reads the logs \
+                 again.",
+            );
+            if secondary_button(ui, "Resync now").clicked() {
+                self.resync(cx, false);
+            }
+        });
+        ui.add_space(6.0);
     }
 
     /// The family chips: All, then each family on the board.
@@ -675,7 +796,8 @@ impl Screen for ContractsScreen {
              earned are not in the log. Stays on this PC.",
         );
         ui.add_space(6.0);
-        if self.board.contracts.is_empty() && self.board.removed.is_empty() {
+        // After a clear the toolbar stays, for its Undo.
+        if self.board.contracts.is_empty() && self.board.removed.is_empty() && self.undo.is_none() {
             empty_state(
                 ui,
                 "No contracts yet",
@@ -685,6 +807,7 @@ impl Screen for ContractsScreen {
             );
             return;
         }
+        self.banner(ui, cx, self.h.health(Instant::now()));
         self.toolbar(ui, cx);
         if let Some(m) = &self.message {
             sub(ui, m.clone());

@@ -1,6 +1,6 @@
 # HANDOFF: pick up here (any session, any machine)
 
-*Last updated 2026-12-19 at commit `0dda6a1` and after. Update this file whenever you
+*Last updated 2026-12-21. Update this file whenever you
 stop work. Every hand-over must include it (Neo's rule, 2026-12-19).*
 
 ## 1. Read these first, in this order
@@ -31,8 +31,13 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
 `claude/u1-log-50-*` have **no work left that is not on `rust-rebuild`**
 (checked 2026-12-19).
 
-## 3. State as of 2026-12-19
+## 3. State as of 2026-12-21
 
+- **Contracts tabs (2026-12-21, Neo: "Build both"): done.** Game contracts has
+  the Cargo board's Resync, clears and quiet-log warning. The player Contracts
+  tab hides in-game contracts unless "From log" is ticked. Tests pass for
+  `gc-cargo` and `gc-screens-social`; not yet seen in the running app. The
+  copy installed on 2026-12-03 and the pre-release do not have this.
 - **Star Citizen 5.0 round U1: done** (commits `03766d8` to `92c65ad`, follow-up
   `0dda6a1`). Rule checker, new ship-destroyed line, "Where you are" on Home and
   Map, Nyx I names, five new ships. Details: PICKUP, "U1 results".

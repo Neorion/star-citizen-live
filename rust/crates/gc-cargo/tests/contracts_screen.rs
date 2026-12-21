@@ -238,3 +238,48 @@ fn mark_done_by_hand_then_undo() {
     assert!(has(&h, "Active (1)"));
     assert!(c.board().contracts[M1].manual.is_none());
 }
+
+#[test]
+fn clear_buttons_show_when_needed_and_undo_stays_on_an_empty_board() {
+    let (c, cargo) = handles(&lines()[..4]);
+    let mut h = harness(c.clone(), cargo.clone(), Prefs::default());
+    assert!(!has(&h, "Clear carried over"));
+    assert!(!has(&h, "Clear finished"));
+    c.apply_lines(&[p(
+        "<2026-06-29T10:00:00.000Z> Log started on Sun Jun 29 10:00:00 2026",
+    )]);
+    h.run();
+    h.get_by_label("Clear carried over").click();
+    h.run();
+    assert!(has(&h, "Cleared 1 carried-over contract(s)."));
+    assert!(c.board().contracts.is_empty());
+    h.get_by_label("Undo clear").click();
+    h.run();
+    assert!(has(&h, "Active (1)"));
+}
+
+#[test]
+fn resync_asks_for_this_boards_logs() {
+    let (c, cargo) = handles(&lines());
+    let mut h = harness(c, cargo, Prefs::default());
+    h.get_by_label("Resync").click();
+    h.run();
+    assert!(has(&h, "Resync started"));
+    assert!(h
+        .state()
+        .env
+        .actions
+        .iter()
+        .any(|a| matches!(a, gc_screen::Action::Replay(n) if n == "contracts")));
+}
+
+#[test]
+fn a_quiet_log_offers_a_resync() {
+    let c = ContractsHandle::in_memory();
+    let long_ago = std::time::Instant::now().checked_sub(gc_cargo::QUIET_LOG * 2);
+    let Some(then) = long_ago else { return };
+    c.apply_from(&lines(), gc_cargo::Source::Live, then);
+    let h = harness(c, CargoHandle::in_memory(), Prefs::default());
+    assert!(has(&h, "No new lines from Game.log"));
+    assert!(has(&h, "Resync now"));
+}

@@ -41,7 +41,7 @@
 //!
 //! Applying a line twice changes nothing.
 
-use crate::board::{later, log_secs, minutes_between, Manual, Source};
+use crate::board::{later, log_ms, log_secs, minutes_between, Manual, OldestOpen, Source};
 use crate::parse::ZERO_GUID;
 use gc_model::ParsedLine;
 use regex::Regex;
@@ -471,6 +471,44 @@ impl ContractBoard {
     /// True when the contract was not seen in the current session.
     pub fn carried_over(&self, c: &Contract) -> bool {
         self.session > 0 && c.session < self.session
+    }
+
+    /// When the oldest open contract was first seen.
+    pub fn oldest_open(&self) -> OldestOpen {
+        let mut oldest = OldestOpen::NoneOpen;
+        for c in self.contracts.values().filter(|c| c.outcome().is_none()) {
+            let Some(t) = c.first_seen.as_deref().and_then(log_ms) else {
+                return OldestOpen::Unknown;
+            };
+            oldest = match oldest {
+                OldestOpen::At(o) => OldestOpen::At(o.min(t)),
+                _ => OldestOpen::At(t),
+            };
+        }
+        oldest
+    }
+
+    /// Drops contracts not seen in this game launch; returns them.
+    pub fn clear_carried_over(&mut self) -> Vec<Contract> {
+        let now = self.session;
+        self.take_where(|c| now > 0 && c.session < now)
+    }
+
+    /// Drops finished contracts; returns them.
+    pub fn clear_finished(&mut self) -> Vec<Contract> {
+        self.take_where(|c| c.outcome().is_some())
+    }
+
+    fn take_where(&mut self, f: impl Fn(&Contract) -> bool) -> Vec<Contract> {
+        let ids: Vec<String> = self
+            .contracts
+            .values()
+            .filter(|c| f(c))
+            .map(|c| c.mission_id.clone())
+            .collect();
+        ids.iter()
+            .filter_map(|id| self.contracts.remove(id))
+            .collect()
     }
 
     /// Minutes since the contract's newest line, in log time.

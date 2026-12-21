@@ -8,6 +8,10 @@
 //! JS polled every 8 s). Every action that moves or unlocks money (creating
 //! an escrow, approving a completion, building a payout) shows a confirm
 //! step with the amount before anything is sent.
+//!
+//! The register also holds a row per in-game contract (`source: gamelog`).
+//! The board hides those until "From log" is ticked and points to the Game
+//! contracts tab, which has their objectives and Resync (Neo, 2026-12-21).
 
 use crate::groups::decode;
 use crate::util::{self, arr, enc, err_text, list, num, opt, p, s, Busy, Flash, Reopen};
@@ -21,6 +25,48 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+/// The Game contracts tab's id (crate `gc-cargo`).
+const GAME_CONTRACTS_TAB: &str = "game-contracts";
+
+/// True for a row the sidecar made from `Game.log`.
+fn is_from_log(m: &Value) -> bool {
+    s(m, "source") == "gamelog"
+}
+
+/// A log row's title without the notice's opening words, its `<EM4>` tags
+/// and closing colon: `Contract Accepted:  Run <EM4>[200 Rep]</EM4>:` is
+/// `Run [200 Rep]`.
+pub(crate) fn log_title(raw: &str) -> String {
+    let mut t = raw.trim();
+    for lead in [
+        "Contract Accepted:",
+        "Contract Complete:",
+        "Contract Failed:",
+    ] {
+        t = t.strip_prefix(lead).unwrap_or(t);
+    }
+    let mut out = String::new();
+    while let Some(i) = t.find('<') {
+        out.push_str(&t[..i]);
+        let rest = &t[i + 1..];
+        let name = rest.strip_prefix('/').unwrap_or(rest);
+        let tag = name.strip_prefix("EM").and_then(|n| {
+            let end = n.find('>')?;
+            n[..end].bytes().all(|b| b.is_ascii_digit()).then_some(end)
+        });
+        t = match tag {
+            Some(end) => &name[2 + end + 1..],
+            None => {
+                out.push('<');
+                rest
+            }
+        };
+    }
+    out.push_str(t);
+    let words: Vec<&str> = out.split_whitespace().collect();
+    words.join(" ").trim_end_matches([':', ' ']).to_string()
+}
+
 pub const CONTRACTS_EVERY: Duration = Duration::from_secs(15);
 
 /// What a request was for (decides the notice and any follow-up).
@@ -32,6 +78,8 @@ pub(crate) enum MOp {
     },
     Escrow,
     Cancel,
+    /// Cancel on a log row: it only leaves this app's list.
+    Unlist,
     Apply,
     Accept,
     Claim {
@@ -60,6 +108,7 @@ impl MOp {
             MOp::Create { .. } => "Contract created.",
             MOp::Escrow => "Escrow created.",
             MOp::Cancel => "Contract cancelled.",
+            MOp::Unlist => "Removed from the list. Nothing changed in game.",
             MOp::Apply => "Applied.",
             MOp::Accept => "Participant accepted.",
             MOp::Claim { .. } => "Completion submitted — awaiting authority approval.",
@@ -262,7 +311,7 @@ impl Engine {
         };
         let created_by = opt(m, "createdBy");
         let is_creator = me.is_some() && created_by == me;
-        let from_log = s(m, "source") == "gamelog";
+        let from_log = is_from_log(m);
         let auth_keys: Vec<&str> = m
             .get("authorities")
             .map(|a| arr(a, "keys").iter().filter_map(Value::as_str).collect())
@@ -302,7 +351,13 @@ impl Engine {
                 _ => Status::Warning,
             };
             badge(ui, &status, st);
-            let title = opt(m, "title").unwrap_or(&id);
+            let raw = opt(m, "title").unwrap_or(&id);
+            let cleaned = if from_log {
+                log_title(raw)
+            } else {
+                String::new()
+            };
+            let title = if cleaned.is_empty() { raw } else { &cleaned };
             if link {
                 if ui.link(RichText::new(title).strong()).clicked() {
                     out.push(Intent::Open(format!("/missions/{}", enc(&id))));
@@ -364,12 +419,24 @@ impl Engine {
                         }
                     }
                 }
-                if can_cancel && secondary_button(ui, "Cancel contract").clicked() {
-                    out.push(Intent::Post {
-                        op: MOp::Cancel,
-                        path: format!("/missions/{}/cancel", enc(&id)),
-                        body: json!({ "officerId": me }),
-                    });
+                if can_cancel {
+                    let (op, clicked) = if from_log {
+                        let r = secondary_button(ui, "Remove from list").on_hover_text(
+                            "Only takes it off this app's list. To abandon the contract, use the \
+                             contract manager in game.",
+                        );
+                        (MOp::Unlist, r.clicked())
+                    } else {
+                        let r = secondary_button(ui, "Cancel contract");
+                        (MOp::Cancel, r.clicked())
+                    };
+                    if clicked {
+                        out.push(Intent::Post {
+                            op,
+                            path: format!("/missions/{}/cancel", enc(&id)),
+                            body: json!({ "officerId": me }),
+                        });
+                    }
                 }
                 if joinable
                     && me.is_some()
@@ -769,6 +836,8 @@ pub struct ContractsScreen {
     group_id: String,
     pub(crate) attach_escrow: bool,
     show_cancelled: bool,
+    /// Also list the rows made from the game log.
+    show_log: bool,
     filter: Filter,
     reopen: Reopen,
 }
@@ -793,6 +862,7 @@ impl ContractsScreen {
             group_id: String::new(),
             attach_escrow: false,
             show_cancelled: false,
+            show_log: false,
             filter: Filter::All,
             reopen: Reopen::default(),
         }
@@ -950,11 +1020,19 @@ impl Screen for ContractsScreen {
                 self.filter = if mine { Filter::Mine } else { Filter::All };
             }
             ui.checkbox(&mut self.show_cancelled, "Show cancelled");
+            ui.checkbox(&mut self.show_log, "From log")
+                .on_hover_text("Also list your in-game contracts, read from the game log.");
         });
         util::muted(
             ui,
             "Player-posted contracts with bitcoin rewards. Your own mission history is under Home.",
         );
+        ui.horizontal_wrapped(|ui| {
+            util::muted(ui, "Contracts you accept in game are on their own tab.");
+            if ghost_button(ui, "Open Game contracts").clicked() {
+                cx.actions.push(Action::Navigate(GAME_CONTRACTS_TAB.into()));
+            }
+        });
         self.engine.flash.show(ui);
         self.engine.confirm_ui(ui, cx);
         if self.show_create {
@@ -980,6 +1058,7 @@ impl Screen for ContractsScreen {
         };
         let shown: Vec<&Value> = missions
             .iter()
+            .filter(|m| self.show_log || !is_from_log(m))
             .filter(|m| self.show_cancelled || s(m, "status") != "cancelled")
             .filter(|m| match (self.filter, me.as_deref()) {
                 (Filter::All, _) => true,

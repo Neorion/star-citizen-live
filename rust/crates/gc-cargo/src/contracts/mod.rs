@@ -15,6 +15,9 @@
 //! on the same feed as the Cargo board. Local only: nothing is shared or
 //! sent anywhere; no handle, player id or path is kept. Payout and
 //! reputation earned are not in the game log, so they are not shown.
+//!
+//! Resync (`Action::Replay("contracts")`), Clear carried over, Clear
+//! finished and the quiet-log warning work as on the Cargo board.
 
 pub mod board;
 mod ui;
@@ -22,10 +25,12 @@ mod ui;
 pub use board::{Contract, ContractBoard, End, ObjState, Objective};
 pub use ui::{ContractsScreen, PREF_DENSITY, PREF_FILTER};
 
-use crate::board::{Manual, Source};
+use crate::board::{Manual, OldestOpen, Source};
+use crate::{Health, RESYNC_MARGIN};
 use gc_core::{LineObserver, ObservedBatch};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 /// The observer's name.
 pub const OBSERVER: &str = "contracts";
@@ -44,6 +49,7 @@ enum Edit {
     Mark { id: String, prev: Option<Manual> },
     Removed { was: Box<Contract> },
     Restored { id: String },
+    Cleared { contracts: Vec<Contract> },
 }
 
 impl Edit {
@@ -52,6 +58,7 @@ impl Edit {
             Edit::Mark { .. } => "mark",
             Edit::Removed { .. } => "remove",
             Edit::Restored { .. } => "restore",
+            Edit::Cleared { .. } => "clear",
         }
     }
 }
@@ -67,6 +74,12 @@ struct State {
     /// Said once at open: the saved file could not be read.
     load_note: Option<String>,
     undo: Vec<Edit>,
+    started: Instant,
+    last_live: Option<Instant>,
+    resyncing: bool,
+    resync_files: Option<(usize, usize)>,
+    /// The next Resync reads every log file (cleared when it ends).
+    full_resync: bool,
     repaint: Option<Repaint>,
 }
 
@@ -78,6 +91,10 @@ impl State {
                 format!("could not save the contracts board ({e}); it is kept in memory and saved again on the next change")
             });
         }
+        self.wake();
+    }
+
+    fn wake(&self) {
         if let Some(f) = &self.repaint {
             f();
         }
@@ -146,6 +163,11 @@ impl ContractsHandle {
                 error: None,
                 load_note: note,
                 undo: Vec::new(),
+                started: Instant::now(),
+                last_live: None,
+                resyncing: false,
+                resync_files: None,
+                full_resync: false,
                 repaint: None,
             })),
         }
@@ -183,12 +205,15 @@ impl ContractsHandle {
 
     /// Applies lines as if read from the live log (tests and tools).
     pub fn apply_lines(&self, lines: &[gc_model::ParsedLine]) -> bool {
-        self.apply_from(lines, Source::Live)
+        self.apply_from(lines, Source::Live, Instant::now())
     }
 
-    /// Applies lines from `src`.
-    pub fn apply_from(&self, lines: &[gc_model::ParsedLine], src: Source) -> bool {
+    /// Applies lines from `src`; `now` is when they arrived.
+    pub fn apply_from(&self, lines: &[gc_model::ParsedLine], src: Source, now: Instant) -> bool {
         let mut st = self.lock();
+        if src == Source::Live {
+            st.last_live = Some(now);
+        }
         let mut changed = false;
         for l in lines {
             changed |= st.board.apply_from(l, src);
@@ -197,6 +222,50 @@ impl ContractsHandle {
             st.changed();
         }
         changed
+    }
+
+    /// How well the board keeps up, at `now`.
+    pub fn health(&self, now: Instant) -> Health {
+        let st = self.lock();
+        Health {
+            open: st
+                .board
+                .contracts
+                .values()
+                .filter(|c| c.outcome().is_none())
+                .count(),
+            quiet: now.saturating_duration_since(st.last_live.unwrap_or(st.started)),
+            heard_live: st.last_live.is_some(),
+            resyncing: st.resyncing,
+            resync_files: st.resync_files.filter(|_| st.resyncing),
+        }
+    }
+
+    /// Makes the next Resync read every saved log.
+    pub fn full_resync_next(&self) {
+        self.lock().full_resync = true;
+    }
+
+    /// Clears contracts not seen in this game launch; returns how many.
+    /// One the game names again comes back.
+    pub fn clear_carried_over(&self) -> usize {
+        self.take(ContractBoard::clear_carried_over)
+    }
+
+    /// Clears finished contracts; returns how many.
+    pub fn clear_finished(&self) -> usize {
+        self.take(ContractBoard::clear_finished)
+    }
+
+    fn take(&self, f: impl FnOnce(&mut ContractBoard) -> Vec<Contract>) -> usize {
+        let mut st = self.lock();
+        let contracts = f(&mut st.board);
+        let n = contracts.len();
+        if n > 0 {
+            st.push(Edit::Cleared { contracts });
+            st.changed();
+        }
+        n
     }
 
     /// Marks a contract done or abandoned by hand (`None` clears the mark).
@@ -269,6 +338,11 @@ impl ContractsHandle {
                     b.removed.insert(id, c);
                 }
             }
+            Edit::Cleared { contracts } => {
+                for c in contracts {
+                    b.contracts.entry(c.mission_id.clone()).or_insert(c);
+                }
+            }
         }
         st.changed();
         Some(label)
@@ -292,7 +366,50 @@ impl LineObserver for ContractsObserver {
         } else {
             Source::Archive
         };
-        self.h.apply_from(b.lines, src);
+        self.h.apply_from(b.lines, src, Instant::now());
+    }
+
+    fn on_replay_start(&mut self) {
+        let mut st = self.h.lock();
+        st.resyncing = true;
+        st.resync_files = None;
+        st.version += 1;
+        st.wake();
+    }
+
+    fn on_replay_end(&mut self) {
+        let mut st = self.h.lock();
+        st.resyncing = false;
+        st.resync_files = None;
+        st.full_resync = false;
+        st.version += 1;
+        st.wake();
+    }
+
+    /// As on the Cargo board: old lines only update contracts already
+    /// listed, so logs older than the oldest open one are skipped.
+    fn replay_since_ms(&self) -> Option<f64> {
+        let st = self.h.lock();
+        if st.full_resync {
+            return None;
+        }
+        match st.board.oldest_open() {
+            OldestOpen::At(t) => Some(t - RESYNC_MARGIN.as_secs_f64() * 1000.0),
+            OldestOpen::NoneOpen => Some(f64::MAX),
+            OldestOpen::Unknown => None,
+        }
+    }
+
+    /// Objectives only move forward, so file order does not matter.
+    fn replay_live_first(&self) -> bool {
+        true
+    }
+
+    fn on_replay_progress(&mut self, done: usize, total: usize) {
+        let mut st = self.h.lock();
+        st.resync_files = Some((done, total));
+        st.version += 1;
+        st.wake();
     }
 }
 
