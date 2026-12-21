@@ -34,6 +34,7 @@
 
 pub mod fleet;
 pub mod model;
+mod notes;
 pub mod profile;
 pub mod roster;
 pub mod ship_picker;

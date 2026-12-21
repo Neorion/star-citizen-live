@@ -16,10 +16,13 @@
 //! `"/profiles/<encoded id>"` (the shell opens pages only for routes that
 //! start with `/`).
 //!
+//! With a signed-in identity the page also shows the groups both people are
+//! in (`GET P/groups`) and the user's private notes (`notes.rs`).
+//!
 //! Not ported: the Settings gear and Identity modal on the own profile
-//! (both live in the header chrome here) and the "My notes" panel
-//! (`IdentityNotePanel`).
+//! (both live in the header chrome here).
 
+use crate::notes::{bare_key, groups_with, NotesPanel, NotesProps};
 use crate::util::{dec, enc, err_text, is_offline, p, plural, s, Load};
 use egui::{RichText, ScrollArea, Ui};
 use gc_screen::{data, Action, Cx, PageFactory, Pending, Screen, ScreenClass};
@@ -129,11 +132,31 @@ pub fn heat_cells(v: &Value) -> Vec<HeatCell> {
         .unwrap_or_default()
 }
 
-fn is_fabric_pubkey(pk: &str) -> bool {
+pub(crate) fn is_fabric_pubkey(pk: &str) -> bool {
     let b = pk.as_bytes();
     b.len() == 66
         && (pk.starts_with("02") || pk.starts_with("03"))
         && b.iter().all(u8::is_ascii_hexdigit)
+}
+
+/// The 64-hex form without the parity byte (chat authors use it).
+fn is_bare_key(pk: &str) -> bool {
+    pk.len() == 64 && pk.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A Fabric key in either form.
+pub(crate) fn is_key(pk: &str) -> bool {
+    is_fabric_pubkey(pk) || is_bare_key(pk)
+}
+
+/// The answer holds something about the person (the sidecar answers 200
+/// with an empty profile for any key).
+fn knows_person(d: &Value) -> bool {
+    d["peer"].is_object()
+        || d["presence"].is_object()
+        || ["nickname", "bio", "scHandle", "updatedAt"]
+            .iter()
+            .any(|k| s(&d["profile"], k).is_some())
 }
 
 pub struct ProfilePage {
@@ -146,6 +169,10 @@ pub struct ProfilePage {
     share_op: Option<(bool, Pending)>,
     error: Option<String>,
     copied_at: Option<Instant>,
+    groups: Load,
+    notes: NotesPanel,
+    /// Lookups of the two full keys a 64-hex route can stand for.
+    probe: Vec<(String, Load)>,
 }
 
 impl ProfilePage {
@@ -160,6 +187,9 @@ impl ProfilePage {
             share_op: None,
             error: None,
             copied_at: None,
+            groups: Load::default(),
+            notes: NotesPanel::default(),
+            probe: Vec::new(),
         }
     }
 
@@ -270,6 +300,31 @@ impl ProfilePage {
         } else if let (Some(e), Some(_)) = (self.rsi.error(), handle) {
             Self::hint(ui, &format!("RSI lookup: {}", err_text(e)));
         }
+    }
+
+    /// Groups that list both keys as members, as far as this app knows.
+    fn common_groups(&self, ui: &mut Ui, cx: &mut Cx<'_>, me: &str, them: &str) {
+        let known = self.groups.value();
+        let shared = known.map(|g| groups_with(g, me, Some(them)));
+        Self::kv(ui, "groups in common", |ui| {
+            match (shared, self.groups.error()) {
+                (Some(rows), _) if rows.is_empty() => {
+                    Self::hint(ui, "None that this app knows of.")
+                }
+                (Some(rows), _) => {
+                    ui.horizontal_wrapped(|ui| {
+                        for (id, name) in rows {
+                            if ui.link(name).clicked() {
+                                cx.actions
+                                    .push(Action::Navigate(format!("/groups/{}", enc(&id))));
+                            }
+                        }
+                    });
+                }
+                (None, Some(e)) => Self::hint(ui, &format!("Not loaded: {}", err_text(e))),
+                (None, None) => Self::hint(ui, "Loading…"),
+            }
+        });
     }
 
     fn shared_stats(d: &Value) -> Option<String> {
@@ -617,9 +672,45 @@ impl ProfilePage {
         });
     }
 
+    /// The sidecar files profiles and presence under the full key (02/03 +
+    /// 64 hex), so a page opened with the 64-hex form finds little. Look up
+    /// the full key and show that one instead.
+    fn find_full_key(&mut self, cx: &mut Cx<'_>, d: &Value) {
+        if !is_bare_key(&self.actor) || d["self"] == true {
+            return;
+        }
+        if let Some(pk) = s(&d["peer"], "pubkey").filter(|k| is_fabric_pubkey(k)) {
+            self.actor = pk.to_string();
+            return;
+        }
+        for parity in ["02", "03"] {
+            let key = format!("{parity}{}", self.actor);
+            let mut load = Load::default();
+            load.ensure(cx.remote, &p(&format!("/profiles/{}", enc(&key))));
+            self.probe.push((key, load));
+        }
+    }
+
     fn poll(&mut self, cx: &mut Cx<'_>) {
+        for (_, l) in &mut self.probe {
+            l.poll();
+        }
+        if let Some((key, _)) = self
+            .probe
+            .iter()
+            .find(|(_, l)| l.value().is_some_and(knows_person))
+        {
+            self.actor = key.clone();
+        }
+        if is_fabric_pubkey(&self.actor) || self.probe.iter().all(|(_, l)| !l.loading()) {
+            self.probe.clear();
+        }
+        // A new key means a new path.
+        let path = self.path();
+        self.load.ensure(cx.remote, &path);
         if self.load.poll() {
             if let Some(d) = self.load.value().cloned() {
+                self.find_full_key(cx, &d);
                 self.share = Some(d["sharePlaytimes"].as_bool() == Some(true));
                 let me = d["self"].as_bool() == Some(true);
                 if me && self.heat.is_none() {
@@ -695,8 +786,6 @@ impl Screen for ProfilePage {
             offline(ui);
             return;
         }
-        let path = self.path();
-        self.load.ensure(cx.remote, &path);
         self.poll(cx);
 
         if let (Some(e), None) = (self.load.error(), self.load.value()) {
@@ -713,17 +802,33 @@ impl Screen for ProfilePage {
             ui.label(RichText::new("Loading profile…").color(theme::MUTED));
             return;
         };
-        let me = d["self"].as_bool() == Some(true);
+        let me = d["self"].as_bool() == Some(true)
+            || (is_key(s(&d, "pubkey").unwrap_or(""))
+                && cx.gates.identity.as_ref().is_some_and(|i| {
+                    bare_key(&i.pubkey) == bare_key(s(&d, "pubkey").unwrap_or(""))
+                }));
         let profile = &d["profile"];
         let discord = Self::discord(&d).clone();
         let fabric_plat = Self::has_fabric_platform(&d);
         let pubkey = s(&d, "pubkey").unwrap_or("").to_string();
-        let has_fabric = fabric_plat || is_fabric_pubkey(&pubkey) || me;
+        let has_fabric = fabric_plat || is_key(&pubkey) || me;
         let name = Self::display_name(&d);
         let identity_key = s(&d["actor"]["requested"], "key")
             .map(str::to_string)
             .unwrap_or_else(|| pubkey.clone());
         let handle = s(profile, "scHandle").map(str::to_string);
+
+        // Groups and notes belong to the signed-in identity.
+        let my_key = cx
+            .gates
+            .identity
+            .as_ref()
+            .filter(|_| cx.gates.allows(ScreenClass::Fabric))
+            .map(|i| i.pubkey.clone());
+        if my_key.is_some() {
+            self.groups.ensure(cx.remote, &p("/groups"));
+            self.groups.poll();
+        }
 
         ScrollArea::vertical()
             .id_salt("gc-profile-page")
@@ -779,6 +884,16 @@ impl Screen for ProfilePage {
                             Some(h) => {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(h).color(theme::INK));
+                                    let checked = self
+                                        .rsi
+                                        .raw()
+                                        .is_some_and(|r| r["ownership"]["verified"] == true);
+                                    if !checked {
+                                        pill(ui, "claimed", theme::WARNING).on_hover_text(
+                                            "This person says the handle is theirs. Their RSI \
+                                             page has not confirmed it.",
+                                        );
+                                    }
                                     if ui.link("RSI ↗").clicked() {
                                         cx.actions.push(Action::OpenUrl(format!(
                                             "https://robertsspaceindustries.com/citizens/{}",
@@ -793,6 +908,9 @@ impl Screen for ProfilePage {
                         });
                     }
                     self.rsi_block(ui, cx, handle.as_deref());
+                    if let Some(k) = my_key.as_deref().filter(|_| !me && has_fabric) {
+                        self.common_groups(ui, cx, k, &pubkey);
+                    }
                     if let Some(stats) = Self::shared_stats(&d) {
                         Self::kv(ui, "shared", |ui| {
                             ui.label(RichText::new(stats).color(theme::INK));
@@ -835,8 +953,8 @@ impl Screen for ProfilePage {
                         }
                         None if me => Self::hint(
                             ui,
-                            "No dialable peering string yet. Set fabricAdvertiseHost in Settings so \
-                             others can dial you as pubkey@host:port.",
+                            "No dialable peering string yet. Enter a public host to advertise under \
+                             Network, Peers so others can dial you as pubkey@host:port.",
                         ),
                         None if has_fabric => Self::hint(ui, "No connection string shared."),
                         None => {}
@@ -872,6 +990,25 @@ impl Screen for ProfilePage {
                     Self::public_notes(ui, &d, me);
                 });
                 ui.add_space(10.0);
+                if let Some(k) = my_key.as_deref() {
+                    let mine = self
+                        .groups
+                        .value()
+                        .map(|g| groups_with(g, k, None))
+                        .unwrap_or_default();
+                    self.notes.show(
+                        ui,
+                        cx,
+                        &NotesProps {
+                            subject: &identity_key,
+                            name: &name,
+                            mine: me,
+                            me: k,
+                            groups: &mine,
+                        },
+                    );
+                    ui.add_space(10.0);
+                }
                 self.activity(ui, cx, &d, me);
             });
     }
