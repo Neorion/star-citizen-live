@@ -38,7 +38,8 @@ code. The Rust app never rewrites that code.
 | Network, Groups, Chat, Wallet, Library, Files | Group and sharing features | Yes, plus an unlocked identity for some |
 
 There is also a small overlay on top of the game, a system-tray icon and
-group voice with push-to-talk.
+group voice with push-to-talk. Pop-ups tell you about invites, decisions and messages,
+also when the window is hidden; Settings has a switch for each kind.
 
 ## How good is it?
 

@@ -392,3 +392,14 @@ impl App<GroupPage> {
             .expect("withdraw form open")
     }
 }
+
+#[test]
+fn a_link_from_outside_only_fills_the_join_box() {
+    let fake = FakeTransport::new();
+    let mut screen = GroupsScreen::new();
+    screen.on_shell(&gc_screen::ShellEvent::FabricLink("fabric:abcd".into()));
+    assert_eq!(screen.join_text, "fabric:abcd");
+    let mut h = harness(screen, &fake);
+    settle(&mut h, "the join box", |h| has_label(h, "Read share"));
+    assert!(fake.requests().iter().all(|(m, _, _)| m == "GET"));
+}

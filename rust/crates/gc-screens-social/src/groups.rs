@@ -14,7 +14,7 @@ use crate::group_tree;
 use crate::local_groups::LocalGroups;
 use crate::util::{self, enc, err_text, list, num, opt, p, s, Busy, Flash, Reopen};
 use egui::{RichText, ScrollArea, Ui};
-use gc_screen::{Action, Cx, Gates, PageFactory, Poller, Screen, ScreenClass};
+use gc_screen::{Action, Cx, Gates, PageFactory, Poller, Screen, ScreenClass, ShellEvent};
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{
     ghost_button, panel, pill, primary_button, secondary_button, section_label, tab_bar,
@@ -323,6 +323,10 @@ impl GroupsScreen {
                 ui.add(egui::TextEdit::singleline(&mut self.threshold).desired_width(40.0));
                 ui.checkbox(&mut self.public, "Public (anyone can apply)");
             });
+            util::muted(
+                ui,
+                "With the peer network on, the name and address of any group, also a private one, go to connected peers as readable text.",
+            );
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!busy && self.create_valid(me.as_deref()), |ui| {
                     if primary_button(ui, "Create group").clicked() {
@@ -361,6 +365,16 @@ impl Screen for GroupsScreen {
     }
     fn visible(&self, gates: &Gates) -> bool {
         !gates.offline
+    }
+
+    fn on_shell(&mut self, ev: &ShellEvent) {
+        // A link from outside only fills the box in: the player still has to
+        // press "Read share", then accept.
+        if let ShellEvent::FabricLink(l) = ev {
+            self.join_text = l.clone();
+            self.pending_join = None;
+            self.view = View::Groups;
+        }
     }
 
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {

@@ -505,7 +505,8 @@ impl GroupDetail {
                     .push(Action::Navigate(format!("/groups/{}", enc(slug))));
             }
             if member && ghost_button(ui, "Open chat").clicked() {
-                cx.actions.push(Action::Navigate(crate::CHAT_TAB.0.into()));
+                let channel = format!("group:{id}");
+                crate::chat_open::open_chat(cx, &crate::chat_open::ChatTarget::Channel(channel));
             }
         });
         if let Some(u) = &self.last_share {

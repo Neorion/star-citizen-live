@@ -9,28 +9,11 @@
 //! `GET /inbox?groupId=`. Each fact is asked for on its own route first and
 //! read from there when that is refused.
 
+pub use crate::chat_keys::same_key;
 use crate::util::{arr, list, num, opt, s};
 use gc_screen::{Poller, Remote};
 use serde_json::{json, Map, Value};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-
-/// Lowercase x-only form (64 hex) of a compressed (66) or x-only key.
-pub fn x_only(key: &str) -> Option<String> {
-    let k = key.trim().to_ascii_lowercase();
-    let hex = |t: &str| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit());
-    let x = if hex(&k) {
-        k.as_str()
-    } else {
-        k.strip_prefix("02").or_else(|| k.strip_prefix("03"))?
-    };
-    hex(x).then(|| x.to_string())
-}
-
-/// Same person, whichever form each key is in (JS `pubkeysMatch`). Groups,
-/// presence and the audit log use compressed keys, chat and wallets x-only.
-pub fn same_key(a: &str, b: &str) -> bool {
-    matches!((x_only(a), x_only(b)), (Some(x), Some(y)) if x == y)
-}
 
 fn role_in(row: &Value, me: Option<&str>) -> Option<&'static str> {
     let me = me?;

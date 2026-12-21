@@ -2333,3 +2333,25 @@ Newest first. "Open" items wait for Neo.
   sidecar's copies of local log lines are dropped: gc-core has them.
 - Discord: saving a token starts the bot at once (sidecar behaviour), so the
   page says so and shows what it posts. Secrets are never read back.
+
+## Fabric parity round (2026-12-21, Neo: "Go as far as you can without me")
+
+- What was built, left out and checked: `docs/fabric-parity.md`.
+- Public keys have two forms: 66 hex (identity, groups, contracts, presence)
+  and 64 hex (chat authors, note authors, wallets). Compare with `same_key`,
+  never `==` (`gc-screens-social::chat_keys`, `gc-app::alerts`).
+- Private groups: the sidecar's `/groups/:id` routes want a web session, which
+  this app has not. After a 403, `group_data.rs` reads the same facts from the
+  list, inbox and shared fleets, and every change sends `actor`.
+- Pop-ups come only from `gc-app/src/alerts.rs`, on its own thread, so they
+  work while the window is hidden. Screens raise none. A channel's first look
+  is never announced, except a direct conversation that is new since the start.
+- Opening a conversation from elsewhere: pref `chat.open`, then the Chat tab
+  (`chat_open.rs`). Pick ids from `0xc4a7_0000` up belong to Chat.
+- `fabric:` links: off by default. The switch writes the per-user Windows
+  handler only if no other program holds it, and removes only our own. A link
+  never acts by itself.
+- Account switch: the key file's public fields change only after the shell
+  reports the new key in use; the sealed secret is never rewritten.
+- Received files: name cleaned, never overwritten, never opened, marked as
+  coming from the internet.
