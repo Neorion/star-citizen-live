@@ -258,7 +258,7 @@ impl ShipPicker {
                 "Search: polaris, cutlass, anvil…".to_string()
             };
             ui.horizontal(|ui| {
-                let w = (ui.available_width() - 180.0).max(120.0);
+                let w = (ui.available_width() - 210.0).max(120.0);
                 let resp = ui.add_enabled(
                     !props.disabled,
                     egui::TextEdit::singleline(&mut self.search.query)

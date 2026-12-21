@@ -37,8 +37,10 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
   built.** Chat, groups, people, presence, account switch, network, Discord,
   pop-ups and `fabric:` links. `rust/docs/fabric-parity.md` says what is in,
   what is left and why. Automated tests pass and the routes were checked on
-  the real sidecar with the peer network off. **Not yet done:** a look at the
-  new screens in the running app, and a try with two real peers and Discord.
+  the real sidecar with the peer network off. The main new screens were
+  looked at as pictures drawn from test data, which found two layout bugs
+  (fixed). **Not yet done:** a look in the running app, a real Windows pop-up
+  or `fabric:` link, and a try with two real peers and Discord.
 - **Fabric review and first fixes (2026-12-21, Neo: "Start the fixes"): done.**
   `rust/docs/fabric-parity.md` lists what the original app has and Rust does
   not, and the six fixes: Offline Mode, peers' events in Feed, shared history,

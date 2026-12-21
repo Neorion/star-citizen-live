@@ -394,7 +394,8 @@ impl PeoplePanel {
         let mut event = None;
 
         let online = here.iter().filter(|m| m.online).count();
-        section_label(ui, &format!("{title} ({}, {online} online)", here.len()));
+        section_label(ui, title);
+        util::muted(ui, format!("{} people, {online} online", here.len()));
         ui.add(
             egui::TextEdit::singleline(&mut self.query)
                 .id_salt("chat-people-search")

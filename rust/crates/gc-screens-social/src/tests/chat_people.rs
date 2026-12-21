@@ -97,7 +97,7 @@ fn open(f: &Arc<FakeTransport>) -> H<ChatScreen> {
         .insert("documents".into(), true);
     settle(&mut h, "chat", |h| {
         has_label(h, "Ops Wing")
-            && h.query_by_label_contains("People (3, 1 online)").is_some()
+            && h.query_by_label_contains("3 people, 1 online").is_some()
             && h.query_all_by_label("DM Wingmate").count() == 1
     });
     h
@@ -182,6 +182,10 @@ fn a_person_card_shows_what_they_share_and_opens_message_and_group() {
     assert!(has_label(&h, "Ship: Avenger Titan"));
     assert!(has_label(&h, "Place: Port Tressler"));
     assert!(has_label(&h, &pk('b')), "full key");
+    // The panel starts right of the conversation, also with a card open.
+    let edge = h.get_by_label("Hide people").rect().right();
+    let left = h.get_by_label("Ship: Avenger Titan").rect().left();
+    assert!(left > edge, "card cut off: {left} is not right of {edge}");
     h.get_by_label("Open Ops Wing").click();
     h.run_steps(2);
     h.get_by_label("Profile").click();
@@ -206,7 +210,7 @@ fn a_person_card_shows_what_they_share_and_opens_message_and_group() {
     h.get_by_label("Message").click();
     h.run_steps(3);
     assert_eq!(h.state().screen.channel, dm('a', 'b'));
-    assert!(has_label(&h, "In this conversation (2, 1 online)"));
+    assert!(has_label(&h, "2 people, 1 online"));
     assert!(posts(&f).is_empty());
 }
 
@@ -226,9 +230,8 @@ fn group_members_show_their_role() {
     let f = fake();
     let mut h = open(&f);
     h.get_by_label("Ops Wing").click();
-    settle(&mut h, "members", |h| {
-        has_label(h, "Group members (3, 1 online)")
-    });
+    settle(&mut h, "members", |h| has_label(h, "Group members"));
+    assert!(has_label(&h, "3 people, 1 online"));
     assert!(has_label(&h, "creator"));
     assert!(contains(&h, "not encrypted"), "seal is off");
 }

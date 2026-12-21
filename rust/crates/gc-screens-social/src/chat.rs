@@ -755,7 +755,15 @@ impl Screen for ChatScreen {
             egui::Panel::right("chat-people-panel")
                 .resizable(false)
                 .exact_size(240.0)
-                .show(ui, |ui| self.people_panel(ui, cx, row.as_ref(), &msgs));
+                .show(ui, |ui| {
+                    // A child of fixed size: something too wide (a long
+                    // name) is cut at the right edge instead of widening the
+                    // panel, which would push its left edge out of sight.
+                    let rect = ui.available_rect_before_wrap();
+                    ui.allocate_rect(rect, egui::Sense::hover());
+                    let mut fixed = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                    self.people_panel(&mut fixed, cx, row.as_ref(), &msgs);
+                });
         }
         egui::CentralPanel::default().show(ui, |ui| {
             self.conversation(ui, cx, row.as_ref(), &msgs, people_open)

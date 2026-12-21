@@ -25,8 +25,8 @@ one reading and need a check before work starts.
 
 No JavaScript was changed. "Checked" routes answered as expected from the real
 sidecar with the peer network off and throwaway identities. Nothing was tried
-between two real peers, with Discord or with a wallet, and the new screens have
-not been looked at in the running app.
+between two real peers, with Discord or with a wallet. The main new screens were
+looked at as pictures drawn from test data, not in the running app.
 
 | Area | Now in the Rust app |
 |---|---|
