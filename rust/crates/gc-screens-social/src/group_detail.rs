@@ -6,8 +6,16 @@
 //! Fetches `P/groups/:key` on open, after every action and every 15 s while
 //! shown; members also fetch `/proposals` and `/wallet` (and `/withdrawals`
 //! once the wallet has a federation vault), the creator also
-//! `/applications` (GroupPage.js:206-250).
+//! `/applications` (GroupPage.js:206-250). What the sidecar refuses to this
+//! app is read from the group list and the inbox: see [`crate::group_data`].
 
+use crate::group_activity::{self, describe};
+use crate::group_data::{self, member_count, now_ms, same_key, signers, Guarded};
+use crate::group_fleets;
+use crate::group_inspector::Inspector;
+use crate::group_presence::{self, presence_for, who};
+use crate::group_settings::{color32, facts_ui, GroupSettings};
+use crate::group_tree::{self, Subgroups};
 use crate::group_wallet::GroupWallet;
 use crate::util::{self, arr, enc, err_text, list, num, opt, p, s, Busy, Flash, Reopen};
 use egui::{RichText, Ui};
@@ -18,6 +26,10 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 pub const GROUP_EVERY: Duration = Duration::from_secs(15);
+/// Sharing apps send their state once a minute.
+const ROSTER_EVERY: Duration = Duration::from_secs(30);
+const LOG_EVERY: Duration = Duration::from_secs(30);
+const FLEETS_EVERY: Duration = Duration::from_secs(60);
 
 pub(crate) enum GroupOp {
     Vote,
@@ -26,15 +38,27 @@ pub(crate) enum GroupOp {
     Share,
     Apply,
     Member { remove: bool },
-    Visibility,
 }
 
 pub struct GroupDetail {
     /// Id or slug from the route.
     pub key: String,
-    group: Poller,
-    proposals: Option<Poller>,
-    applications: Option<Poller>,
+    group: Guarded,
+    /// The group list: the page reads its own, the tab hands its over.
+    list: Option<Poller>,
+    groups: Vec<Value>,
+    /// The group as last resolved from the two.
+    current: Option<Value>,
+    changed: bool,
+    proposals: Option<Guarded>,
+    applications: Option<Guarded>,
+    journal: Option<Guarded>,
+    all_activity: bool,
+    fleets: Option<Guarded>,
+    /// Every fleet shared with us, when the group's own list is refused.
+    shared_fleets: Option<Poller>,
+    inbox: Option<Poller>,
+    roster: Option<Poller>,
     wallet: Option<Poller>,
     loaded_for: Option<(String, String)>,
     invite_key: String,
@@ -42,6 +66,9 @@ pub struct GroupDetail {
     apply_msg: String,
     last_share: Option<String>,
     pub(crate) vault: GroupWallet,
+    pub(crate) tree: Subgroups,
+    pub(crate) settings: GroupSettings,
+    pub(crate) inspector: Inspector,
     busy: Busy<GroupOp>,
     pub(crate) flash: Flash,
     reopen: Reopen,
@@ -51,9 +78,22 @@ impl GroupDetail {
     pub fn new(key: &str) -> Self {
         GroupDetail {
             key: key.to_string(),
-            group: Poller::new(p(&format!("/groups/{}", enc(key))), GROUP_EVERY),
+            group: Guarded::new(Poller::new(
+                p(&format!("/groups/{}", enc(key))),
+                GROUP_EVERY,
+            )),
+            list: Some(Poller::new(p("/groups"), GROUP_EVERY)),
+            groups: Vec::new(),
+            current: None,
+            changed: false,
             proposals: None,
             applications: None,
+            journal: None,
+            all_activity: false,
+            fleets: None,
+            shared_fleets: None,
+            inbox: None,
+            roster: None,
             wallet: None,
             loaded_for: None,
             invite_key: String::new(),
@@ -61,29 +101,182 @@ impl GroupDetail {
             apply_msg: String::new(),
             last_share: None,
             vault: GroupWallet::default(),
+            tree: Subgroups::default(),
+            settings: GroupSettings::default(),
+            inspector: Inspector::default(),
             busy: Busy::default(),
             flash: Flash::default(),
             reopen: Reopen::default(),
         }
     }
 
+    /// For the Groups tab, which hands its own list over.
+    pub fn embedded(key: &str) -> Self {
+        let mut d = Self::new(key);
+        d.list = None;
+        d
+    }
+
+    pub fn set_groups(&mut self, groups: &[Value]) {
+        self.groups = groups.to_vec();
+    }
+
+    /// Something here changed the group list.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Another group the player asked to open (Groups tab).
+    pub fn take_open(&mut self) -> Option<String> {
+        self.tree.open.take()
+    }
+
     pub fn group(&self) -> Option<&Value> {
-        self.group.value().map(gc_screen::data)
+        self.current.as_ref()
     }
 
     fn refresh_all(&mut self) {
-        self.group.refresh();
-        for p in [
+        self.group.retry();
+        for g in [
             &mut self.proposals,
             &mut self.applications,
-            &mut self.wallet,
+            &mut self.journal,
         ]
         .into_iter()
         .flatten()
         {
+            g.refresh();
+        }
+        for p in [&mut self.list, &mut self.inbox, &mut self.wallet]
+            .into_iter()
+            .flatten()
+        {
             p.refresh();
         }
         self.vault.refresh();
+    }
+
+    /// Fetch what is due and work out the group and our role in it.
+    fn load(&mut self, ui: &Ui, cx: &Cx<'_>) {
+        let (ctx, now) = (ui.ctx(), cx.now);
+        ctx.request_repaint_after(GROUP_EVERY);
+        self.group.tick(ctx, cx.remote, now);
+        if let Some(l) = &mut self.list {
+            l.tick(ctx, cx.remote, now);
+            if l.value().is_some() {
+                self.groups = list(l.value()).to_vec();
+            }
+        }
+        self.current = group_data::resolve(
+            self.group.value().map(gc_screen::data),
+            &self.groups,
+            &self.key,
+            util::me(cx).as_deref(),
+        );
+        self.sync_children();
+        let mut refused = false;
+        for g in [
+            &mut self.proposals,
+            &mut self.applications,
+            &mut self.journal,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            g.tick(ctx, cx.remote, now);
+            refused |= g.denied();
+        }
+        if refused && self.inbox.is_none() {
+            let id = self.group().map_or("", |g| s(g, "id"));
+            let path = p(&format!("/inbox?groupId={}", enc(id)));
+            self.inbox = Some(Poller::new(path, GROUP_EVERY));
+        }
+        if let Some(f) = &mut self.fleets {
+            f.tick(ctx, cx.remote, now);
+            if f.denied() && self.shared_fleets.is_none() {
+                let path = p("/fleets?scope=shared");
+                self.shared_fleets = Some(Poller::new(path, FLEETS_EVERY));
+            }
+        }
+        for p in [
+            &mut self.inbox,
+            &mut self.roster,
+            &mut self.wallet,
+            &mut self.shared_fleets,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            p.tick(ctx, cx.remote, now);
+        }
+    }
+
+    /// A page opened by its address must survive a change of that address.
+    fn follow_id(&mut self) {
+        let id = self.group().map_or("", |g| s(g, "id")).to_string();
+        if !id.is_empty() && id != self.key {
+            let path = p(&format!("/groups/{}", enc(&id)));
+            self.group = Guarded::new(Poller::new(path, GROUP_EVERY));
+            self.key = id;
+        }
+    }
+
+    fn inbox_rows(&self) -> &[Value] {
+        list(self.inbox.as_ref().and_then(Poller::value))
+    }
+
+    /// Open proposals, and why they could not be read.
+    fn open_proposals(&self) -> (Vec<Value>, Option<String>) {
+        let Some(own) = &self.proposals else {
+            return (Vec::new(), None);
+        };
+        if !own.denied() {
+            return (list(own.value()).to_vec(), own.error().map(err_text));
+        }
+        let threshold = self.group().map_or(1, |g| num(g, "threshold").max(1));
+        (
+            group_data::proposals_from_inbox(self.inbox_rows(), threshold),
+            self.inbox_error(),
+        )
+    }
+
+    /// The group's history in words, and why it could not be read.
+    fn activity(
+        &self,
+        name: &dyn Fn(&str) -> String,
+    ) -> (Vec<group_activity::Line>, Option<String>) {
+        match &self.journal {
+            Some(j) if !j.denied() => {
+                let entries = j
+                    .value()
+                    .map(gc_screen::data)
+                    .map_or(&[][..], group_activity::journal_entries);
+                (
+                    group_activity::from_journal(entries, name),
+                    j.error().map(err_text),
+                )
+            }
+            _ => (
+                group_activity::from_inbox(self.inbox_rows(), name),
+                self.inbox_error(),
+            ),
+        }
+    }
+
+    /// Fleets shared with the group, and why they could not be read.
+    fn group_fleets(&self, id: &str) -> (Vec<Value>, Option<String>) {
+        match (&self.fleets, &self.shared_fleets) {
+            (Some(f), _) if !f.denied() => (list(f.value()).to_vec(), f.error().map(err_text)),
+            (_, Some(all)) => (
+                group_data::fleets_from_list(all.value(), id),
+                all.error().map(err_text),
+            ),
+            _ => (Vec::new(), None),
+        }
+    }
+
+    fn inbox_error(&self) -> Option<String> {
+        self.inbox.as_ref().and_then(Poller::error).map(err_text)
     }
 
     /// Start the member / creator sub-fetches once the role is known.
@@ -96,10 +289,21 @@ impl GroupDetail {
         }
         let member = role == "member" || role == "creator";
         let base = format!("/groups/{}", enc(&id));
-        self.proposals = member.then(|| Poller::new(p(&format!("{base}/proposals")), GROUP_EVERY));
+        let guarded = |path: &str| Guarded::new(Poller::new(p(path), GROUP_EVERY));
+        self.proposals = member.then(|| guarded(&format!("{base}/proposals")));
+        self.inbox = None;
+        self.journal = Some(Guarded::new(Poller::new(
+            p(&format!("{base}/statechain?limit=100")),
+            LOG_EVERY,
+        )));
+        self.fleets = Some(Guarded::new(Poller::new(
+            p(&format!("{base}/fleets")),
+            FLEETS_EVERY,
+        )));
+        self.shared_fleets = None;
+        self.roster = member.then(|| Poller::new(p("/presence/roster"), ROSTER_EVERY));
         self.wallet = member.then(|| Poller::new(p(&format!("{base}/wallet")), GROUP_EVERY));
-        self.applications = (role == "creator")
-            .then(|| Poller::new(p(&format!("{base}/applications")), GROUP_EVERY));
+        self.applications = (role == "creator").then(|| guarded(&format!("{base}/applications")));
         self.loaded_for = Some((id, role));
     }
 
@@ -133,7 +337,7 @@ impl GroupDetail {
                     "Vote recorded — waiting for more signatures.".to_string()
                 }
             }
-            GroupOp::Decide { accept: true } => "Member added.".into(),
+            GroupOp::Decide { accept: true } => "Request accepted.".into(),
             GroupOp::Decide { accept: false } => "Application rejected.".into(),
             GroupOp::Invite | GroupOp::Share => {
                 let url = ["protocolUrl", "protocolUrlBase64", "protocolUrlHex"]
@@ -157,15 +361,18 @@ impl GroupDetail {
             }
             GroupOp::Member { remove } => {
                 self.add_key.clear();
-                if remove {
+                if v.get("adopted").and_then(Value::as_bool) == Some(false) {
+                    "Proposed. It applies once enough signers have signed it under Proposals."
+                        .into()
+                } else if remove {
                     "Member removed.".into()
                 } else {
                     "Member added.".into()
                 }
             }
-            GroupOp::Visibility => "Visibility updated.".into(),
         };
         self.flash.ok(msg);
+        self.changed = true;
         self.refresh_all();
     }
 
@@ -174,20 +381,19 @@ impl GroupDetail {
         if self.reopen.check(ui.ctx()) {
             self.refresh_all();
         }
-        let now = cx.now;
-        util::tick(ui, &mut self.group, cx.remote, now);
-        self.sync_children();
-        for p in [
-            &mut self.proposals,
-            &mut self.applications,
-            &mut self.wallet,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            p.tick(ui.ctx(), cx.remote, now);
-        }
+        self.load(ui, cx);
         self.finish(ui);
+        if self.tree.poll() {
+            self.changed = true;
+            if let Some(l) = &mut self.list {
+                l.refresh();
+            }
+        }
+        if self.settings.poll() {
+            self.follow_id();
+            self.changed = true;
+            self.refresh_all();
+        }
         let wallet_id = self
             .group()
             .map(|g| s(g, "id").to_string())
@@ -208,14 +414,26 @@ impl GroupDetail {
         }
 
         let Some(g) = self.group().cloned() else {
-            match self.group.error() {
-                Some(e) => {
-                    ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
-                }
-                None => util::muted(ui, "Loading group…"),
+            let waiting = self.list.as_ref().is_some_and(Poller::loading);
+            if self.group.denied() && !waiting {
+                ui.label(
+                    RichText::new("This group is private, and you are not a member of it.")
+                        .color(theme::HOSTILE),
+                );
+            } else if let Some(e) = self.group.error() {
+                ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+            } else {
+                util::muted(ui, "Loading group…");
             }
             return;
         };
+        let now = now_ms();
+        let roster = self
+            .roster
+            .as_ref()
+            .and_then(Poller::value)
+            .map(gc_screen::data)
+            .cloned();
         let me = util::me(cx);
         let role = s(&g, "role").to_string();
         let member = role == "member" || role == "creator";
@@ -230,6 +448,10 @@ impl GroupDetail {
 
         // Header.
         ui.horizontal_wrapped(|ui| {
+            if let Some(c) = opt(&g, "primaryColor").and_then(color32) {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter().rect_filled(r, 2.0, c);
+            }
             util::heading(ui, opt(&g, "name").unwrap_or(&id));
             badge(
                 ui,
@@ -247,11 +469,15 @@ impl GroupDetail {
             );
             pill(
                 ui,
-                &format!("{}-of-{}", num(&g, "threshold").max(1), members.len()),
+                &match signers(&g).len() {
+                    0 => format!("{}-of-n", num(&g, "threshold").max(1)),
+                    n => format!("{}-of-{n}", num(&g, "threshold").max(1)),
+                },
                 theme::ACCENT_INK,
             );
         });
         ui.label(RichText::new(&id).small().color(theme::FAINT));
+        facts_ui(ui, cx, &g);
         self.flash.show(ui);
         let busy = self.busy.is_busy();
 
@@ -293,18 +519,39 @@ impl GroupDetail {
         ui.add_space(8.0);
 
         // Members.
-        panel(ui, &format!("Members ({})", members.len()), |ui| {
+        panel(ui, &format!("Members ({})", member_count(&g)), |ui| {
             let group_creator = s(&g, "creator").to_string();
+            if !member {
+                util::muted(ui, "Only members see who is in the group.");
+            } else if let Some(e) = self.roster.as_ref().and_then(Poller::error) {
+                let e = err_text(e);
+                util::muted(ui, format!("Who is online could not be read: {e}"));
+            }
+            if creator && roster.is_some() {
+                group_presence::summary_ui(ui, &members, roster.as_ref(), now);
+            }
             for m in &members {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let is_me = me.as_deref().is_some_and(|k| same_key(k, m));
+                    let state = presence_for(roster.as_ref(), m);
+                    if let Some(n) = state.and_then(|p| opt(p, "nickname")) {
+                        ui.label(n);
+                    }
                     ui.monospace(util::short_key(m)).on_hover_text(m);
-                    if *m == group_creator {
+                    if same_key(m, &group_creator) {
                         pill(ui, "creator", theme::ACCENT_INK);
                     }
-                    if me.as_deref() == Some(m.as_str()) {
+                    if is_me {
                         pill(ui, "you", theme::FRIENDLY);
                     }
-                    if creator && *m != group_creator {
+                    if roster.is_some() {
+                        group_presence::state_ui(ui, state, now);
+                    }
+                    if !is_me && ghost_button(ui, "Profile").clicked() {
+                        cx.actions
+                            .push(Action::Navigate(format!("/profiles/{}", enc(m))));
+                    }
+                    if creator && !same_key(m, &group_creator) {
                         ui.add_enabled_ui(!busy, |ui| {
                             if ghost_button(ui, "Remove").clicked() {
                                 let body = json!({ "pubkey": m, "remove": true, "actor": me });
@@ -371,6 +618,15 @@ impl GroupDetail {
             }
         });
 
+        ui.add_space(8.0);
+        self.tree.show(ui, cx, &g, &self.groups, member);
+        if !embedded {
+            if let Some(id) = self.tree.open.take() {
+                cx.actions
+                    .push(Action::Navigate(format!("/groups/{}", enc(&id))));
+            }
+        }
+
         // Visitor apply.
         if role == "visitor" && g.get("canApply").and_then(Value::as_bool) == Some(true) {
             ui.add_space(8.0);
@@ -398,9 +654,17 @@ impl GroupDetail {
         // Proposals.
         if member {
             ui.add_space(8.0);
-            let props = list(self.proposals.as_ref().and_then(Poller::value)).to_vec();
+            let (props, error) = self.open_proposals();
+            let can_sign = me.as_deref().is_some_and(|k| {
+                signers(&g)
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|v| same_key(v, k))
+            });
             panel(ui, &format!("Proposals ({})", props.len()), |ui| {
-                if props.is_empty() {
+                if let Some(e) = error {
+                    util::muted(ui, format!("The proposals could not be read: {e}"));
+                } else if props.is_empty() {
                     util::muted(ui, "No open proposals.");
                 }
                 for pr in &props {
@@ -414,7 +678,7 @@ impl GroupDetail {
                     let voted = me.as_deref().is_some_and(|k| {
                         pr.get("signatures")
                             .and_then(Value::as_object)
-                            .is_some_and(|o| o.contains_key(k) || o.contains_key(&k.to_lowercase()))
+                            .is_some_and(|o| o.keys().any(|v| same_key(v, k)))
                     });
                     ui.horizontal(|ui| {
                         pill(ui, opt(pr, "action").unwrap_or("change"), theme::NEUTRAL);
@@ -424,7 +688,7 @@ impl GroupDetail {
                         ui.label(format!("{who}{sigs}/{need} votes"));
                         if voted {
                             badge(ui, "signed", Status::Success);
-                        } else {
+                        } else if can_sign {
                             ui.add_enabled_ui(!busy, |ui| {
                                 if primary_button(ui, "Sign").clicked() {
                                     self.post(
@@ -441,20 +705,35 @@ impl GroupDetail {
                             });
                         }
                     });
+                    let name = |k: &str| who(k, roster.as_ref(), me.as_deref());
+                    let by = opt(pr, "proposedBy").map_or("Someone".into(), name);
+                    util::muted(ui, format!("{by} proposed: {}", describe(pr, &name)));
+                }
+                if !can_sign && !props.is_empty() {
+                    util::muted(ui, "Only the group's signers can sign these.");
                 }
             });
         }
 
         // Applications (creator).
         if creator {
-            let apps: Vec<Value> = list(self.applications.as_ref().and_then(Poller::value))
-                .iter()
+            let refused = self.applications.as_ref().is_some_and(Guarded::denied);
+            let (rows, error) = match &self.applications {
+                Some(a) if !refused => (list(a.value()).to_vec(), a.error().map(err_text)),
+                _ => (
+                    group_data::applications_from_inbox(self.inbox_rows()),
+                    self.inbox_error(),
+                ),
+            };
+            let apps: Vec<Value> = rows
+                .into_iter()
                 .filter(|a| s(a, "status") == "pending")
-                .cloned()
                 .collect();
             ui.add_space(8.0);
             panel(ui, &format!("Join requests ({})", apps.len()), |ui| {
-                if apps.is_empty() {
+                if let Some(e) = error {
+                    util::muted(ui, format!("The join requests could not be read: {e}"));
+                } else if apps.is_empty() {
                     util::muted(ui, "No pending applications.");
                 }
                 for a in &apps {
@@ -462,6 +741,8 @@ impl GroupDetail {
                     ui.monospace(s(a, "applicantId"));
                     if let Some(m) = opt(a, "message") {
                         ui.label(m);
+                    } else if refused {
+                        util::muted(ui, "A message sent with it cannot be read here.");
                     }
                     ui.horizontal(|ui| {
                         ui.add_enabled_ui(!busy, |ui| {
@@ -471,7 +752,10 @@ impl GroupDetail {
                                         cx,
                                         GroupOp::Decide { accept },
                                         &format!("/group-applications/{}/decision", enc(&aid)),
-                                        json!({ "decision": if accept { "accept" } else { "reject" } }),
+                                        json!({
+                                            "decision": if accept { "accept" } else { "reject" },
+                                            "actor": me,
+                                        }),
                                     );
                                 }
                             }
@@ -481,34 +765,31 @@ impl GroupDetail {
             });
 
             ui.add_space(8.0);
-            panel(ui, "Group settings", |ui| {
-                ui.add_enabled_ui(!busy, |ui| {
-                    let next = if public { "private" } else { "public" };
-                    let label = if public {
-                        "Make private"
-                    } else {
-                        "Make public"
-                    };
-                    util::muted(
-                        ui,
-                        if public {
-                            "Public — anyone with the link can view and apply to join."
-                        } else {
-                            "Private — only members can open this page."
-                        },
-                    );
-                    if secondary_button(ui, label).clicked() {
-                        if self.busy.is_busy() {
-                            return;
-                        }
-                        let pending = cx.remote.put(
-                            &p(&format!("/groups/{}", enc(&id))),
-                            &json!({ "visibility": next }),
-                        );
-                        self.busy.start(GroupOp::Visibility, pending);
-                    }
-                });
-            });
+            let kids: Vec<(String, String)> = group_tree::children(&self.groups, &id)
+                .iter()
+                .map(|k| {
+                    let kid = s(k, "id");
+                    (kid.to_string(), opt(k, "name").unwrap_or(kid).to_string())
+                })
+                .collect();
+            let (props, _) = self.open_proposals();
+            self.settings.show(ui, cx, &g, &props, &kids);
+        } else if member {
+            ui.add_space(8.0);
+            util::muted(ui, "Only the group's creator can change its settings.");
+        }
+
+        ui.add_space(8.0);
+        let (fleets, error) = self.group_fleets(&id);
+        group_fleets::show(ui, cx, &fleets, error, roster.as_ref(), now);
+
+        ui.add_space(8.0);
+        let (lines, error) = self.activity(&|k: &str| who(k, roster.as_ref(), me.as_deref()));
+        group_activity::show(ui, &lines, error, &mut self.all_activity, now);
+
+        if member && cx.gates.advanced {
+            ui.add_space(8.0);
+            self.inspector.show(ui, cx, &g, now);
         }
 
         // Wallet.

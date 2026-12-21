@@ -8,9 +8,11 @@
 //! selected group with [`GroupDetail`]. A second view holds local tags
 //! ([`LocalGroups`]).
 
+use crate::group_data::member_count;
 use crate::group_detail::GroupDetail;
+use crate::group_tree;
 use crate::local_groups::LocalGroups;
-use crate::util::{self, arr, enc, err_text, list, num, opt, p, s, Busy, Flash, Reopen};
+use crate::util::{self, enc, err_text, list, num, opt, p, s, Busy, Flash, Reopen};
 use egui::{RichText, ScrollArea, Ui};
 use gc_screen::{Action, Cx, Gates, PageFactory, Poller, Screen, ScreenClass};
 use gc_ui_kit::theme;
@@ -96,7 +98,9 @@ impl GroupsScreen {
 
     fn create_valid(&self, me: Option<&str>) -> bool {
         let extras = self.extra_members();
-        if self.name.trim().is_empty() || extras.iter().any(|k| !util::is_pubkey(k)) {
+        // Without a creator the sidecar refuses with 403.
+        if me.is_none() || self.name.trim().is_empty() || extras.iter().any(|k| !util::is_pubkey(k))
+        {
             return false;
         }
         let mut all: Vec<&str> = extras.iter().map(String::as_str).collect();
@@ -120,7 +124,7 @@ impl GroupsScreen {
     fn select(&mut self, id: &str) {
         if self.selected.as_deref() != Some(id) {
             self.selected = Some(id.to_string());
-            self.detail = Some(GroupDetail::new(id));
+            self.detail = Some(GroupDetail::embedded(id));
         }
     }
 
@@ -338,6 +342,9 @@ impl GroupsScreen {
                     self.show_create = false;
                 }
             });
+            if me.is_none() {
+                util::muted(ui, "Unlock your identity first: a group needs a creator.");
+            }
         });
     }
 }
@@ -388,6 +395,8 @@ impl Screen for GroupsScreen {
 
         let mut pick = None;
         let mut set_primary: Option<Option<String>> = None;
+        let mut open = None;
+        let pins = group_tree::pinned(cx.prefs);
         egui::Panel::left("groups-list")
             .resizable(false)
             .exact_size(260.0)
@@ -410,10 +419,13 @@ impl Screen for GroupsScreen {
                         } else if groups.is_empty() {
                             util::muted(ui, "No groups yet. Create one or paste an invite.");
                         }
-                        for g in &groups {
+                        for row in group_tree::order(&groups, &pins) {
+                            let g = row.group;
                             let id = s(g, "id");
+                            let indent = 14.0 * row.depth as f32;
                             let active = self.selected.as_deref() == Some(id);
                             ui.horizontal(|ui| {
+                                ui.add_space(indent);
                                 let name = opt(g, "name").unwrap_or(id);
                                 if ui.selectable_label(active, name).clicked() {
                                     pick = Some(id.to_string());
@@ -421,17 +433,23 @@ impl Screen for GroupsScreen {
                                 if primary.as_deref() == Some(id) {
                                     pill(ui, "primary", theme::ACCENT_INK);
                                 }
+                                if row.pinned {
+                                    pill(ui, "pinned", theme::NEUTRAL);
+                                }
                             });
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} members · {}-of-n · {}",
-                                    arr(g, "members").len(),
-                                    num(g, "threshold").max(1),
-                                    opt(g, "visibility").unwrap_or("private")
-                                ))
-                                .small()
-                                .color(theme::FAINT),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.add_space(indent);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} members · {}-of-n · {}",
+                                        member_count(g),
+                                        num(g, "threshold").max(1),
+                                        opt(g, "visibility").unwrap_or("private")
+                                    ))
+                                    .small()
+                                    .color(theme::FAINT),
+                                );
+                            });
                         }
                     });
             });
@@ -465,13 +483,33 @@ impl Screen for GroupsScreen {
                                         Some(if is_primary { None } else { Some(sel.clone()) });
                                 }
                             });
+                            let is_pinned = pins.contains(&sel);
+                            let label = if is_pinned {
+                                "Unpin from my list"
+                            } else {
+                                "Pin to my list"
+                            };
+                            if ghost_button(ui, label)
+                                .on_hover_text("Keeps the group on top of the list on this PC.")
+                                .clicked()
+                            {
+                                group_tree::toggle_pin(cx.prefs, &sel);
+                            }
                         });
                     }
                     if let Some(d) = self.detail.as_mut() {
+                        d.set_groups(&groups);
                         d.show(ui, cx, true);
+                        if d.take_changed() {
+                            self.list.refresh();
+                        }
+                        open = d.take_open();
                     }
                 });
         });
+        if let Some(id) = open {
+            self.select(&id);
+        }
         if let Some(value) = set_primary {
             if !self.busy.is_busy() {
                 let pending = cx
