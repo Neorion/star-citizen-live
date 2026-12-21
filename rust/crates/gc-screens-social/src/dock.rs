@@ -6,15 +6,16 @@
 //! collapsed and every 3 s while open (the JS polls 3 s always). Unread
 //! counts only messages that arrived after the dock first loaded, as in the
 //! JS. A shared file shows as its name here; sending and saving files is in
-//! the Chat tab. Desktop notifications cover the global channel only (the JS watcher
-//! also fetched every group channel each tick; the Chat tab covers groups).
+//! the Chat tab. Desktop pop-ups for new messages come from the app's own
+//! watcher (`gc-app/src/alerts.rs`), which also runs while the window is
+//! hidden; the dock raises none.
 //!
 //! While the Chat tab is the active tab ([`Cx::active_tab`]) the dock stands
-//! down: it is not drawn, does not poll and does not notify (the JS dock kept
-//! polling under the Chat tab). Messages that arrive meanwhile count as read.
+//! down: it is not drawn, does not poll (the JS dock kept polling under the
+//! Chat tab). Messages that arrive meanwhile count as read.
 
 use crate::chat_attach::preview;
-use crate::chat_keys::{plain, same_key};
+use crate::chat_keys::same_key;
 use crate::util::{self, err_text, list, opt, p, s, Busy, Flash};
 use egui::{RichText, ScrollArea, Ui};
 use gc_screen::{Action, Cx, Gates, Poller, Screen, ScreenClass};
@@ -26,19 +27,16 @@ use std::time::{Duration, Instant};
 
 pub const DOCK_COLLAPSED_EVERY: Duration = Duration::from_secs(10);
 pub const DOCK_OPEN_EVERY: Duration = Duration::from_secs(3);
-const SETTINGS_EVERY: Duration = Duration::from_secs(300);
 const PREF_OPEN: &str = "chatDock.open";
 
 pub struct GlobalChatDock {
     pub(crate) open: Option<bool>,
     slow: Poller,
     fast: Poller,
-    settings: Poller,
     /// Last good message list and when it arrived.
     messages: Vec<Value>,
     pub(crate) got: Option<Instant>,
     acked: BTreeSet<String>,
-    notified: BTreeSet<String>,
     pub(crate) bootstrapped: bool,
     pub(crate) unread: usize,
     pub(crate) draft: String,
@@ -64,11 +62,9 @@ impl GlobalChatDock {
             open: None,
             slow: Poller::new(global_path(), DOCK_COLLAPSED_EVERY),
             fast: Poller::new(global_path(), DOCK_OPEN_EVERY),
-            settings: Poller::new("/settings", SETTINGS_EVERY),
             messages: Vec::new(),
             got: None,
             acked: BTreeSet::new(),
-            notified: BTreeSet::new(),
             bootstrapped: false,
             unread: 0,
             draft: String::new(),
@@ -93,18 +89,7 @@ impl GlobalChatDock {
         self.unread = 0;
     }
 
-    fn notify_enabled(&self) -> bool {
-        let st = self.settings.value().and_then(|v| v.get("settings"));
-        let flag = |k: &str| {
-            st.and_then(|x| x.get(k))
-                .and_then(Value::as_bool)
-                .unwrap_or(true)
-        };
-        // Until settings load, stay quiet rather than guess.
-        st.is_some() && flag("notifyDesktop") && flag("notifyChatGlobal")
-    }
-
-    /// New answer: update unread and raise desktop notifications.
+    /// New answer: update unread.
     fn take(&mut self, cx: &mut Cx<'_>, v: &Value, open: bool) {
         self.messages = list(Some(v)).to_vec();
         let me = util::me(cx);
@@ -120,26 +105,6 @@ impl GlobalChatDock {
                 .filter(|m| !self.acked.contains(s(m, "id")) && !mine(m))
                 .count()
         };
-        let fresh: Vec<&Value> = self
-            .messages
-            .iter()
-            .filter(|m| !self.notified.contains(s(m, "id")) && !mine(m))
-            .collect();
-        if self.bootstrapped && !open && self.notify_enabled() {
-            for m in fresh.iter().rev().take(3).rev() {
-                let who = opt(m, "handle")
-                    .map(str::to_string)
-                    .unwrap_or_else(|| util::short_key(s(m, "author")));
-                let body: String = plain(&preview(m)).chars().take(180).collect();
-                cx.actions.push(Action::Notify {
-                    title: format!("Public shoutbox · {who}"),
-                    body,
-                });
-            }
-        }
-        for m in &self.messages {
-            self.notified.insert(s(m, "id").to_string());
-        }
         self.bootstrapped = true;
     }
 
@@ -173,7 +138,7 @@ impl Screen for GlobalChatDock {
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         if cx.active_tab == crate::CHAT_TAB.0 {
             // The Chat tab shows the same channel: draw nothing, poll
-            // nothing, raise no notifications. What arrives meanwhile counts
+            // nothing. What arrives meanwhile counts
             // as read, so the next answer after leaving is a fresh baseline.
             self.standing_down = true;
             self.unread = 0;
@@ -196,9 +161,6 @@ impl Screen for GlobalChatDock {
         if let Some(v) = answer {
             self.got = Some(now);
             self.take(cx, &v, open);
-        }
-        if !open {
-            self.settings.tick(ui.ctx(), cx.remote, now);
         }
         if let Some((_, r)) = self.busy.poll() {
             match r {

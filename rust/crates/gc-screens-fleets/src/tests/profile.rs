@@ -100,7 +100,7 @@ fn peer_profile_shows_identity_rsi_files_notes_and_heatmap() {
     h.run_steps(1);
     h.get_by_label("DISCORD testuser").click();
     h.run_steps(1);
-    h.get_by_label("Open in Chat").click();
+    h.get_by_label("Message").click();
     h.run_steps(1);
     let urls: Vec<String> = h
         .state()

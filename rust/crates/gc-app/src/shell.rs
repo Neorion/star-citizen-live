@@ -899,7 +899,16 @@ impl Shell {
             AppEvent::Open(route) => {
                 self.raise = true;
                 self.settings_open = false;
-                self.navigate(&route);
+                match route.strip_prefix(crate::alerts::CHAT) {
+                    Some(channel) => {
+                        self.st.prefs.set(
+                            gc_screens_social::chat_open::PREF_CHAT_OPEN,
+                            serde_json::json!({ "channel": channel }),
+                        );
+                        self.navigate("chat");
+                    }
+                    None => self.navigate(&route),
+                }
             }
             AppEvent::Link(l) => {
                 self.raise = true;

@@ -15,6 +15,7 @@ mod chat_audience;
 mod chat_compose;
 mod chat_keys;
 pub mod chat_open;
+pub use chat_attach::preview as chat_preview;
 mod chat_people;
 mod chat_search;
 mod chat_side;

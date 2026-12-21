@@ -249,6 +249,7 @@ impl SettingsSection {
             );
             self.toggle_or(ui, cx, "notifyChatGlobal", "Public chat messages", true);
             self.toggle_or(ui, cx, "notifyChatGroups", "Group chat messages", true);
+            self.toggle_or(ui, cx, "notifyChatDirect", "Direct messages", true);
             self.toggle(
                 ui,
                 cx,

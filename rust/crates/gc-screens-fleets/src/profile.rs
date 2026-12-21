@@ -865,7 +865,10 @@ impl Screen for ProfilePage {
                         .family(theme::mono())
                         .color(theme::MUTED),
                 );
-                if ghost_button(ui, "Open in Chat").clicked() {
+                // The Chat tab opens this conversation (`chat.open`, read by
+                // gc-screens-social); nothing is sent.
+                if ghost_button(ui, "Message").clicked() {
+                    cx.prefs.set("chat.open", json!({ "person": identity_key }));
                     cx.actions.push(Action::Navigate("chat".into()));
                 }
                 ui.add_space(10.0);

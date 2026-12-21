@@ -21,6 +21,9 @@ const PER_CHANNEL: usize = 3;
 const PER_LOOK: usize = 6;
 const P: &str = gc_screen::P;
 
+/// Route of one conversation: this, then the channel key.
+pub const CHAT: &str = "chat:";
+
 /// One pop-up. Clicking it opens `route`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
@@ -36,6 +39,9 @@ pub struct Alerts {
     broadcasts: Option<HashSet<String>>,
     /// By channel key; a channel's first look is never announced.
     chat: HashMap<String, HashSet<String>>,
+    /// Direct conversations that existed at the first look. One that appears
+    /// later is somebody writing for the first time, and is announced.
+    old_dms: Option<HashSet<String>>,
 }
 
 /// The sidecar's switches (`functions/settingsStore.js`); missing means the
@@ -45,6 +51,7 @@ struct Switches {
     missions: bool,
     global: bool,
     groups: bool,
+    direct: bool,
     focused: bool,
 }
 
@@ -175,6 +182,7 @@ impl Alerts {
             missions: flag("notifyMissionBroadcasts", true),
             global: flag("notifyChatGlobal", true),
             groups: flag("notifyChatGroups", true),
+            direct: flag("notifyChatDirect", true),
             focused: flag("notifyWhenFocused", false),
         };
         let mut out = Vec::new();
@@ -279,14 +287,25 @@ impl Alerts {
         focused: bool,
         out: &mut Vec<Alert>,
     ) {
-        if !sw.desktop || !(sw.global || sw.groups) {
+        if !sw.desktop || !(sw.global || sw.groups || sw.direct) {
             // Switched on later, chat starts from what is there then.
             self.chat.clear();
+            self.old_dms = None;
             return;
         }
         let Some(v) = get(&format!("{P}/chat/channels")) else {
             return;
         };
+        let old_dms = self
+            .old_dms
+            .get_or_insert_with(|| {
+                rows(&v)
+                    .iter()
+                    .filter(|c| s(c, "kind").ends_with("dm"))
+                    .map(|c| s(c, "key").to_string())
+                    .collect()
+            })
+            .clone();
         for ch in rows(&v) {
             let label = match s(ch, "kind") {
                 "global" if sw.global => "Public chat".to_string(),
@@ -294,9 +313,11 @@ impl Alerts {
                     "" => "Group chat".to_string(),
                     l => clip(l, 60),
                 },
+                "dm" | "discord-dm" if sw.direct => "Direct message".to_string(),
                 _ => continue,
             };
             let key = s(ch, "key");
+            let new_dm = s(ch, "kind").ends_with("dm") && !old_dms.contains(key);
             let path = format!("{P}/chat/messages?channel={}&limit=30", enc(key));
             let Some(v) = get(&path) else { continue };
             let msgs = rows(&v);
@@ -307,14 +328,14 @@ impl Alerts {
                 .filter(|m| !seen.contains(s(m, "id")) && !same_key(s(m, "author"), me))
                 .collect();
             *seen = msgs.iter().map(|m| s(m, "id").to_string()).collect();
-            if first || (focused && !sw.focused) {
+            if (first && !new_dm) || (focused && !sw.focused) {
                 continue;
             }
             for m in fresh.iter().skip(fresh.len().saturating_sub(PER_CHANNEL)) {
                 out.push(Alert {
                     title: format!("{label} · {}", who(m, "author")),
-                    body: clip(s(m, "body"), 180),
-                    route: "chat".into(),
+                    body: clip(&gc_screens_social::chat_preview(m), 180),
+                    route: format!("{CHAT}{key}"),
                 });
             }
         }
@@ -438,6 +459,40 @@ mod tests {
         // Looking at the window: read, not announced later.
         n.chat("global", json!([msg("4", "02aa")]));
         assert!(n.look(&mut a, true).is_empty());
+        assert!(n.look(&mut a, false).is_empty());
+    }
+
+    #[test]
+    fn direct_messages_pop_up_from_the_first_one() {
+        let n = Net::new();
+        let mut a = Alerts::default();
+        let list = |keys: &[&str]| {
+            let c: Vec<Value> = keys
+                .iter()
+                .map(|k| json!({"key": k, "kind": "dm", "label": "DM"}))
+                .collect();
+            n.set("/services/star-citizen/chat/channels", json!({ "data": c }));
+        };
+        list(&["dm:old"]);
+        n.chat("dm%3Aold", json!([msg("1", "02aa")]));
+        assert!(n.look(&mut a, false).is_empty(), "what was there");
+        // Somebody new writes, with a file: its name, never the raw line.
+        list(&["dm:old", "dm:new"]);
+        let mut m = msg("2", "02bb");
+        m["body"] = json!("fabric-doc:{\"id\":\"d1\",\"name\":\"route.txt\"}");
+        m["attachment"] = json!({"documentId": "d1", "name": "route.txt"});
+        n.chat("dm%3Anew", json!([m]));
+        let got = n.look(&mut a, false);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].title, "Direct message · TestPilot");
+        assert!(got[0].body.contains("route.txt") && !got[0].body.contains("fabric-doc"));
+        assert_eq!(got[0].route, "chat:dm:new");
+        assert!(n.look(&mut a, false).is_empty(), "told once");
+        n.set(
+            "/settings",
+            json!({"settings": {"notifyChatDirect": false}}),
+        );
+        n.chat("dm%3Anew", json!([msg("3", "02bb")]));
         assert!(n.look(&mut a, false).is_empty());
     }
 

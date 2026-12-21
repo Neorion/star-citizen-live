@@ -709,6 +709,8 @@ impl Screen for ChatScreen {
                 self.pick("global");
             }
             ShellEvent::SettingsChanged => self.settings.refresh(),
+            // A group or contract share: the Groups tab takes it.
+            ShellEvent::FabricLink(_) => {}
         }
     }
 

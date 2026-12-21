@@ -1026,6 +1026,20 @@ fn escape_in_settings_does_not_leave_the_page() {
     assert_eq!(e.shell().page(), Some("/groups/abc"));
 }
 
+#[test]
+fn a_clicked_chat_pop_up_opens_that_conversation() {
+    let mut r = Registry::default();
+    r.tab(0, TestScreen::new("home", "Home", ScreenClass::Local));
+    r.tab(10, TestScreen::new("chat", "Chat", ScreenClass::Local));
+    let mut e = Env::new(r);
+    e.send(AppEvent::Open("chat:group:g1".into()));
+    assert_eq!(e.shell().selected(), "chat");
+    assert_eq!(
+        e.shell().prefs().get("chat.open"),
+        Some(&serde_json::json!({ "channel": "group:g1" }))
+    );
+}
+
 /// Controls a screen reader would announce with no name (or only a
 /// symbol): anything that takes a click or keyboard focus.
 fn unnamed_controls(e: &Env) -> Vec<String> {
