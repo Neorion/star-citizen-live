@@ -24,7 +24,7 @@ const BODY_MAX: usize = 2000;
 
 /// `02`/`03` + 64 hex without its parity byte, lowercase; the sidecar stores
 /// note authors and subjects that way.
-pub(crate) fn bare_key(pk: &str) -> String {
+pub fn bare_key(pk: &str) -> String {
     let k = pk.trim().to_ascii_lowercase();
     if is_fabric_pubkey(&k) {
         k[2..].to_string()
@@ -35,7 +35,7 @@ pub(crate) fn bare_key(pk: &str) -> String {
 
 /// Groups that hold both keys: `(id, name)`, or all groups of `me` when
 /// `them` is `None`.
-pub(crate) fn groups_with(groups: &Value, me: &str, them: Option<&str>) -> Vec<(String, String)> {
+pub fn groups_with(groups: &Value, me: &str, them: Option<&str>) -> Vec<(String, String)> {
     let me = bare_key(me);
     let them = them.map(bare_key);
     let rows = groups.as_array().map(Vec::as_slice).unwrap_or(&[]);

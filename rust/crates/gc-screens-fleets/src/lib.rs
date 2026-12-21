@@ -49,6 +49,7 @@ use std::path::Path;
 
 pub use fleet::FleetScreen;
 pub use model::CatalogShip;
+pub use notes::{bare_key, groups_with};
 pub use profile::{profile_route, ProfilePage, ProfilePageFactory, PROFILE_PREFIX};
 pub use ship_picker::{ShipEvent, ShipPicker, ShipPickerProps, ShipRef, SHIP_NONE_SLUG};
 

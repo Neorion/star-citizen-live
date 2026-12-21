@@ -11,6 +11,7 @@ use crate::common::{
 };
 use crate::keyfile::{KeyError, Secret};
 use crate::keys::{Keys, Unlocked};
+use crate::presence::PresencePanel;
 use crate::signers::LinkedSigners;
 use egui::{RichText, Ui};
 use gc_screen::{
@@ -390,7 +391,6 @@ enum KeyJob {
 enum W {
     Nickname,
     Profile,
-    Presence,
     Sync,
 }
 
@@ -412,7 +412,7 @@ pub struct AccountPage {
     forget_text: String,
     // privacy
     settings: Poller,
-    presence: Poller,
+    presence: PresencePanel,
     claim: Poller,
     verify: Option<gc_screen::Pending>,
     verified: Option<bool>,
@@ -420,7 +420,6 @@ pub struct AccountPage {
     nickname: String,
     sc_handle: String,
     bio: String,
-    status_draft: String,
     // linked signers
     cluster: Poller,
     signers: LinkedSigners,
@@ -445,7 +444,7 @@ impl AccountPage {
             export_dir: None,
             forget_text: String::new(),
             settings: Poller::new("/settings", SETTINGS_EVERY),
-            presence: Poller::new(p("/presence"), PRESENCE_EVERY),
+            presence: PresencePanel::new(),
             claim: Poller::new(p("/rsi/claim"), Duration::from_secs(600)),
             verify: None,
             verified: None,
@@ -453,7 +452,6 @@ impl AccountPage {
             nickname: String::new(),
             sc_handle: String::new(),
             bio: String::new(),
-            status_draft: String::new(),
             cluster: Poller::new(p("/identity/cluster/sync"), SYNC_EVERY),
             signers: LinkedSigners::new(),
             writes: Writes::default(),
@@ -482,10 +480,6 @@ impl AccountPage {
                             "Profile saved — published to the Fabric mesh when unlocked.".into(),
                         );
                     }
-                }
-                (W::Presence, Ok(_)) => {
-                    self.presence.refresh();
-                    self.error = None;
                 }
                 (W::Sync, Ok(_)) => {
                     self.cluster.refresh();
@@ -921,84 +915,7 @@ impl AccountPage {
             }
         });
         ui.add_space(8.0);
-        self.presence.tick(ui.ctx(), cx.remote, cx.now);
-        let pd = self
-            .presence
-            .value()
-            .map(gc_screen::data)
-            .cloned()
-            .unwrap_or(Value::Null);
-        let ps = &pd["settings"];
-        panel(ui, "Online status", |ui| {
-            muted(
-                ui,
-                if pd["online"] == true {
-                    "You appear online."
-                } else {
-                    "You appear offline."
-                },
-            );
-            let mut share = ps["sharePresence"] == true;
-            if ui
-                .add_enabled(
-                    !busy,
-                    egui::Checkbox::new(&mut share, "Share presence with peers"),
-                )
-                .changed()
-            {
-                self.put_presence(cx, json!({ "sharePresence": share }));
-            }
-            let avail = s(ps, "presenceAvailability");
-            let avail = if avail.is_empty() { "auto" } else { avail };
-            ui.horizontal(|ui| {
-                ui.label("Availability");
-                for (v, l) in [
-                    ("auto", "Auto (Game.log activity)"),
-                    ("online", "Online"),
-                    ("offline", "Offline"),
-                ] {
-                    if ui
-                        .add_enabled(!busy, egui::RadioButton::new(avail == v, l))
-                        .clicked()
-                        && avail != v
-                    {
-                        self.put_presence(cx, json!({ "presenceAvailability": v }));
-                    }
-                }
-            });
-            let vis = s(ps, "presenceVisibility");
-            let vis = if vis.is_empty() { "private" } else { vis };
-            ui.horizontal(|ui| {
-                ui.label("Visibility");
-                for (v, l) in [
-                    ("private", "Private"),
-                    ("peers", "Peers"),
-                    ("groups", "Groups"),
-                    ("public", "Public"),
-                ] {
-                    if ui
-                        .add_enabled(!busy, egui::RadioButton::new(vis == v, l))
-                        .clicked()
-                        && vis != v
-                    {
-                        self.put_presence(cx, json!({ "presenceVisibility": v }));
-                    }
-                }
-            });
-            if self.status_draft.is_empty() {
-                self.status_draft = s(ps, "presenceStatusText").to_string();
-            }
-            field(ui, "Status message", &mut self.status_draft, false);
-            if secondary(ui, "Save status", !busy) {
-                let t = self.status_draft.trim().to_string();
-                self.put_presence(cx, json!({ "presenceStatusText": t }));
-            }
-        });
-    }
-
-    fn put_presence(&mut self, cx: &mut Cx<'_>, patch: Value) {
-        let pd = cx.remote.put(&p("/presence"), &patch);
-        self.writes.push(pd, W::Presence);
+        self.presence.show(ui, cx);
     }
 }
 

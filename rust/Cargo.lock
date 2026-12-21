@@ -2352,6 +2352,7 @@ dependencies = [
  "gc-model",
  "gc-screen",
  "gc-screens-fleets",
+ "gc-screens-places",
  "gc-screens-social",
  "gc-ui-kit",
  "getrandom 0.4.3",

@@ -17,10 +17,13 @@ pub mod messages;
 pub mod network;
 pub mod notifications;
 pub mod onboarding;
+mod presence;
 pub mod settings;
 pub mod signers;
 pub mod wallet;
 
+#[cfg(test)]
+mod account_tests;
 #[cfg(test)]
 mod network_tests;
 #[cfg(test)]
