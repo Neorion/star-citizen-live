@@ -87,14 +87,48 @@ pub(crate) fn harness_sized<S: Screen + 'static>(
 
 /// Step frames until `done` holds (answers come from a worker thread).
 pub(crate) fn settle<S>(h: &mut H<S>, what: &str, done: impl Fn(&H<S>) -> bool) {
-    for _ in 0..300 {
+    for _ in 0..1000 {
         h.run_steps(1);
         if done(h) {
+            calm(h);
             return;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     panic!("timed out waiting for {what}");
+}
+
+/// Step until what the page shows has stopped changing for a few frames (or
+/// a second has passed). Late answers can redraw a page and move a button
+/// between finding it and clicking it; on a slow machine the click is lost.
+fn calm<S>(h: &mut H<S>) {
+    let look = |h: &H<S>| -> Vec<String> {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let _ = h
+            .query_all_by(|n| {
+                seen.borrow_mut()
+                    .push(format!("{:?} {:?}", n.role(), n.label()));
+                false
+            })
+            .count();
+        seen.into_inner()
+    };
+    let mut last = look(h);
+    let mut same = 0;
+    for _ in 0..100 {
+        h.run_steps(1);
+        let now = look(h);
+        if now == last {
+            same += 1;
+            if same >= 5 {
+                return;
+            }
+        } else {
+            same = 0;
+            last = now;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 pub(crate) fn has_label<S>(h: &H<S>, label: &str) -> bool {

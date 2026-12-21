@@ -97,8 +97,7 @@ fn a_subgroup_is_created_under_this_group_and_can_be_opened() {
     let mut h = page(&fake);
     settle(&mut h, "subgroup", |h| has_label(h, "Test Squad"));
     assert!(has_label(&h, "Subgroups (1)"));
-    h.get_by_label("New subgroup").click();
-    settle(&mut h, "form", |h| has_label(h, "Create subgroup"));
+    open_form(&mut h);
     h.state_mut().screen.detail.tree.name = "Second Squad".into();
     h.run_steps(2);
     h.get_by_label("Create subgroup").click();
@@ -149,4 +148,20 @@ fn opening_a_subgroup_in_the_tab_selects_it() {
     settle(&mut h, "subgroup", |h| has_label(h, "Open"));
     h.get_by_label("Open").click();
     settle(&mut h, "the subgroup", |h| has_label(h, "Part of Ops Wing"));
+}
+
+/// Press "New subgroup" until the form shows. On a slow machine late answers
+/// can redraw the page between finding the button and the click.
+fn open_form<S>(h: &mut H<S>) {
+    for _ in 0..300 {
+        if has_label(h, "Create subgroup") {
+            return;
+        }
+        if let Some(b) = h.query_by_label("New subgroup") {
+            b.click();
+        }
+        h.run_steps(2);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the subgroup form did not open");
 }
