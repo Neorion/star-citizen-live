@@ -8,9 +8,10 @@
 //! selected group with [`GroupDetail`]. A second view holds local tags
 //! ([`LocalGroups`]).
 
+use crate::group_data::member_count;
 use crate::group_detail::GroupDetail;
 use crate::local_groups::LocalGroups;
-use crate::util::{self, arr, enc, err_text, list, num, opt, p, s, Busy, Flash, Reopen};
+use crate::util::{self, enc, err_text, list, num, opt, p, s, Busy, Flash, Reopen};
 use egui::{RichText, ScrollArea, Ui};
 use gc_screen::{Action, Cx, Gates, PageFactory, Poller, Screen, ScreenClass};
 use gc_ui_kit::theme;
@@ -96,7 +97,9 @@ impl GroupsScreen {
 
     fn create_valid(&self, me: Option<&str>) -> bool {
         let extras = self.extra_members();
-        if self.name.trim().is_empty() || extras.iter().any(|k| !util::is_pubkey(k)) {
+        // Without a creator the sidecar refuses with 403.
+        if me.is_none() || self.name.trim().is_empty() || extras.iter().any(|k| !util::is_pubkey(k))
+        {
             return false;
         }
         let mut all: Vec<&str> = extras.iter().map(String::as_str).collect();
@@ -120,7 +123,7 @@ impl GroupsScreen {
     fn select(&mut self, id: &str) {
         if self.selected.as_deref() != Some(id) {
             self.selected = Some(id.to_string());
-            self.detail = Some(GroupDetail::new(id));
+            self.detail = Some(GroupDetail::embedded(id));
         }
     }
 
@@ -338,6 +341,9 @@ impl GroupsScreen {
                     self.show_create = false;
                 }
             });
+            if me.is_none() {
+                util::muted(ui, "Unlock your identity first: a group needs a creator.");
+            }
         });
     }
 }
@@ -425,7 +431,7 @@ impl Screen for GroupsScreen {
                             ui.label(
                                 RichText::new(format!(
                                     "{} members · {}-of-n · {}",
-                                    arr(g, "members").len(),
+                                    member_count(g),
                                     num(g, "threshold").max(1),
                                     opt(g, "visibility").unwrap_or("private")
                                 ))
@@ -468,7 +474,11 @@ impl Screen for GroupsScreen {
                         });
                     }
                     if let Some(d) = self.detail.as_mut() {
+                        d.set_groups(&groups);
                         d.show(ui, cx, true);
+                        if d.take_changed() {
+                            self.list.refresh();
+                        }
                     }
                 });
         });
