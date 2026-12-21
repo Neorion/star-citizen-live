@@ -12,6 +12,7 @@
 use crate::group_activity::{self, describe};
 use crate::group_data::{self, member_count, now_ms, same_key, signers, Guarded};
 use crate::group_fleets;
+use crate::group_inspector::Inspector;
 use crate::group_presence::{self, presence_for, who};
 use crate::group_settings::{color32, facts_ui, GroupSettings};
 use crate::group_tree::{self, Subgroups};
@@ -67,6 +68,7 @@ pub struct GroupDetail {
     pub(crate) vault: GroupWallet,
     pub(crate) tree: Subgroups,
     pub(crate) settings: GroupSettings,
+    pub(crate) inspector: Inspector,
     busy: Busy<GroupOp>,
     pub(crate) flash: Flash,
     reopen: Reopen,
@@ -101,6 +103,7 @@ impl GroupDetail {
             vault: GroupWallet::default(),
             tree: Subgroups::default(),
             settings: GroupSettings::default(),
+            inspector: Inspector::default(),
             busy: Busy::default(),
             flash: Flash::default(),
             reopen: Reopen::default(),
@@ -783,6 +786,11 @@ impl GroupDetail {
         ui.add_space(8.0);
         let (lines, error) = self.activity(&|k: &str| who(k, roster.as_ref(), me.as_deref()));
         group_activity::show(ui, &lines, error, &mut self.all_activity, now);
+
+        if member && cx.gates.advanced {
+            ui.add_space(8.0);
+            self.inspector.show(ui, cx, &g, now);
+        }
 
         // Wallet.
         if member {

@@ -154,4 +154,70 @@ fn refused_group_fleets_come_from_the_fleet_list() {
     assert!(has_label(&h, "Fleets (1)"));
     assert!(!has_label(&h, "Shared elsewhere") && !has_label(&h, "Not sent"));
 }
-// (inspector)
+
+#[test]
+fn the_inspector_is_advanced_only_and_reads_when_opened() {
+    let fake = refusing(row(me(), 1));
+    fake.on(
+        &format!("GET {P}/fabric/messages"),
+        200,
+        collection(
+            json!([{"ts": "2026-12-01T10:00:00.000Z", "direction": "out",
+                           "type": "ContractMessage", "appType": "GroupChange"}]),
+        ),
+    );
+    fake.on(
+        &format!("GET {P}/groupaudit"),
+        200,
+        collection(json!([
+            {"seq": 1, "action": "group.create", "entityId": "grp00001", "actor": me(), "ts": ""},
+            {"seq": 2, "action": "group.create", "entityId": "grp00009", "actor": me(), "ts": ""}
+        ])),
+    );
+    fake.on(
+        &format!("GET {P}/activity-tree"),
+        200,
+        json!({"type": "ActivityTree", "leafCount": 7, "root": "ab", "leaves": []}),
+    );
+    fake.on(
+        &format!("POST {P}/fabric/messages/decode"),
+        400,
+        json!({"error": "frame shorter than an AMP header"}),
+    );
+    let mut h = page(&fake);
+    settle(&mut h, "page", |h| has_label(h, "Activity"));
+    assert!(!has_label(&h, "Fabric inspector (advanced)"));
+    h.state_mut().env.gates.advanced = true;
+    settle(&mut h, "panel", |h| has_label(h, "Open inspector"));
+    assert!(sent(&fake, "GET", &format!("{P}/fabric")).is_empty());
+
+    h.get_by_label("Open inspector").click();
+    settle(&mut h, "messages", |h| {
+        h.query_by_label_contains("out · GroupChange").is_some()
+    });
+    h.get_by_label("Audit log").click();
+    settle(&mut h, "audit", |h| {
+        h.query_by_label_contains("#1 · group.create").is_some()
+    });
+    assert!(h.query_by_label_contains("#2 · group.create").is_none());
+    h.get_by_label("Activity tree").click();
+    settle(&mut h, "tree", |h| has_label(h, "7 entries"));
+    h.get_by_label("Journal").click();
+    settle(&mut h, "refused journal", |h| {
+        h.query_by_label_contains("only given to a signed-in web")
+            .is_some()
+    });
+    assert!(sent(&fake, "POST", P).is_empty(), "looking posts nothing");
+
+    h.get_by_label("Decode").click();
+    h.run_steps(2);
+    h.state_mut().screen.detail.inspector.paste = "fabric: 00\n11".into();
+    h.run_steps(2);
+    h.get_by_label("Decode link").click();
+    settle(&mut h, "reason", |h| {
+        h.query_by_label_contains("frame shorter").is_some()
+    });
+    let posts = sent(&fake, "POST", P);
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].1, Some(json!({"protocolUrl": "fabric:0011"})));
+}

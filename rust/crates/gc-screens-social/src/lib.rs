@@ -17,6 +17,7 @@ mod group_activity;
 mod group_data;
 pub mod group_detail;
 mod group_fleets;
+mod group_inspector;
 mod group_presence;
 mod group_settings;
 mod group_tree;
