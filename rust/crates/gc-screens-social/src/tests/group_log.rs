@@ -2,7 +2,7 @@
 
 use super::group_page::{collection, inbox_proposal, iso, page, refusing, row, P};
 use super::*;
-use crate::group_activity::{describe, from_journal};
+use crate::group_activity::{describe, from_inbox, from_journal};
 use crate::group_data::now_ms;
 use gc_screen::Action;
 use serde_json::json;
@@ -87,6 +87,20 @@ fn a_refused_journal_is_read_from_the_inbox() {
     // Once, though the inbox holds the proposal twice.
     let line = format!("{by} proposed: set the page address to ops-wing (waiting for signatures)");
     assert_eq!(h.query_all_by_label(&line).count(), 1);
+}
+
+#[test]
+fn a_signature_recorded_twice_is_listed_once() {
+    let vote = |id: &str, by: String| json!({"id": id, "kind": "GroupChangeVote", "source": by, "refs": {"proposalId": "p1"}});
+    let rows = [vote("1", me()), vote("2", me()), vote("3", pk('b'))];
+    let lines: Vec<String> = from_inbox(&rows, &name)
+        .into_iter()
+        .map(|l| l.text)
+        .collect();
+    assert_eq!(
+        lines,
+        ["You signed a proposal", "TestWing signed a proposal"]
+    );
 }
 
 #[test]

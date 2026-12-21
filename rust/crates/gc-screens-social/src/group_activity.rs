@@ -93,7 +93,11 @@ pub fn from_journal(entries: &[Value], name: &dyn Fn(&str) -> String) -> Vec<Lin
                     "asked to join",
                     "Someone asked to join",
                 ),
-                "GroupApplicationDecision" => "A join request was answered".into(),
+                "GroupApplicationDecision" => match s(m, "decision") {
+                    "accept" => "A join request was accepted".into(),
+                    "reject" => "A join request was declined".into(),
+                    _ => "A join request was answered".into(),
+                },
                 "FederationContractInviteResponse" => said(
                     &["responderPubkey"],
                     "answered an invite",
@@ -125,8 +129,18 @@ pub fn from_journal(entries: &[Value], name: &dyn Fn(&str) -> String) -> Vec<Lin
 
 /// This app's own record of the group (newest first, as sent) in words.
 pub fn from_inbox(rows: &[Value], name: &dyn Fn(&str) -> String) -> Vec<Line> {
+    // The sidecar records one signature more than once.
+    let mut votes: Vec<(&str, &str)> = Vec::new();
     rows.iter()
         .filter_map(|r| {
+            if s(r, "kind") == "GroupChangeVote" {
+                let of = r.get("refs").map_or("", |x| s(x, "proposalId"));
+                let vote = (of, s(r, "source"));
+                if votes.contains(&vote) {
+                    return None;
+                }
+                votes.push(vote);
+            }
             let by = opt(r, "source")
                 .map(name)
                 .unwrap_or_else(|| "Someone".into());
