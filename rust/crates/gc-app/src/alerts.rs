@@ -52,6 +52,18 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
 
+/// Chat names authors by the 64-character form of the key, the identity by
+/// the 66-character one (`02…`/`03…`); both are the same player.
+fn same_key(a: &str, b: &str) -> bool {
+    fn x(k: &str) -> &str {
+        match k.len() {
+            66 if k.is_ascii() => &k[2..],
+            _ => k,
+        }
+    }
+    !a.is_empty() && x(a).eq_ignore_ascii_case(x(b))
+}
+
 fn rows(v: &Value) -> &[Value] {
     v["data"].as_array().map(Vec::as_slice).unwrap_or(&[])
 }
@@ -232,7 +244,12 @@ impl Alerts {
         let on = sw.desktop && sw.missions && v["notify"] != false;
         for b in rows(&v) {
             let id = s(b, "id");
-            if id.is_empty() || !seen.insert(id.into()) || first || !on || s(b, "source") == me {
+            if id.is_empty()
+                || !seen.insert(id.into())
+                || first
+                || !on
+                || same_key(s(b, "source"), me)
+            {
                 continue;
             }
             let m = &b["mission"];
@@ -287,7 +304,7 @@ impl Alerts {
             let seen = self.chat.entry(key.to_string()).or_default();
             let fresh: Vec<&Value> = msgs
                 .iter()
-                .filter(|m| !seen.contains(s(m, "id")) && s(m, "author") != me)
+                .filter(|m| !seen.contains(s(m, "id")) && !same_key(s(m, "author"), me))
                 .collect();
             *seen = msgs.iter().map(|m| s(m, "id").to_string()).collect();
             if first || (focused && !sw.focused) {
@@ -422,6 +439,15 @@ mod tests {
         n.chat("global", json!([msg("4", "02aa")]));
         assert!(n.look(&mut a, true).is_empty());
         assert!(n.look(&mut a, false).is_empty());
+    }
+
+    #[test]
+    fn both_forms_of_my_key_are_me() {
+        let x = "ab".repeat(32);
+        assert!(same_key(&x, &format!("02{x}")));
+        assert!(same_key(&format!("03{x}"), &x));
+        assert!(!same_key(&"cd".repeat(32), &format!("02{x}")));
+        assert!(!same_key("", ""));
     }
 
     #[test]
