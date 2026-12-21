@@ -11,6 +11,7 @@
 
 use crate::group_activity::{self, describe};
 use crate::group_data::{self, member_count, now_ms, same_key, signers, Guarded};
+use crate::group_fleets;
 use crate::group_presence::{self, presence_for, who};
 use crate::group_settings::{color32, facts_ui, GroupSettings};
 use crate::group_tree::{self, Subgroups};
@@ -27,6 +28,7 @@ pub const GROUP_EVERY: Duration = Duration::from_secs(15);
 /// Sharing apps send their state once a minute.
 const ROSTER_EVERY: Duration = Duration::from_secs(30);
 const LOG_EVERY: Duration = Duration::from_secs(30);
+const FLEETS_EVERY: Duration = Duration::from_secs(60);
 
 pub(crate) enum GroupOp {
     Vote,
@@ -51,6 +53,9 @@ pub struct GroupDetail {
     applications: Option<Guarded>,
     journal: Option<Guarded>,
     all_activity: bool,
+    fleets: Option<Guarded>,
+    /// Every fleet shared with us, when the group's own list is refused.
+    shared_fleets: Option<Poller>,
     inbox: Option<Poller>,
     roster: Option<Poller>,
     wallet: Option<Poller>,
@@ -83,6 +88,8 @@ impl GroupDetail {
             applications: None,
             journal: None,
             all_activity: false,
+            fleets: None,
+            shared_fleets: None,
             inbox: None,
             roster: None,
             wallet: None,
@@ -181,9 +188,21 @@ impl GroupDetail {
             let path = p(&format!("/inbox?groupId={}", enc(id)));
             self.inbox = Some(Poller::new(path, GROUP_EVERY));
         }
-        for p in [&mut self.inbox, &mut self.roster, &mut self.wallet]
-            .into_iter()
-            .flatten()
+        if let Some(f) = &mut self.fleets {
+            f.tick(ctx, cx.remote, now);
+            if f.denied() && self.shared_fleets.is_none() {
+                let path = p("/fleets?scope=shared");
+                self.shared_fleets = Some(Poller::new(path, FLEETS_EVERY));
+            }
+        }
+        for p in [
+            &mut self.inbox,
+            &mut self.roster,
+            &mut self.wallet,
+            &mut self.shared_fleets,
+        ]
+        .into_iter()
+        .flatten()
         {
             p.tick(ctx, cx.remote, now);
         }
@@ -241,6 +260,18 @@ impl GroupDetail {
         }
     }
 
+    /// Fleets shared with the group, and why they could not be read.
+    fn group_fleets(&self, id: &str) -> (Vec<Value>, Option<String>) {
+        match (&self.fleets, &self.shared_fleets) {
+            (Some(f), _) if !f.denied() => (list(f.value()).to_vec(), f.error().map(err_text)),
+            (_, Some(all)) => (
+                group_data::fleets_from_list(all.value(), id),
+                all.error().map(err_text),
+            ),
+            _ => (Vec::new(), None),
+        }
+    }
+
     fn inbox_error(&self) -> Option<String> {
         self.inbox.as_ref().and_then(Poller::error).map(err_text)
     }
@@ -262,6 +293,11 @@ impl GroupDetail {
             p(&format!("{base}/statechain?limit=100")),
             LOG_EVERY,
         )));
+        self.fleets = Some(Guarded::new(Poller::new(
+            p(&format!("{base}/fleets")),
+            FLEETS_EVERY,
+        )));
+        self.shared_fleets = None;
         self.roster = member.then(|| Poller::new(p("/presence/roster"), ROSTER_EVERY));
         self.wallet = member.then(|| Poller::new(p(&format!("{base}/wallet")), GROUP_EVERY));
         self.applications = (role == "creator").then(|| guarded(&format!("{base}/applications")));
@@ -739,6 +775,10 @@ impl GroupDetail {
             ui.add_space(8.0);
             util::muted(ui, "Only the group's creator can change its settings.");
         }
+
+        ui.add_space(8.0);
+        let (fleets, error) = self.group_fleets(&id);
+        group_fleets::show(ui, cx, &fleets, error, roster.as_ref(), now);
 
         ui.add_space(8.0);
         let (lines, error) = self.activity(&|k: &str| who(k, roster.as_ref(), me.as_deref()));

@@ -103,4 +103,55 @@ fn a_log_that_cannot_be_read_says_so() {
             .is_some()
     });
 }
-// (fleets)
+
+#[test]
+fn shared_fleets_are_listed_and_the_tab_opens() {
+    let mut g = row(pk('b'), 1);
+    g["visibility"] = json!("public");
+    let fake = refusing(g);
+    fake.on(
+        &format!("GET {P}/groups/grp00001/fleets"),
+        200,
+        json!({"type": "GroupFleets", "data": [
+            {"fleetId": "f1", "name": "Test fleet", "shipCount": 5, "uniqueShips": 3,
+             "ownerPubkey": pk('a'), "sharedAt": iso(now_ms() - 120_000)}]}),
+    );
+    let mut h = page(&fake);
+    settle(&mut h, "fleet", |h| has_label(h, "Test fleet"));
+    assert!(has_label(
+        &h,
+        "5 ships · 3 types · from You · shared 2 min ago"
+    ));
+    h.get_by_label("Open the Fleets tab").click();
+    h.run_steps(2);
+    assert!(h
+        .state()
+        .env
+        .actions
+        .iter()
+        .any(|a| matches!(a, Action::Navigate(r) if r == "fleet")));
+}
+
+#[test]
+fn refused_group_fleets_come_from_the_fleet_list() {
+    let fake = refusing(row(pk('b'), 1));
+    let f = |name: &str, remote: bool, group: &str| {
+        json!({"id": name, "name": name, "groupIds": [group], "remote": remote, "shipCount": 1,
+               "ownerPubkey": pk('c'), "sharedAt": null})
+    };
+    fake.on(
+        &format!("GET {P}/fleets"),
+        200,
+        collection(json!([
+            f("Shared here", true, "grp00001"),
+            f("Shared elsewhere", true, "grp00009"),
+            // Marked for the group, but never sent.
+            f("Not sent", false, "grp00001")
+        ])),
+    );
+    let mut h = page(&fake);
+    settle(&mut h, "fleet", |h| has_label(h, "Shared here"));
+    assert!(has_label(&h, "Fleets (1)"));
+    assert!(!has_label(&h, "Shared elsewhere") && !has_label(&h, "Not sent"));
+}
+// (inspector)
