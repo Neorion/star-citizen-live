@@ -1016,6 +1016,7 @@ impl Screen for AccountPage {
     }
     fn on_shell(&mut self, ev: &ShellEvent) {
         match ev {
+            ShellEvent::FabricLink(l) => self.signers.prefill(l),
             ShellEvent::Picked { id, paths } if *id == PICK_IMPORT => {
                 self.import_path = paths.first().map(PathBuf::from);
             }

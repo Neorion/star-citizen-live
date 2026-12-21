@@ -460,6 +460,41 @@ fn header_counts_follow_history_updates_and_screens_get_the_bus() {
 }
 
 #[test]
+fn an_opened_link_waits_for_the_player_to_say_what_it_is() {
+    let mut r = Registry::default();
+    r.tab(0, TestScreen::new("home", "Home", ScreenClass::Local));
+    let groups = TestScreen::new("groups", "Groups", ScreenClass::Local);
+    let told = Arc::clone(&groups.shell_events);
+    r.tab(40, groups);
+    let mut e = Env::new(r);
+    e.send(AppEvent::Link("fabric:abc".into()));
+    assert!(e.h.query_by_label("Fabric link").is_some());
+    // Locked: nothing to do with it yet, and it is not lost.
+    e.h.get_by_label("Group or contract share").click();
+    e.h.run();
+    assert_eq!(e.shell().selected(), "home");
+    e.unlock();
+    e.send(AppEvent::Sidecar(SidecarPhase::Running));
+    e.send(AppEvent::Health(true));
+    let before = told.load(Ordering::SeqCst);
+    e.h.get_by_label("Group or contract share").click();
+    e.h.run();
+    assert_eq!(e.shell().selected(), "groups");
+    assert_eq!(told.load(Ordering::SeqCst), before + 1);
+    assert!(e.h.query_by_label("Fabric link").is_none());
+}
+
+#[test]
+fn a_clicked_pop_up_opens_its_page() {
+    let mut r = Registry::default();
+    r.tab(0, TestScreen::new("home", "Home", ScreenClass::Local));
+    r.page(Groups);
+    let mut e = Env::new(r);
+    e.send(AppEvent::Open("/groups/abc".into()));
+    assert_eq!(e.shell().page(), Some("/groups/abc"));
+}
+
+#[test]
 fn settings_modal_toggles_advanced_mode() {
     let mut r = Registry::default();
     r.tab(0, TestScreen::new("home", "Home", ScreenClass::Local));

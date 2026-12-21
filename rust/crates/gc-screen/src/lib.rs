@@ -150,6 +150,9 @@ pub enum ShellEvent {
     IdentityChanged,
     /// Settings were reloaded.
     SettingsChanged,
+    /// The player chose this page for a `fabric:` link they opened: fill in
+    /// its form. Never act on it by itself; anyone can write such a link.
+    FabricLink(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -25,6 +25,7 @@ pub enum Kind {
     Identity,
     Privacy,
     LinkedDevices,
+    Notifications,
     FabricNetwork,
 }
 
@@ -32,10 +33,11 @@ impl Kind {
     /// Upstream removed the "Share encoding" section and its
     /// `fabricShareEncoding` setting (shares are always `fabric:` links); a
     /// settings file that still holds the key is left alone.
-    pub const ALL: [Kind; 4] = [
+    pub const ALL: [Kind; 5] = [
         Kind::Identity,
         Kind::Privacy,
         Kind::LinkedDevices,
+        Kind::Notifications,
         Kind::FabricNetwork,
     ];
     /// Sort order among all settings sections.
@@ -44,6 +46,7 @@ impl Kind {
             Kind::Identity => 20,
             Kind::Privacy => 30,
             Kind::LinkedDevices => 35,
+            Kind::Notifications => 40,
             Kind::FabricNetwork => 60,
         }
     }
@@ -52,6 +55,7 @@ impl Kind {
             Kind::Identity => "settings/identity",
             Kind::Privacy => "settings/privacy",
             Kind::LinkedDevices => "settings/linked-devices",
+            Kind::Notifications => "settings/notifications",
             Kind::FabricNetwork => "settings/fabric",
         }
     }
@@ -60,6 +64,7 @@ impl Kind {
             Kind::Identity => "Identity & presence",
             Kind::Privacy => "Privacy",
             Kind::LinkedDevices => "Linked signers",
+            Kind::Notifications => "Notifications",
             Kind::FabricNetwork => "Fabric network",
         }
     }
@@ -124,7 +129,19 @@ impl SettingsSection {
 
     /// A checkbox bound to a boolean setting.
     fn toggle(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, name: &'static str, label: &str) {
-        let mut on = self.val(name) == true;
+        self.toggle_or(ui, cx, name, label, false);
+    }
+
+    /// [`Self::toggle`] with what the sidecar assumes when nothing is saved.
+    fn toggle_or(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut Cx<'_>,
+        name: &'static str,
+        label: &str,
+        unset: bool,
+    ) {
+        let mut on = self.val(name).as_bool().unwrap_or(unset);
         if ui
             .add_enabled(self.editable(), egui::Checkbox::new(&mut on, label))
             .changed()
@@ -206,6 +223,48 @@ impl SettingsSection {
             );
         }
         self.advertise = Some(host);
+    }
+
+    /// The kinds of pop-ups (upstream "Desktop notifications").
+    fn show_notifications(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        muted(
+            ui,
+            "Pop-ups for what other players send. They work while the window is hidden to the tray, \
+             and clicking one opens the page. They also need General ▸ Desktop notifications.",
+        );
+        self.toggle_or(
+            ui,
+            cx,
+            "notifyDesktop",
+            "Show pop-ups (invites, join requests, decisions, signing requests, wallet events)",
+            true,
+        );
+        ui.add_enabled_ui(self.val("notifyDesktop") != false, |ui| {
+            self.toggle_or(
+                ui,
+                cx,
+                "notifyMissionBroadcasts",
+                "Mission broadcasts",
+                true,
+            );
+            self.toggle_or(ui, cx, "notifyChatGlobal", "Public chat messages", true);
+            self.toggle_or(ui, cx, "notifyChatGroups", "Group chat messages", true);
+            self.toggle(
+                ui,
+                cx,
+                "notifyWhenFocused",
+                "Chat messages also while I am looking at this window",
+            );
+        });
+        if self.val("notifyDesktop") == false {
+            muted(ui, "The first switch turns all of them off.");
+        }
+        if ghost(ui, "Show a test pop-up", true) {
+            cx.actions.push(Action::Notify {
+                title: "GoonCitizen".into(),
+                body: "Desktop notifications are working.".into(),
+            });
+        }
     }
 
     fn show_identity(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
@@ -437,6 +496,7 @@ impl Screen for SettingsSection {
             Kind::Identity => self.show_identity(ui, cx),
             Kind::Privacy => self.show_privacy(ui, cx),
             Kind::LinkedDevices => self.show_devices(ui, cx),
+            Kind::Notifications => self.show_notifications(ui, cx),
             Kind::FabricNetwork => self.show_fabric(ui, cx),
         }
         self.show_confirm(ui, cx);

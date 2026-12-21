@@ -345,3 +345,27 @@ fn log_rows_are_hidden_until_asked_for_and_only_leave_the_list() {
         has_label(h, "Removed from the list. Nothing changed in game.")
     });
 }
+
+#[test]
+fn page_says_who_opened_it_and_who_asks_to_join() {
+    let f = page_fake();
+    let mut m = mission(json!(null));
+    m["createdBy"] = json!(me());
+    m["createdAt"] = json!("2026-06-17T08:00:00.000Z");
+    f.on(&format!("GET {P}/missions/m-1"), 200, json!({ "data": m }));
+    f.on(
+        &format!("GET {P}/missions/m-1/applications"),
+        200,
+        json!({"data": [{"id": "a-1", "missionId": "m-1", "status": "pending",
+                         "applicantId": pk('b'), "message": "Can bring a medic"}]}),
+    );
+    let page = ContractPageFactory.open("/missions/m-1").unwrap();
+    let mut h = harness(Boxed(page), &f);
+    settle(&mut h, "the request", |h| {
+        h.query_by_label_contains("asks to join: Can bring a medic")
+            .is_some()
+    });
+    assert!(h
+        .query_by_label_contains("Created by you · Opened 2026-06-17 08:00")
+        .is_some());
+}

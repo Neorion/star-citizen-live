@@ -11,7 +11,6 @@ use gc_screen::{Action, Cx, Gates, PageFactory, Poller, Screen, ScreenClass};
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{panel, pill, tab_bar};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 const EVERY: Duration = Duration::from_secs(10);
@@ -164,9 +163,6 @@ pub struct BroadcastBanner {
     pending: Poller,
     writes: Writes<String>,
     error: Option<String>,
-    /// Broadcast ids already announced (or present at start).
-    seen: BTreeSet<String>,
-    bootstrapped: bool,
 }
 
 impl Default for BroadcastBanner {
@@ -181,38 +177,7 @@ impl BroadcastBanner {
             pending: Poller::new(p("/missionbroadcasts?pending=1"), EVERY),
             writes: Writes::default(),
             error: None,
-            seen: BTreeSet::new(),
-            bootstrapped: false,
         }
-    }
-
-    /// Desktop notifications for broadcasts that arrived since start.
-    fn announce(&mut self, v: &Value, actions: &mut Vec<Action>) {
-        let rows = arr(gc_screen::data(v));
-        let notify = v.get("notify") != Some(&Value::Bool(false));
-        for b in rows {
-            let id = s(b, "id").to_string();
-            if id.is_empty() || !self.seen.insert(id) {
-                continue;
-            }
-            if self.bootstrapped && notify {
-                let m = &b["mission"];
-                let title = if s(m, "title").is_empty() {
-                    "Untitled"
-                } else {
-                    s(m, "title")
-                };
-                actions.push(Action::Notify {
-                    title: "Mission broadcast".into(),
-                    body: format!("{}: {title}{}", who(b), reward(m)),
-                });
-            }
-        }
-        if self.seen.len() > 200 {
-            let keep: BTreeSet<String> = rows.iter().map(|b| s(b, "id").to_string()).collect();
-            self.seen = keep;
-        }
-        self.bootstrapped = true;
     }
 }
 
@@ -230,11 +195,9 @@ impl Screen for BroadcastBanner {
         !g.offline
     }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        if self.pending.tick(ui.ctx(), cx.remote, cx.now) {
-            if let Some(v) = self.pending.value().cloned() {
-                self.announce(&v, cx.actions);
-            }
-        }
+        // The desktop pop-ups come from gc-app's `alerts`, which also works
+        // while the window is hidden.
+        self.pending.tick(ui.ctx(), cx.remote, cx.now);
         for (_, r) in self.writes.drain() {
             match r {
                 Ok(_) => self.error = None,

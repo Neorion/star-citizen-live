@@ -83,3 +83,48 @@ fn the_bot_can_be_switched_on_when_configured() {
         !sent(&f, "PUT", "/settings/discordAnnounceKills").is_empty()
     });
 }
+
+#[test]
+fn account_link_members_and_missing_permissions() {
+    let f = fake(json!({"enable": true, "botConfigured": true, "botReady": true}));
+    f.on(
+        &format!("GET {P}/discord/guilds"),
+        200,
+        json!({"data": {"botReady": true, "appId": "123", "guilds": [{
+            "id": "9", "name": "Test server", "memberCount": 2,
+            "channels": [{"id": "5", "name": "general", "chatInsight": true, "canAnnounce": true,
+                          "bot": {"view": true, "send": false}}],
+            "members": [{"id": "1", "username": "testpilot", "displayName": "TestPilot"},
+                        {"id": "2", "username": "helper", "displayName": "Helper", "bot": true}]
+        }]}}),
+    );
+    f.on(
+        &format!("GET {P}/discord/link"),
+        200,
+        json!({"data": {"linked": null, "pending": null}}),
+    );
+    f.on(
+        &format!("POST {P}/discord/link"),
+        200,
+        json!({"data": {"code": "ABCD2345"}}),
+    );
+    let mut h = harness(DiscordSettings::new(), &f);
+    settle(&mut h, "the missing permission", |h| {
+        has_label(h, "The bot may not send messages.")
+    });
+    h.get_by_label("Fix on Discord…").click();
+    h.run_steps(2);
+    assert!(h.state().env.actions.iter().any(|a| matches!(
+        a, gc_screen::Action::OpenUrl(u) if u.starts_with("https://discord.com/oauth2/authorize?client_id=123")
+    )));
+    f.on(
+        &format!("GET {P}/discord/link"),
+        200,
+        json!({"data": {"linked": null, "pending": {"code": "ABCD2345"}}}),
+    );
+    h.get_by_label("Get a link code").click();
+    settle(&mut h, "the code", |h| has_label(h, "!link ABCD2345"));
+    assert!(!has_label(&h, "TestPilot"));
+    h.get_by_label("Members (2)").click();
+    settle(&mut h, "members", |h| has_label(h, "TestPilot"));
+}

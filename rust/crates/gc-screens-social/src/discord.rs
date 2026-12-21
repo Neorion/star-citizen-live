@@ -7,6 +7,7 @@
 //! Bot setup writes the token to the sidecar's own secrets file
 //! (`PUT /settings/discord/secrets`); it is never read back or shown.
 
+use crate::discord_people::{self, DiscordPeople};
 use crate::util::{self, arr, err_text, opt, p, s, Busy, Flash, Reopen};
 use egui::{RichText, Ui};
 use gc_screen::{Action, Cx, Gates, Poller, Screen, ScreenClass};
@@ -55,6 +56,7 @@ pub struct DiscordSettings {
     webhook: Zeroizing<String>,
     /// `None` until the saved id is known or typed over.
     app_id: Option<String>,
+    people: crate::discord_people::DiscordPeople,
 }
 
 impl Default for DiscordSettings {
@@ -94,6 +96,7 @@ impl DiscordSettings {
             token: Zeroizing::default(),
             webhook: Zeroizing::default(),
             app_id: None,
+            people: Default::default(),
         }
     }
 
@@ -290,6 +293,15 @@ impl Screen for DiscordSettings {
         if cat.get("botReady").and_then(Value::as_bool) == Some(false) {
             util::muted(ui, "The Discord bot is not connected. Add its token above.");
         }
+        let bot_ready = cat["botReady"] == true;
+        self.people.show_link(ui, cx, bot_ready);
+        let app_id = opt(&cat, "appId").unwrap_or("").to_string();
+        ui.horizontal(|ui| {
+            DiscordPeople::show_invite(ui, cx, &app_id, None, "Add the bot to a server…");
+            if !arr(&cat, "guilds").is_empty() {
+                self.people.show_search(ui);
+            }
+        });
         let dirs = self
             .settings_obj()
             .and_then(|st| st.get("discordChatDirections"))
@@ -311,6 +323,9 @@ impl Screen for DiscordSettings {
             panel(ui, opt(g, "name").unwrap_or("Server"), |ui| {
                 for ch in arr(g, "channels") {
                     if ch.get("chatInsight").and_then(Value::as_bool) != Some(true) {
+                        continue;
+                    }
+                    if !self.people.matches(s(ch, "name")) {
                         continue;
                     }
                     let cid = s(ch, "id").to_string();
@@ -348,8 +363,24 @@ impl Screen for DiscordSettings {
                                 self.put(cx, DiscordOp::Announce, "discordChannel", json!(cid));
                             }
                         });
+                        let missing = discord_people::missing(ch);
+                        if !missing.is_empty() {
+                            ui.label(
+                                RichText::new(format!("The bot may not {}.", missing.join(", ")))
+                                    .small()
+                                    .color(theme::WARNING),
+                            );
+                            DiscordPeople::show_invite(
+                                ui,
+                                cx,
+                                &app_id,
+                                opt(g, "id"),
+                                "Fix on Discord…",
+                            );
+                        }
                     });
                 }
+                self.people.show_members(ui, g);
             });
             ui.add_space(6.0);
         }

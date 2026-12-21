@@ -157,6 +157,9 @@ pub struct AppSettings {
     pub notifications: bool,
     /// Launch at Windows sign-in. Off by default on purpose (boot lag).
     pub start_with_windows: bool,
+    /// Open `fabric:` links with this app ([`crate::links`]). Off by
+    /// default: the Electron app claims them too.
+    pub fabric_links: bool,
     /// Start the Fabric sidecar when Node and the app files are found.
     pub sidecar: bool,
     /// Local web server port (the Electron app uses 3041 too; we fall back).
@@ -190,6 +193,7 @@ impl Default for AppSettings {
             overlay: OverlaySettings::default(),
             notifications: true,
             start_with_windows: false,
+            fabric_links: false,
             sidecar: true,
             server_port: gc_server::DEFAULT_PORT,
             updates: UpdateSettings::default(),

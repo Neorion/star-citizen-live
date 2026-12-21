@@ -49,6 +49,15 @@ fn main() -> eframe::Result {
     }
     let data_dir = settings::data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
+    // Kept until the end of `main`: "the app runs on this data folder".
+    let _running = gc_app::links::claim(&data_dir);
+    if let Some(link) = gc_app::links::from_args(&args) {
+        // Read by the running app, or by this one once it is up.
+        let left = gc_app::links::leave(&data_dir, &link);
+        if left.is_ok() && matches!(_running, Ok(None)) {
+            return Ok(());
+        }
+    }
     let app_settings = AppSettings::load(&data_dir);
     let prefs = Prefs::from_map(settings::load_prefs(&data_dir));
     let slot: Arc<Mutex<Option<Runtime>>> = Arc::new(Mutex::new(None));

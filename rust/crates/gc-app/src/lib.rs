@@ -11,7 +11,9 @@
 //!
 //! Spec: `rust/docs/port-specs/screens.md` section 1.
 
+pub mod alerts;
 pub mod autolock;
+pub mod links;
 pub mod overlay_view;
 pub mod perf;
 pub mod runtime;
@@ -76,7 +78,10 @@ pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers, ServerFeeds
 pub fn restart_command() -> std::io::Result<std::process::Command> {
     let exe = std::env::current_exe()?;
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(std::env::args_os().skip(1));
+    cmd.args(std::env::args_os().skip(1).filter(|a| {
+        // A link was already opened.
+        a.to_str().and_then(links::valid).is_none()
+    }));
     Ok(cmd)
 }
 

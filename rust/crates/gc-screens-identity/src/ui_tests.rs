@@ -623,7 +623,7 @@ fn notifications_page_actions_post_the_right_routes() {
 }
 
 #[test]
-fn broadcast_banner_ignore_posts_and_new_offers_notify() {
+fn broadcast_banner_ignore_posts_and_shows_the_next_offer() {
     let fake = FakeTransport::new();
     let list = format!("GET {P}/missionbroadcasts?pending=1");
     fake.on(
@@ -639,13 +639,6 @@ fn broadcast_banner_ignore_posts_and_new_offers_notify() {
     );
     let mut h = harness(BroadcastBanner::new(), &fake, signed_in());
     wait_label(&mut h, "Ignore");
-    // Offers present at start do not raise desktop notifications.
-    assert!(!h
-        .state()
-        .env
-        .actions
-        .iter()
-        .any(|a| matches!(a, Action::Notify { .. })));
     fake.on(
         &list,
         200,
@@ -657,12 +650,39 @@ fn broadcast_banner_ignore_posts_and_new_offers_notify() {
     settle(&mut h, "ignore", |_| {
         has_request(&fake, "POST", &ignore).is_some()
     });
-    settle(&mut h, "notify for the new offer", |st| {
-        st.env
-            .actions
-            .iter()
-            .any(|a| matches!(a, Action::Notify { body, .. } if body.contains("Cargo haul")))
+    wait_label(&mut h, "Cargo haul");
+    // Pop-ups come from gc-app, also while the window is hidden.
+    assert!(!h
+        .state()
+        .env
+        .actions
+        .iter()
+        .any(|a| matches!(a, Action::Notify { .. })));
+}
+
+#[test]
+fn notification_switches_default_on_and_save() {
+    let fake = settings_fake();
+    fake.on(
+        "PUT /settings/notifyChatGroups",
+        200,
+        json!({ "success": true }),
+    );
+    let mut h = harness(
+        SettingsSection::new(Kind::Notifications),
+        &fake,
+        signed_in(),
+    );
+    wait_label(&mut h, "Group chat messages");
+    settle(&mut h, "settings", |st| st.screen.is_editable());
+    click(&mut h, "Group chat messages");
+    settle(&mut h, "the switch", |_| {
+        has_request(&fake, "PUT", "/settings/notifyChatGroups").is_some()
     });
+    assert_eq!(
+        has_request(&fake, "PUT", "/settings/notifyChatGroups"),
+        Some(Some(json!({ "value": false })))
+    );
 }
 
 // ------------------------------------------------------------ settings
@@ -784,7 +804,7 @@ fn registry_has_everything() {
         advanced: true,
         ..signed_in()
     }));
-    assert_eq!(r.settings.len(), 4);
+    assert_eq!(r.settings.len(), 5);
     assert!(r.pages.iter().any(|p| p.prefix() == "/account/"));
     assert!(r.pages.iter().any(|p| p.open("/notifications").is_some()));
     assert!(r.chrome.iter().any(|(s, _)| *s == gc_screen::Slot::Gate));

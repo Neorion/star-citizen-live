@@ -68,6 +68,10 @@ pub enum AppEvent {
         paths: Vec<String>,
     },
     Toast(Toast),
+    /// A pop-up was clicked: show the window at this route.
+    Open(String),
+    /// The player opened a `fabric:` link ([`crate::links`]).
+    Link(String),
     /// The updater's state changed.
     Update(gc_update::Status),
     /// The update was verified again and the installer is armed: the
@@ -104,6 +108,8 @@ pub enum HostCmd {
         title: String,
         body: String,
     },
+    /// The player is (not) looking at the window: chat then stays quiet.
+    Focused(bool),
     SavePrefs(BTreeMap<String, Value>),
     /// Save and apply (snapshot schedule, launch at sign-in).
     SaveSettings(Box<AppSettings>),
@@ -141,6 +147,7 @@ impl HostCmd {
             HostCmd::SetOffline(_) => "set-offline",
             HostCmd::Snapshot => "snapshot",
             HostCmd::Notify { .. } => "notify",
+            HostCmd::Focused(_) => "focused",
             HostCmd::SavePrefs(_) => "save-prefs",
             HostCmd::SaveSettings(_) => "save-settings",
             HostCmd::CorpusImport { .. } => "corpus-import",
@@ -340,6 +347,12 @@ pub struct Shell {
     tray: Option<Receiver<TrayCmd>>,
     /// Hidden to the tray: no screens draw until it shows again.
     hidden: bool,
+    /// Bring the window up on the next pass (a pop-up or link was opened).
+    raise: bool,
+    /// What the host was last told.
+    focused: bool,
+    /// A `fabric:` link waiting for the player to say what it is.
+    link: Option<String>,
     /// The window is closing for real (tray Quit, a quitting close, an
     /// update install): a close request is no longer turned into a hide.
     quitting: bool,
@@ -440,6 +453,9 @@ impl Shell {
             update_feed_edit,
             tray: None,
             hidden: false,
+            raise: false,
+            focused: false,
+            link: None,
             quitting: false,
             log_path_in_use,
             restart: Arc::new(AtomicBool::new(false)),
@@ -531,6 +547,14 @@ impl Shell {
         }
         if self.hidden {
             self.drain_events();
+        }
+        if std::mem::take(&mut self.raise) {
+            self.show_window(ctx);
+        }
+        let focused = !self.hidden && ctx.input(|i| i.viewport().focused == Some(true));
+        if focused != self.focused {
+            self.focused = focused;
+            let _ = self.host.send(HostCmd::Focused(focused));
         }
         if self.quitting && self.overlay_interactive {
             // Quitting in edit mode keeps where the overlay was moved.
@@ -872,6 +896,15 @@ impl Shell {
                 }
             }
             AppEvent::Toast(t) => self.push_toast(t),
+            AppEvent::Open(route) => {
+                self.raise = true;
+                self.settings_open = false;
+                self.navigate(&route);
+            }
+            AppEvent::Link(l) => {
+                self.raise = true;
+                self.link = Some(l);
+            }
             AppEvent::Update(st) => {
                 if let gc_update::Status::Ready { version } = &st {
                     if self.update_ready.as_deref() != Some(version.as_str()) {
@@ -1274,6 +1307,7 @@ impl Shell {
             self.voice_panel(ui);
             self.content(ui, now);
             self.settings_modal(&ctx, now);
+            self.link_modal(&ctx);
         }
         self.toasts.show(&ctx);
         self.handle_overlay(&ctx);
@@ -1283,6 +1317,54 @@ impl Shell {
             let _ = self
                 .host
                 .send(HostCmd::SavePrefs(self.st.prefs.map().clone()));
+        }
+    }
+
+    /// Ask what an opened `fabric:` link is; the chosen page gets it as if
+    /// it had been pasted there.
+    fn link_modal(&mut self, ctx: &egui::Context) {
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let ready = self.gates().allows(gc_screen::ScreenClass::Fabric);
+        let mut to = None;
+        egui::Modal::new(egui::Id::unique("gc-fabric-link")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.heading("Fabric link");
+            ui.label("You opened a fabric: link. What is it?");
+            ui.label(
+                RichText::new("Nothing is sent or joined until you confirm on the next page.")
+                    .small()
+                    .color(theme::DIM),
+            );
+            let short: String = link.chars().take(48).collect();
+            ui.label(RichText::new(format!("{short}…")).monospace().small());
+            if !ready {
+                ui.label(
+                    RichText::new("Unlock your identity and turn Offline Mode off to use it.")
+                        .color(theme::WARNING),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(ready, |ui| {
+                    if ui.button("Group or contract share").clicked() {
+                        to = Some("groups");
+                    }
+                    if ui.button("Linked signer invitation").clicked() {
+                        to = Some("/account/signers");
+                    }
+                });
+                if ui.button("Discard").clicked() {
+                    to = Some("");
+                }
+            });
+        });
+        let Some(route) = to else { return };
+        self.link = None;
+        if !route.is_empty() {
+            self.settings_open = false;
+            self.navigate(route);
+            self.broadcast_shell(&ShellEvent::FabricLink(link));
         }
     }
 
@@ -1839,6 +1921,22 @@ impl Shell {
                 .small()
                 .color(theme::DIM),
         );
+        if cfg!(windows) {
+            changed |= ui
+                .checkbox(
+                    &mut self.settings.fabric_links,
+                    "Open fabric: links with this app",
+                )
+                .changed();
+            ui.label(
+                RichText::new(
+                    "Invites clicked in a browser or in Discord open here. The original \
+                     GoonCitizen app takes these links back each time it starts.",
+                )
+                .small()
+                .color(theme::DIM),
+            );
+        }
         if self.tray.is_some() {
             changed |= ui
                 .checkbox(

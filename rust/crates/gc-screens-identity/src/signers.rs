@@ -122,6 +122,11 @@ impl LinkedSigners {
         }
     }
 
+    /// Fill in an invitation the player opened as a link; Accept stays theirs.
+    pub fn prefill(&mut self, invitation: &str) {
+        self.invitation = invitation.to_string();
+    }
+
     /// A write is waiting for its answer.
     pub fn is_busy(&self) -> bool {
         self.writes.busy()

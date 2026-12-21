@@ -397,6 +397,38 @@ impl Engine {
                 .small()
                 .color(theme::FAINT),
         );
+        // The contract's own page also says who opened it, when, and who asks
+        // to join (JS `MissionPage` "Details" and "Pending applications").
+        if !link {
+            let mut facts = Vec::new();
+            match created_by {
+                Some(_) if is_creator => facts.push("Created by you".to_string()),
+                Some(k) => facts.push(format!("Created by {}", util::short_key(k))),
+                None => {}
+            }
+            if let Some(t) = opt(m, "createdAt") {
+                let t: String = t.chars().take(16).collect();
+                facts.push(format!("Opened {}", t.replace('T', " ")));
+            }
+            if let Some(g) = opt(m, "groupId") {
+                let name = c
+                    .groups
+                    .iter()
+                    .find(|x| s(x, "id") == g)
+                    .and_then(|x| opt(x, "name"));
+                facts.push(format!("Group {}", name.unwrap_or(g)));
+            }
+            if !facts.is_empty() {
+                util::muted(ui, facts.join(" · "));
+            }
+            for a in &apps {
+                let who = util::short_key(s(a, "applicantId"));
+                ui.label(match opt(a, "message") {
+                    Some(t) => format!("{who} asks to join: {t}"),
+                    None => format!("{who} asks to join"),
+                });
+            }
+        }
 
         // Actions.
         ui.add_enabled_ui(!busy, |ui| {

@@ -15,7 +15,9 @@
 //! Shutdown order: updater, snapshotter, overlay, server, sidecar, core.
 //! An update the user chose to install is started by `main` after that.
 
+use crate::alerts::{self, Alerts};
 use crate::autolock::{self, AutoLockTimer};
+use crate::links;
 use crate::overlay_view::SharedOverlay;
 use crate::settings::{AppSettings, Writer};
 use crate::shell::{AppEvent, HostCmd, SidecarPhase};
@@ -215,6 +217,14 @@ struct Inner {
     offline: AtomicBool,
     /// One [`sync_offline`] at a time, so the last switch wins.
     offline_sync: Mutex<()>,
+    /// The unlocked public key, for the pop-ups ([`watch_loop`]).
+    me: Mutex<Option<String>>,
+    /// Settings > General > "Desktop notifications".
+    popups: AtomicBool,
+    /// The player is looking at the window.
+    focused: AtomicBool,
+    /// Last applied "open fabric: links" value.
+    fabric_links: Mutex<bool>,
     /// A sidecar is starting or running (an unlock can wait for it).
     sidecar_expected: AtomicBool,
     events: Sender<AppEvent>,
@@ -237,6 +247,11 @@ struct Inner {
 
 impl Inner {
     fn send(&self, ev: AppEvent) {
+        match &ev {
+            AppEvent::Unlocked { pubkey, .. } => *lock(&self.me) = Some(pubkey.clone()),
+            AppEvent::Locked => *lock(&self.me) = None,
+            _ => {}
+        }
         // Every unlock and lock the window hears of goes through here, so
         // the auto-lock countdown follows the same state.
         if let Some(a) = self.autolock.get() {
@@ -404,6 +419,10 @@ impl Runtime {
                     == Some(&Value::Bool(true)),
             ),
             offline_sync: Mutex::new(()),
+            me: Mutex::new(None),
+            popups: AtomicBool::new(cfg.settings.notifications),
+            focused: AtomicBool::new(false),
+            fabric_links: Mutex::new(cfg.settings.fabric_links),
             sidecar_expected: AtomicBool::new(sidecar_cfg.is_some()),
             events: ev_tx,
             waker,
@@ -431,6 +450,9 @@ impl Runtime {
             // If the app exits first the sidecar sees stdin close and stops.
             spawn("gc-app-sidecar", move || sidecar_loop(&i, c, stop_rx))?;
         }
+        let i = Arc::clone(&inner);
+        // Not joined: it notices shutdown within a second on its own.
+        spawn("gc-app-watch", move || watch_loop(&i))?;
         let i = Arc::clone(&inner);
         let l = Arc::clone(&local);
         let host_thread = spawn("gc-app-host", move || host_loop(&i, &l, host_rx))?;
@@ -799,6 +821,62 @@ fn unlock_now(inner: &Arc<Inner>, key: IdentityKey, nickname: Option<String>) {
     }
 }
 
+/// Pop-ups for what other players send, and `fabric:` links left by a second
+/// copy of the app. A thread of its own so both work while the window is
+/// hidden to the tray, when no screen polls.
+fn watch_loop(inner: &Arc<Inner>) {
+    let mut state = (String::new(), Alerts::default());
+    let mut next = Instant::now();
+    while !inner.stopping() {
+        for l in links::take(&inner.data_dir) {
+            inner.send(AppEvent::Link(l));
+        }
+        if Instant::now() >= next {
+            next = Instant::now() + alerts::EVERY;
+            look_for_alerts(inner, &mut state);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// One look; the state belongs to the identity it was made for.
+fn look_for_alerts(inner: &Arc<Inner>, state: &mut (String, Alerts)) {
+    if inner.offline.load(Ordering::Acquire) || !inner.popups.load(Ordering::Acquire) {
+        // What arrives meanwhile is not announced later.
+        state.1 = Alerts::default();
+        return;
+    }
+    let (Some(me), Some(sc)) = (lock(&inner.me).clone(), inner.sidecar()) else {
+        return;
+    };
+    if state.0 != me {
+        *state = (me.clone(), Alerts::default());
+    }
+    let client = sc.client();
+    drop(sc);
+    let get = |path: &str| match client.raw("GET", path, None) {
+        Ok((200, b)) => serde_json::from_slice::<Value>(&b).ok(),
+        _ => None,
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0);
+    let focused = inner.focused.load(Ordering::Acquire);
+    for a in state.1.look(&get, &me, focused, now_ms) {
+        // Locked or switched off while asking.
+        if inner.stopping() || lock(&inner.me).as_deref() != Some(me.as_str()) {
+            return;
+        }
+        let i = Arc::clone(inner);
+        let _ = spawn("gc-app-notify", move || {
+            if notify(&a.title, &a.body) {
+                i.send(AppEvent::Open(a.route));
+            }
+        });
+    }
+}
+
 fn host_loop(inner: &Arc<Inner>, local: &Arc<dyn LocalApi>, rx: Receiver<HostCmd>) {
     while let Ok(cmd) = rx.recv() {
         let saving = matches!(cmd, HostCmd::SavePrefs(_) | HostCmd::SaveSettings(_));
@@ -824,6 +902,14 @@ fn host_loop(inner: &Arc<Inner>, local: &Arc<dyn LocalApi>, rx: Receiver<HostCmd
                     }
                 }
                 apply_snapshots(inner, &s);
+                inner.popups.store(s.notifications, Ordering::Release);
+                {
+                    let mut f = lock(&inner.fabric_links);
+                    if *f != s.fabric_links {
+                        *f = s.fabric_links;
+                        links::set_handler(s.fabric_links);
+                    }
+                }
                 inner.overlay.lock().opacity = s.overlay.opacity;
                 let mut sw = lock(&inner.start_with_windows);
                 if *sw != s.start_with_windows {
@@ -900,8 +986,11 @@ fn host_loop(inner: &Arc<Inner>, local: &Arc<dyn LocalApi>, rx: Receiver<HostCmd
             }
             HostCmd::Snapshot => snapshot_now(inner),
             HostCmd::Notify { title, body } => {
-                let _ = spawn("gc-app-notify", move || notify(&title, &body));
+                let _ = spawn("gc-app-notify", move || {
+                    notify(&title, &body);
+                });
             }
+            HostCmd::Focused(on) => inner.focused.store(on, Ordering::Release),
             HostCmd::CorpusImport { dirs, files } => {
                 corpus(inner, local, true, dirs, files);
             }
@@ -1137,17 +1226,42 @@ fn pick(kind: PickKind) -> Vec<String> {
 }
 
 /// Desktop notification; failures (no notification service) are ignored.
-#[cfg(any(windows, target_os = "macos"))]
-fn notify(title: &str, body: &str) {
+/// On Windows it waits until the pop-up is gone and says whether it was
+/// clicked (one opened later from the notification centre is not noticed).
+#[cfg(windows)]
+fn notify(title: &str, body: &str) -> bool {
+    use notify_rust::NotificationResponse;
+    let mut clicked = false;
+    if let Ok(h) = notify_rust::Notification::new()
+        .appname("GoonCitizen")
+        .summary(title)
+        .body(body)
+        .show()
+    {
+        let _ = h.wait_for_response(|r: &NotificationResponse| {
+            clicked = matches!(
+                r,
+                NotificationResponse::Default | NotificationResponse::Action(_)
+            );
+        });
+    }
+    clicked
+}
+
+#[cfg(target_os = "macos")]
+fn notify(title: &str, body: &str) -> bool {
     let _ = notify_rust::Notification::new()
         .appname("GoonCitizen")
         .summary(title)
         .body(body)
         .show();
+    false
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn notify(_title: &str, _body: &str) {}
+fn notify(_title: &str, _body: &str) -> bool {
+    false
+}
 
 /// Add or remove the per-user Run entry. Windows only; elsewhere a no-op.
 #[cfg(windows)]

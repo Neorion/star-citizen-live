@@ -12,6 +12,7 @@
 pub mod chat;
 pub mod contracts;
 pub mod discord;
+mod discord_people;
 pub mod dock;
 pub mod group_detail;
 pub mod group_wallet;
