@@ -13,6 +13,10 @@ gc-screen = { path = "../gc-screen" }
 # The group withdrawal panel (`GroupBitcoinPanel.js`), shared with the
 # group page, for the Wallet tab's group rows.
 gc-screens-social = { path = "../gc-screens-social" }
+# Profile links from Peers, and the ship and location pickers for the
+# presence panel.
+gc-screens-fleets = { path = "../gc-screens-fleets" }
+gc-screens-places = { path = "../gc-screens-places" }
 gc-ui-kit = { path = "../gc-ui-kit" }
 egui = "0.38"
 serde.workspace = true

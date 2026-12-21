@@ -90,6 +90,26 @@ pub struct Blob {
         skip_serializing_if = "Option::is_none"
     )]
     pub wallet: Option<WalletXpubs>,
+    /// Account and network pairs this identity was used with (public), so
+    /// the user finds the way back after a switch. Absent until the first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<AccountRef>,
+}
+
+/// One identity under the master key: public facts only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountRef {
+    #[serde(default)]
+    pub account: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    pub pubkey: String,
+    #[serde(
+        rename = "walletXpubs",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub wallet: Option<WalletXpubs>,
 }
 
 /// Public wallet keys of one account (`m/84'` SegWit and `m/44'` standard).
@@ -277,6 +297,7 @@ pub fn seal(
         network: public.network.clone(),
         account: public.account,
         wallet: public.wallet.clone(),
+        accounts: Vec::new(),
     })
 }
 

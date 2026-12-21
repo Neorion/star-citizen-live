@@ -1,5 +1,7 @@
-//! Network ▸ Peers and Network ▸ Messages (port of `Peers.js` and
-//! `FabricMessages.js`).
+//! Network ▸ Peers (port of `Peers.js`) with the list of network hubs.
+//!
+//! The hub list (`GET P/network/observe`) makes the sidecar ask the public
+//! hubs over the web, so it is only fetched while this page is on screen.
 //!
 //! Peer edits follow the relay's actual routes: `POST /peers` adds,
 //! `POST /peers/:id {enabled|label|shareLogs}` patches (the relay takes POST
@@ -10,6 +12,7 @@ use crate::common::{
     self, arr, enc, err_text, field, ghost, muted, p, primary, put_setting, s, secondary, warn,
     Writes,
 };
+use crate::messages::plain;
 use egui::{RichText, Ui};
 use gc_screen::{Action, Cx, Gates, Poller, Screen, ScreenClass};
 use gc_ui_kit::theme;
@@ -18,17 +21,19 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 const PEERS_EVERY: Duration = Duration::from_secs(5);
-const MESSAGES_EVERY: Duration = Duration::from_secs(2);
+const HUBS_EVERY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq)]
 enum W {
     Peers,
+    Add,
     Setting,
 }
 
 pub struct PeersView {
     peers: Poller,
     settings: Poller,
+    hubs: Poller,
     writes: Writes<W>,
     error: Option<String>,
     new_addr: String,
@@ -50,6 +55,7 @@ impl PeersView {
         PeersView {
             peers: Poller::new("/peers", PEERS_EVERY),
             settings: Poller::new("/settings", PEERS_EVERY),
+            hubs: Poller::new(p("/network/observe"), HUBS_EVERY),
             writes: Writes::default(),
             error: None,
             new_addr: String::new(),
@@ -68,6 +74,59 @@ impl PeersView {
     fn patch(&mut self, cx: &mut Cx<'_>, id: &str, body: Value) {
         let pd = cx.remote.post(&format!("/peers/{}", enc(id)), &body);
         self.writes.push(pd, W::Peers);
+    }
+
+    fn hub_list(&self, ui: &mut Ui) {
+        panel(ui, "Network hubs", |ui| {
+            muted(
+                ui,
+                "Public servers that connect players. While this page is open the app asks each one for its status over the web.",
+            );
+            if let Some(e) = self.hubs.error() {
+                common::error(ui, &format!("Hub status is not available: {}", err_text(e)));
+                return;
+            }
+            let Some(d) = self.hubs.value().map(gc_screen::data) else {
+                muted(ui, "Asking the hubs…");
+                return;
+            };
+            let rows = arr(&d["hubs"]);
+            if rows.is_empty() {
+                muted(ui, "No hub status yet.");
+                return;
+            }
+            // Names and errors come from the hubs: plain text only.
+            let text = |v: &Value, k: &str| plain(s(v, k), 120).replace('\n', " ");
+            for h in rows {
+                ui.horizontal_wrapped(|ui| {
+                    let origin = text(h, "origin");
+                    let host = origin.split("://").last().unwrap_or("").to_string();
+                    ui.label(RichText::new(host).strong());
+                    if h["ok"] == true {
+                        pill(ui, "reachable", theme::SUCCESS);
+                    } else {
+                        pill(ui, "unreachable", theme::HOSTILE);
+                        muted(ui, &text(h, "error"));
+                    }
+                    if let Some(n) = h["p2pConnections"].as_u64() {
+                        muted(
+                            ui,
+                            &match h["p2pMaxPeers"].as_u64() {
+                                Some(max) => format!("{n} of {max} peers"),
+                                None => format!("{n} peers"),
+                            },
+                        );
+                    }
+                    if let Some(n) = h["webrtcRegistered"].as_u64() {
+                        muted(ui, &format!("{n} browser peers"));
+                    }
+                    let alias = text(h, "hubAlias");
+                    if !alias.is_empty() {
+                        muted(ui, &alias);
+                    }
+                });
+            }
+        });
     }
 
     fn setting(&mut self, cx: &mut Cx<'_>, name: &str, v: Value) {
@@ -92,6 +151,7 @@ impl Screen for PeersView {
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         self.peers.tick(ui.ctx(), cx.remote, cx.now);
         self.settings.tick(ui.ctx(), cx.remote, cx.now);
+        self.hubs.tick(ui.ctx(), cx.remote, cx.now);
         for (tag, r) in self.writes.drain() {
             match r {
                 Ok(_) => {
@@ -99,6 +159,11 @@ impl Screen for PeersView {
                     if tag == W::Setting {
                         cx.actions.push(Action::SettingsChanged);
                         self.settings.refresh();
+                    }
+                    if tag == W::Add {
+                        self.new_addr.clear();
+                        self.new_label.clear();
+                        self.new_share = false;
                     }
                     self.peers.refresh();
                 }
@@ -193,6 +258,22 @@ impl Screen for PeersView {
                         let name = if s(pr, "label").is_empty() { s(pr, "address") } else { s(pr, "label") };
                         ui.label(RichText::new(name).strong());
                         common::mono(ui, s(pr, "address"));
+                        let (state, color) = match s(pr, "status") {
+                            "connected" => ("connected", theme::SUCCESS),
+                            "disabled" => ("disabled", theme::MUTED),
+                            _ if pr["connected"] == true => ("connected", theme::SUCCESS),
+                            _ if pr["enabled"] == false => ("disabled", theme::MUTED),
+                            _ => ("offline", theme::NEUTRAL),
+                        };
+                        pill(ui, state, color);
+                        if pr["primary"] == true {
+                            pill(ui, "hub", theme::FRIENDLY)
+                                .on_hover_text("One of the network's own hubs");
+                        }
+                        if pr["discovered"] == true {
+                            pill(ui, "discovered", theme::MUTED)
+                                .on_hover_text("Found through the network, not added by you");
+                        }
                         if !s(pr, "lastError").is_empty() {
                             pill(ui, "error", theme::HOSTILE).on_hover_text(s(pr, "lastError"));
                         } else if !s(pr, "lastSeen").is_empty() {
@@ -205,6 +286,11 @@ impl Screen for PeersView {
                         let mut sh = pr["shareLogs"] == true;
                         if ui.add_enabled(!busy, egui::Checkbox::new(&mut sh, format!("Share logs {name}"))).changed() {
                             self.patch(cx, &id, json!({ "shareLogs": sh }));
+                        }
+                        let pk = s(pr, "pubkey");
+                        if !pk.is_empty() && ghost(ui, &format!("Profile {name}"), true) {
+                            cx.actions
+                                .push(Action::Navigate(gc_screens_fleets::profile_route(pk)));
                         }
                         if ghost(ui, &format!("Remove {name}"), !busy) {
                             let pd = cx.remote.delete(&format!("/peers/{}", enc(&id)));
@@ -225,167 +311,14 @@ impl Screen for PeersView {
                         "shareLogs": self.new_share,
                     });
                     let pd = cx.remote.post("/peers", &body);
-                    self.writes.push(pd, W::Peers);
-                    self.new_addr.clear();
-                    self.new_label.clear();
-                    self.new_share = false;
+                    self.writes.push(pd, W::Add);
                 }
             });
             if let Some(e) = &self.error {
                 common::error(ui, e);
             }
+            ui.add_space(8.0);
+            self.hub_list(ui);
         });
-    }
-}
-
-/// Network ▸ Messages: the AMP message log (advanced mode).
-pub struct MessagesView {
-    poll: Poller,
-    dir: &'static str,
-    query: String,
-    paused: bool,
-    writes: Writes<()>,
-    error: Option<String>,
-    confirm_clear: bool,
-}
-
-impl Default for MessagesView {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl MessagesView {
-    pub fn new() -> Self {
-        MessagesView {
-            poll: Poller::new(p("/fabric/messages?limit=200"), MESSAGES_EVERY),
-            dir: "",
-            query: String::new(),
-            paused: false,
-            writes: Writes::default(),
-            error: None,
-            confirm_clear: false,
-        }
-    }
-
-    fn path(&self) -> String {
-        let mut q = String::from("limit=200");
-        if !self.dir.is_empty() {
-            q.push_str(&format!("&dir={}", self.dir));
-        }
-        if !self.query.trim().is_empty() {
-            q.push_str(&format!("&q={}", enc(self.query.trim())));
-        }
-        p(&format!("/fabric/messages?{q}"))
-    }
-}
-
-impl Screen for MessagesView {
-    fn id(&self) -> &str {
-        "network/messages"
-    }
-    fn title(&self) -> &str {
-        "Messages"
-    }
-    fn class(&self) -> ScreenClass {
-        ScreenClass::Fabric
-    }
-    fn visible(&self, g: &Gates) -> bool {
-        g.advanced && !g.offline
-    }
-    fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
-        let path = self.path();
-        self.poll.set_path(path);
-        self.poll.tick(ui.ctx(), cx.remote, cx.now);
-        for (_, r) in self.writes.drain() {
-            match r {
-                Ok(_) => {
-                    self.error = None;
-                    self.poll.refresh();
-                }
-                Err(e) => self.error = Some(err_text(&e)),
-            }
-        }
-        ui.horizontal(|ui| {
-            for (d, l) in [("", "All"), ("in", "In"), ("out", "Out")] {
-                if ui.selectable_label(self.dir == d, l).clicked() {
-                    self.dir = d;
-                }
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("Filter")
-                    .desired_width(160.0),
-            );
-            let busy = self.writes.busy();
-            if ghost(ui, if self.paused { "Resume" } else { "Pause" }, !busy) {
-                self.paused = !self.paused;
-                let route = if self.paused { "pause" } else { "resume" };
-                let pd = cx
-                    .remote
-                    .post(&p(&format!("/fabric/messages/{route}")), &json!({}));
-                self.writes.push(pd, ());
-            }
-            if ghost(ui, "Clear", !busy) {
-                self.confirm_clear = true;
-            }
-        });
-        if self.confirm_clear {
-            ui.horizontal(|ui| {
-                warn(ui, "Clear the in-memory Fabric message log?");
-                if primary(ui, "Clear log", true) {
-                    let pd = cx.remote.post(&p("/fabric/messages/clear"), &json!({}));
-                    self.writes.push(pd, ());
-                    self.confirm_clear = false;
-                }
-                if ghost(ui, "Keep", true) {
-                    self.confirm_clear = false;
-                }
-            });
-        }
-        if let Some(e) = self
-            .error
-            .clone()
-            .or_else(|| self.poll.error().map(err_text))
-        {
-            common::error(ui, &e);
-        }
-        let rows: Vec<Value> = self
-            .poll
-            .value()
-            .map(|v| arr(gc_screen::data(v)).to_vec())
-            .unwrap_or_default();
-        egui::ScrollArea::vertical()
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                if rows.is_empty() {
-                    muted(ui, "No Fabric messages yet.");
-                }
-                for m in &rows {
-                    ui.horizontal(|ui| {
-                        muted(ui, s(m, "ts"));
-                        let dir = s(m, "direction");
-                        pill(
-                            ui,
-                            if dir.is_empty() { "?" } else { dir },
-                            if dir == "in" {
-                                theme::FRIENDLY
-                            } else {
-                                theme::ACCENT
-                            },
-                        );
-                        let t = if s(m, "appType").is_empty() {
-                            s(m, "type")
-                        } else {
-                            s(m, "appType")
-                        };
-                        ui.label(RichText::new(t).monospace());
-                        muted(ui, &common::short_key(s(m, "peer")));
-                        if let Some(b) = m["bodyBytes"].as_u64() {
-                            muted(ui, &format!("{b} B"));
-                        }
-                    });
-                }
-            });
     }
 }

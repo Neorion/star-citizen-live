@@ -10,7 +10,8 @@ use crate::common::{
     Task, Writes,
 };
 use crate::keyfile::{KeyError, Secret};
-use crate::keys::{Keys, Unlocked};
+use crate::keys::{same_account, Keys, Summary, Unlocked, ACCOUNT_MAX, DEFAULT_NETWORK, NETWORKS};
+use crate::presence::PresencePanel;
 use crate::signers::LinkedSigners;
 use egui::{RichText, Ui};
 use gc_screen::{
@@ -42,6 +43,8 @@ pub struct IdentityChip {
     keys: Arc<Keys>,
     presence: Poller,
     open: bool,
+    /// The shell reported a lock or unlock since the last frame.
+    changed: bool,
 }
 
 impl IdentityChip {
@@ -50,6 +53,7 @@ impl IdentityChip {
             keys,
             presence: Poller::new(p("/presence"), PRESENCE_EVERY),
             open: false,
+            changed: false,
         }
     }
 }
@@ -61,7 +65,20 @@ impl Screen for IdentityChip {
     fn title(&self) -> &str {
         "Identity"
     }
+    fn on_shell(&mut self, ev: &ShellEvent) {
+        self.changed |= matches!(ev, ShellEvent::IdentityChanged);
+    }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        if std::mem::take(&mut self.changed) {
+            // Always on screen, so an account switch is saved even when the
+            // Keys page was left meanwhile.
+            let pk = cx.gates.identity.as_ref().map(|i| i.pubkey.as_str());
+            if let Err(e) = self.keys.confirm_switch(pk) {
+                cx.actions.push(gc_screen::Toast::error(format!(
+                    "The account is in use now, but could not be saved for the next start: {e}"
+                )));
+            }
+        }
         let signed = cx.gates.identity.clone();
         if signed.is_some() && fabric_ok(cx.gates) {
             self.presence.tick(ui.ctx(), cx.remote, cx.now);
@@ -383,6 +400,7 @@ enum KeyJob {
     Reveal(Task<Result<Secret, KeyError>>),
     Export(Task<Result<PathBuf, KeyError>>),
     Import(Task<Unlocked>),
+    Switch(Task<Unlocked>, u32, String),
     Forget(Task<Result<bool, KeyError>>),
 }
 
@@ -390,7 +408,6 @@ enum KeyJob {
 enum W {
     Nickname,
     Profile,
-    Presence,
     Sync,
 }
 
@@ -402,6 +419,9 @@ pub struct AccountPage {
     note: Option<String>,
     // keys
     pw: Zeroizing<String>,
+    switch_pw: Zeroizing<String>,
+    /// Account number and network typed for a switch; `None`: the current.
+    switch_to: Option<(String, String)>,
     revealed: Option<Secret>,
     show_words: bool,
     show_xprv: bool,
@@ -412,7 +432,7 @@ pub struct AccountPage {
     forget_text: String,
     // privacy
     settings: Poller,
-    presence: Poller,
+    presence: PresencePanel,
     claim: Poller,
     verify: Option<gc_screen::Pending>,
     verified: Option<bool>,
@@ -420,7 +440,6 @@ pub struct AccountPage {
     nickname: String,
     sc_handle: String,
     bio: String,
-    status_draft: String,
     // linked signers
     cluster: Poller,
     signers: LinkedSigners,
@@ -436,6 +455,8 @@ impl AccountPage {
             error: None,
             note: None,
             pw: Zeroizing::default(),
+            switch_pw: Zeroizing::default(),
+            switch_to: None,
             revealed: None,
             show_words: false,
             show_xprv: false,
@@ -445,7 +466,7 @@ impl AccountPage {
             export_dir: None,
             forget_text: String::new(),
             settings: Poller::new("/settings", SETTINGS_EVERY),
-            presence: Poller::new(p("/presence"), PRESENCE_EVERY),
+            presence: PresencePanel::new(),
             claim: Poller::new(p("/rsi/claim"), Duration::from_secs(600)),
             verify: None,
             verified: None,
@@ -453,7 +474,6 @@ impl AccountPage {
             nickname: String::new(),
             sc_handle: String::new(),
             bio: String::new(),
-            status_draft: String::new(),
             cluster: Poller::new(p("/identity/cluster/sync"), SYNC_EVERY),
             signers: LinkedSigners::new(),
             writes: Writes::default(),
@@ -482,10 +502,6 @@ impl AccountPage {
                             "Profile saved — published to the Fabric mesh when unlocked.".into(),
                         );
                     }
-                }
-                (W::Presence, Ok(_)) => {
-                    self.presence.refresh();
-                    self.error = None;
                 }
                 (W::Sync, Ok(_)) => {
                     self.cluster.refresh();
@@ -558,6 +574,21 @@ impl AccountPage {
                     }
                     Some(Err(())) => None,
                 },
+                KeyJob::Switch(mut t, account, network) => match t.poll() {
+                    None => Some(KeyJob::Switch(t, account, network)),
+                    Some(Ok(Ok(key))) => {
+                        self.switch_pw = Zeroizing::default();
+                        self.error = None;
+                        self.keys.expect_switch(account, network);
+                        cx.actions.push(key.into_action());
+                        None
+                    }
+                    Some(Ok(Err(e))) => {
+                        self.error = Some(e.to_string());
+                        None
+                    }
+                    Some(Err(())) => None,
+                },
                 KeyJob::Forget(mut t) => match t.poll() {
                     None => Some(KeyJob::Forget(t)),
                     Some(Ok(Ok(_))) => {
@@ -594,6 +625,84 @@ impl AccountPage {
             }
         });
         ui.add_space(8.0);
+    }
+
+    /// Use another account number or network of the same recovery phrase.
+    fn show_switch(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, sum: &Summary) {
+        let now = (
+            sum.account.unwrap_or(0),
+            sum.network.clone().unwrap_or(DEFAULT_NETWORK.into()),
+        );
+        panel(ui, "Account and network", |ui| {
+            muted(
+                ui,
+                "One recovery phrase holds many identities, one per account number. Another account has its own key: others see a new person, and your groups, contacts and wallet stay with the old one.",
+            );
+            muted(
+                ui,
+                "Mainnet also has its own keys and real bitcoin. Testnet, signet and regtest share the same key.",
+            );
+            for a in &sum.accounts {
+                let net = a.network.as_deref().unwrap_or(DEFAULT_NETWORK);
+                ui.horizontal(|ui| {
+                    let name = format!("Account {} · {net}", a.account);
+                    if same_account(a, now.0, &now.1) {
+                        muted(ui, &format!("{name} (current)"));
+                    } else if ghost(ui, &format!("Choose {name}"), true) {
+                        self.switch_to = Some((a.account.to_string(), net.to_string()));
+                    }
+                    muted(ui, &common::short_key(&a.pubkey));
+                });
+            }
+            let (account, network) = self
+                .switch_to
+                .get_or_insert_with(|| (now.0.to_string(), now.1.clone()));
+            field(ui, "Account number", account, false);
+            ui.horizontal(|ui| {
+                muted(ui, "Network");
+                for n in NETWORKS {
+                    if ui.radio(network == n, n).clicked() {
+                        *network = n.into();
+                    }
+                }
+            });
+            let number = account
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n <= ACCOUNT_MAX);
+            let target = number.map(|n| (n, network.clone()));
+            if number.is_none() {
+                warn(
+                    ui,
+                    &format!("The account number is a whole number from 0 to {ACCOUNT_MAX}."),
+                );
+            }
+            if target.as_ref().is_none_or(|t| *t == now) {
+                return;
+            }
+            warn(
+                ui,
+                "Your nickname, bio and RSI handle are published under the new key too, so others can tell both identities are yours. Change them first if you don't want that.",
+            );
+            if !cx.gates.sidecar_up {
+                muted(
+                    ui,
+                    "Switching needs the Fabric sidecar, which is not running.",
+                );
+                return;
+            }
+            field(ui, "Password for the switch", &mut self.switch_pw, true);
+            let ok = self.job.is_none() && !self.switch_pw.is_empty();
+            if primary(ui, "Switch account", ok) {
+                if let Some((n, net)) = target {
+                    let t = self
+                        .keys
+                        .unlock_as(ui.ctx(), self.switch_pw.clone(), n, net.clone());
+                    self.job = Some(KeyJob::Switch(t, n, net));
+                }
+            }
+        });
     }
 
     fn show_keys(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
@@ -641,6 +750,8 @@ impl AccountPage {
                     cx.actions.push(Action::Navigate("wallet".into()));
                 }
             }
+            ui.add_space(8.0);
+            self.show_switch(ui, cx, &sum);
             ui.add_space(8.0);
             panel(ui, "Recovery", |ui| {
                 muted(ui, "Reveal the seed only after re-entering your password. Export an encrypted backup, or restore one here.");
@@ -921,84 +1032,7 @@ impl AccountPage {
             }
         });
         ui.add_space(8.0);
-        self.presence.tick(ui.ctx(), cx.remote, cx.now);
-        let pd = self
-            .presence
-            .value()
-            .map(gc_screen::data)
-            .cloned()
-            .unwrap_or(Value::Null);
-        let ps = &pd["settings"];
-        panel(ui, "Online status", |ui| {
-            muted(
-                ui,
-                if pd["online"] == true {
-                    "You appear online."
-                } else {
-                    "You appear offline."
-                },
-            );
-            let mut share = ps["sharePresence"] == true;
-            if ui
-                .add_enabled(
-                    !busy,
-                    egui::Checkbox::new(&mut share, "Share presence with peers"),
-                )
-                .changed()
-            {
-                self.put_presence(cx, json!({ "sharePresence": share }));
-            }
-            let avail = s(ps, "presenceAvailability");
-            let avail = if avail.is_empty() { "auto" } else { avail };
-            ui.horizontal(|ui| {
-                ui.label("Availability");
-                for (v, l) in [
-                    ("auto", "Auto (Game.log activity)"),
-                    ("online", "Online"),
-                    ("offline", "Offline"),
-                ] {
-                    if ui
-                        .add_enabled(!busy, egui::RadioButton::new(avail == v, l))
-                        .clicked()
-                        && avail != v
-                    {
-                        self.put_presence(cx, json!({ "presenceAvailability": v }));
-                    }
-                }
-            });
-            let vis = s(ps, "presenceVisibility");
-            let vis = if vis.is_empty() { "private" } else { vis };
-            ui.horizontal(|ui| {
-                ui.label("Visibility");
-                for (v, l) in [
-                    ("private", "Private"),
-                    ("peers", "Peers"),
-                    ("groups", "Groups"),
-                    ("public", "Public"),
-                ] {
-                    if ui
-                        .add_enabled(!busy, egui::RadioButton::new(vis == v, l))
-                        .clicked()
-                        && vis != v
-                    {
-                        self.put_presence(cx, json!({ "presenceVisibility": v }));
-                    }
-                }
-            });
-            if self.status_draft.is_empty() {
-                self.status_draft = s(ps, "presenceStatusText").to_string();
-            }
-            field(ui, "Status message", &mut self.status_draft, false);
-            if secondary(ui, "Save status", !busy) {
-                let t = self.status_draft.trim().to_string();
-                self.put_presence(cx, json!({ "presenceStatusText": t }));
-            }
-        });
-    }
-
-    fn put_presence(&mut self, cx: &mut Cx<'_>, patch: Value) {
-        let pd = cx.remote.put(&p("/presence"), &patch);
-        self.writes.push(pd, W::Presence);
+        self.presence.show(ui, cx);
     }
 }
 

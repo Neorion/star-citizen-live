@@ -20,12 +20,12 @@ use zeroize::Zeroizing;
 
 const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 
-fn expected() -> Value {
+pub(crate) fn expected() -> Value {
     serde_json::from_str(&std::fs::read_to_string(format!("{FIX}/expected.json")).unwrap()).unwrap()
 }
 
 /// A key folder holding the Electron-made test identity (same file format).
-fn dir_with_identity() -> tempfile::TempDir {
+pub(crate) fn dir_with_identity() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     std::fs::copy(
         format!("{FIX}/electron-identity.json"),
@@ -35,17 +35,17 @@ fn dir_with_identity() -> tempfile::TempDir {
     d
 }
 
-fn keys_in(dir: &Path) -> Arc<Keys> {
+pub(crate) fn keys_in(dir: &Path) -> Arc<Keys> {
     Keys::new(dir.to_path_buf(), Vec::new())
 }
 
-struct St<S> {
-    screen: S,
-    env: TestEnv,
+pub(crate) struct St<S> {
+    pub screen: S,
+    pub env: TestEnv,
     themed: bool,
 }
 
-fn harness<S: Screen + 'static>(
+pub(crate) fn harness<S: Screen + 'static>(
     screen: S,
     fake: &Arc<FakeTransport>,
     gates: Gates,
@@ -76,14 +76,14 @@ fn harness<S: Screen + 'static>(
     h
 }
 
-fn up() -> Gates {
+pub(crate) fn up() -> Gates {
     Gates {
         sidecar_up: true,
         ..Gates::default()
     }
 }
 
-fn signed_in() -> Gates {
+pub(crate) fn signed_in() -> Gates {
     Gates {
         sidecar_up: true,
         identity: Some(Identity {
@@ -95,7 +95,11 @@ fn signed_in() -> Gates {
 }
 
 /// Step frames until `done` holds (answers come from worker threads).
-fn settle<S>(h: &mut Harness<'static, St<S>>, what: &str, mut done: impl FnMut(&St<S>) -> bool) {
+pub(crate) fn settle<S>(
+    h: &mut Harness<'static, St<S>>,
+    what: &str,
+    mut done: impl FnMut(&St<S>) -> bool,
+) {
     for _ in 0..1500 {
         h.step();
         if done(h.state()) {
@@ -106,7 +110,7 @@ fn settle<S>(h: &mut Harness<'static, St<S>>, what: &str, mut done: impl FnMut(&
     panic!("timed out waiting for {what}");
 }
 
-fn has_request(f: &FakeTransport, method: &str, path: &str) -> Option<Option<Value>> {
+pub(crate) fn has_request(f: &FakeTransport, method: &str, path: &str) -> Option<Option<Value>> {
     f.requests()
         .into_iter()
         .find(|(m, p, _)| m == method && p == path)
@@ -114,7 +118,7 @@ fn has_request(f: &FakeTransport, method: &str, path: &str) -> Option<Option<Val
 }
 
 /// Focus a field, select what is there and type over it.
-fn type_into<S>(h: &mut Harness<'static, St<S>>, label: &str, text: &str) {
+pub(crate) fn type_into<S>(h: &mut Harness<'static, St<S>>, label: &str, text: &str) {
     h.get_by_label(label).focus();
     h.step();
     h.event(egui::Event::Key {
@@ -129,13 +133,13 @@ fn type_into<S>(h: &mut Harness<'static, St<S>>, label: &str, text: &str) {
     h.step();
 }
 
-fn click<S>(h: &mut Harness<'static, St<S>>, label: &str) {
+pub(crate) fn click<S>(h: &mut Harness<'static, St<S>>, label: &str) {
     h.get_by_label(label).click();
     h.step();
     h.step();
 }
 
-fn unlocked_xprv<S>(st: &St<S>) -> Option<String> {
+pub(crate) fn unlocked_xprv<S>(st: &St<S>) -> Option<String> {
     st.env.actions.iter().find_map(|a| match a {
         Action::Unlock { xprv, .. } => {
             // The key travels in a wiping type.
@@ -289,7 +293,7 @@ fn unlock_carries_the_files_account_and_network() {
     );
 }
 
-fn unlocked_account<S>(st: &St<S>) -> Option<(Option<u32>, Option<String>)> {
+pub(crate) fn unlocked_account<S>(st: &St<S>) -> Option<(Option<u32>, Option<String>)> {
     st.env.actions.iter().find_map(|a| match a {
         Action::Unlock {
             account, network, ..
@@ -708,7 +712,7 @@ fn settings_fake() -> Arc<FakeTransport> {
     fake
 }
 
-fn wait_label<S>(h: &mut Harness<'static, St<S>>, label: &str) {
+pub(crate) fn wait_label<S>(h: &mut Harness<'static, St<S>>, label: &str) {
     for _ in 0..300 {
         h.step();
         if h.query_by_label(label).is_some() {

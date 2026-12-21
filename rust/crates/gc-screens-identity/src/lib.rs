@@ -13,13 +13,19 @@ mod common;
 pub mod identity;
 pub mod keyfile;
 mod keys;
+pub mod messages;
 pub mod network;
 pub mod notifications;
 pub mod onboarding;
+mod presence;
 pub mod settings;
 pub mod signers;
 pub mod wallet;
 
+#[cfg(test)]
+mod account_tests;
+#[cfg(test)]
+mod network_tests;
 #[cfg(test)]
 mod ui_tests;
 
@@ -69,7 +75,7 @@ pub fn register_with(r: &mut Registry, cfg: IdentityConfig) {
     r.page(identity::AccountPages::new(keys.clone()));
     r.tab(70, wallet::WalletTab::new(keys.clone()));
     r.network(10, network::PeersView::new());
-    r.network(20, network::MessagesView::new());
+    r.network(20, messages::MessagesView::new());
     r.chrome(Slot::HeaderRight, notifications::Bell::new());
     r.chrome(Slot::Banner, notifications::BroadcastBanner::new());
     r.page(notifications::NotificationPages);

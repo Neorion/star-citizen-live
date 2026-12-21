@@ -5,6 +5,7 @@
 //! (`pilot-a`, `TestPilot`, `02aa…`), never a real player.
 
 mod fleet;
+mod notes;
 mod picker;
 mod profile;
 mod pure;

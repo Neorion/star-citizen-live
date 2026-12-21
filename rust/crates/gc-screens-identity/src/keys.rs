@@ -7,7 +7,7 @@
 //! [`gc_screen::Action::Unlock`]), never here.
 
 use crate::common::Task;
-use crate::keyfile::{self, Blob, KeyError, KeyFile, Public, Secret, WalletXpubs};
+use crate::keyfile::{self, AccountRef, Blob, KeyError, KeyFile, Public, Secret, WalletXpubs};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,6 +23,8 @@ pub struct Summary {
     /// Wallet xpubs kept from a master-seed vault, if any.
     pub wallet: Option<WalletXpubs>,
     pub created_at: Option<String>,
+    /// Every account this identity was used with; empty before a switch.
+    pub accounts: Vec<AccountRef>,
 }
 
 impl From<&Blob> for Summary {
@@ -33,6 +35,7 @@ impl From<&Blob> for Summary {
             network: b.network.clone(),
             wallet: b.wallet.clone(),
             created_at: b.created_at.clone(),
+            accounts: b.accounts.clone(),
         }
     }
 }
@@ -44,6 +47,63 @@ pub struct Keys {
     summary: Mutex<Option<Summary>>,
     /// Set by "Unlock…" elsewhere to bring the gate back.
     want_gate: AtomicBool,
+    /// Account and network of a switch sent to the shell and not yet
+    /// confirmed. The file follows only once the unlock succeeded.
+    switching: Mutex<Option<(u32, String)>>,
+}
+
+/// The account a file is on: older files name none (account 0).
+fn current(b: &Blob) -> AccountRef {
+    AccountRef {
+        account: b.account.unwrap_or(0),
+        network: b.network.clone(),
+        pubkey: b.pubkey.clone(),
+        wallet: b.wallet.clone(),
+    }
+}
+
+/// Networks an identity can be on (JS identity menu).
+pub const NETWORKS: [&str; 4] = ["mainnet", "testnet", "signet", "regtest"];
+/// The sidecar's network when a file names none.
+pub const DEFAULT_NETWORK: &str = "regtest";
+/// Largest hardened account index.
+pub const ACCOUNT_MAX: u32 = 0x7fff_ffff;
+
+pub fn same_account(a: &AccountRef, account: u32, network: &str) -> bool {
+    a.account == account && a.network.as_deref().unwrap_or(DEFAULT_NETWORK) == network
+}
+
+/// Point the public fields at another account. The sealed secret is the
+/// master key and stays untouched. Wallet xpubs belong to one account, so
+/// they come from the list or are dropped.
+fn point_at(b: &mut Blob, account: u32, network: String, pubkey: &str) {
+    let old = current(b);
+    if !b.accounts.iter().any(|a| {
+        same_account(
+            a,
+            old.account,
+            old.network.as_deref().unwrap_or(DEFAULT_NETWORK),
+        )
+    }) {
+        b.accounts.push(old);
+    }
+    b.account = Some(account);
+    b.wallet = b
+        .accounts
+        .iter()
+        .find(|a| same_account(a, account, &network))
+        .and_then(|a| a.wallet.clone());
+    b.network = Some(network.clone());
+    b.pubkey = pubkey.to_string();
+    b.id = Some(pubkey.to_string());
+    b.xpub = None;
+    if !b
+        .accounts
+        .iter()
+        .any(|a| same_account(a, account, &network))
+    {
+        b.accounts.push(current(b));
+    }
 }
 
 /// The key for `Action::Unlock`, with the Passport v2 account and network
@@ -86,6 +146,7 @@ impl Keys {
             electron,
             summary: Mutex::new(summary),
             want_gate: AtomicBool::new(false),
+            switching: Mutex::new(None),
         })
     }
 
@@ -119,12 +180,63 @@ impl Keys {
         }
     }
 
+    fn set_switching(&self, s: Option<(u32, String)>) {
+        if let Ok(mut g) = self.switching.lock() {
+            *g = s;
+        }
+    }
+
+    /// Decrypt the stored key for another account and network. The file is
+    /// not changed: call [`Keys::expect_switch`] when the key goes to the
+    /// shell, and [`Keys::confirm_switch`] once the shell reports it in use.
+    pub fn unlock_as(
+        self: &Arc<Self>,
+        ctx: &egui::Context,
+        password: Zeroizing<String>,
+        account: u32,
+        network: String,
+    ) -> Task<Unlocked> {
+        let me = Arc::clone(self);
+        Task::spawn(ctx, move || {
+            let blob = me
+                .file
+                .load()?
+                .ok_or(KeyError::Io("no identity stored".into()))?;
+            Ok(UnlockedKey {
+                xprv: keyfile::open(&blob, &password)?.xprv,
+                account: Some(account),
+                network: Some(network),
+            })
+        })
+    }
+
+    pub fn expect_switch(&self, account: u32, network: String) {
+        self.set_switching(Some((account, network)));
+    }
+
+    /// The signed-in identity changed: `pubkey` is in use, or none. Writes
+    /// a waiting switch to the key file. `Ok(true)` when it did.
+    pub fn confirm_switch(&self, pubkey: Option<&str>) -> Result<bool, KeyError> {
+        let waiting = self.switching.lock().ok().and_then(|mut g| g.take());
+        let (Some((account, network)), Some(pubkey)) = (waiting, pubkey) else {
+            return Ok(false);
+        };
+        let Some(mut blob) = self.file.load()? else {
+            return Ok(false);
+        };
+        point_at(&mut blob, account, network, pubkey);
+        self.file.save(&blob)?;
+        self.set_summary(Some(Summary::from(&blob)));
+        Ok(true)
+    }
+
     /// Decrypt the stored key with `password`.
     pub fn unlock(
         self: &Arc<Self>,
         ctx: &egui::Context,
         password: Zeroizing<String>,
     ) -> Task<Unlocked> {
+        self.set_switching(None);
         let me = Arc::clone(self);
         Task::spawn(ctx, move || {
             let blob = me
@@ -145,6 +257,7 @@ impl Keys {
         password: Zeroizing<String>,
         replace: bool,
     ) -> Task<Unlocked> {
+        self.set_switching(None);
         let me = Arc::clone(self);
         Task::spawn(ctx, move || {
             if !replace && me.file.exists() {
@@ -166,6 +279,7 @@ impl Keys {
         password: Zeroizing<String>,
         replace: bool,
     ) -> Task<Unlocked> {
+        self.set_switching(None);
         let me = Arc::clone(self);
         Task::spawn(ctx, move || {
             if !replace && me.file.exists() {
@@ -217,6 +331,7 @@ impl Keys {
 
     /// Delete the stored identity.
     pub fn forget(self: &Arc<Self>, ctx: &egui::Context) -> Task<Result<bool, KeyError>> {
+        self.set_switching(None);
         let me = Arc::clone(self);
         Task::spawn(ctx, move || {
             let removed = me.file.remove()?;

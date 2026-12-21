@@ -4,9 +4,9 @@ use super::*;
 use crate::profile::ProfilePageFactory;
 use gc_screen::PageFactory;
 
-const PK2: &str = "03bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+pub(super) const PK2: &str = "03bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-fn page(id: &str) -> Boxed {
+pub(super) fn page(id: &str) -> Boxed {
     Boxed(
         ProfilePageFactory
             .open(&crate::profile_route(id))
@@ -36,7 +36,7 @@ fn peer() -> Value {
     }})
 }
 
-fn own() -> Value {
+pub(super) fn own() -> Value {
     json!({"type": "PeerProfileDetail", "data": {
         "pubkey": PK, "self": true, "sharePlaytimes": false,
         "profile": {"nickname": "TestPilot"},
@@ -45,7 +45,7 @@ fn own() -> Value {
     }})
 }
 
-fn peer_fake() -> Arc<FakeTransport> {
+pub(super) fn peer_fake() -> Arc<FakeTransport> {
     let f = FakeTransport::new();
     f.on(&format!("GET {P}/profiles/{PK2}"), 200, peer());
     f.on(
