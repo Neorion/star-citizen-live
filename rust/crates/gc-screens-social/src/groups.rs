@@ -10,6 +10,7 @@
 
 use crate::group_data::member_count;
 use crate::group_detail::GroupDetail;
+use crate::group_tree;
 use crate::local_groups::LocalGroups;
 use crate::util::{self, enc, err_text, list, num, opt, p, s, Busy, Flash, Reopen};
 use egui::{RichText, ScrollArea, Ui};
@@ -394,6 +395,8 @@ impl Screen for GroupsScreen {
 
         let mut pick = None;
         let mut set_primary: Option<Option<String>> = None;
+        let mut open = None;
+        let pins = group_tree::pinned(cx.prefs);
         egui::Panel::left("groups-list")
             .resizable(false)
             .exact_size(260.0)
@@ -416,10 +419,13 @@ impl Screen for GroupsScreen {
                         } else if groups.is_empty() {
                             util::muted(ui, "No groups yet. Create one or paste an invite.");
                         }
-                        for g in &groups {
+                        for row in group_tree::order(&groups, &pins) {
+                            let g = row.group;
                             let id = s(g, "id");
+                            let indent = 14.0 * row.depth as f32;
                             let active = self.selected.as_deref() == Some(id);
                             ui.horizontal(|ui| {
+                                ui.add_space(indent);
                                 let name = opt(g, "name").unwrap_or(id);
                                 if ui.selectable_label(active, name).clicked() {
                                     pick = Some(id.to_string());
@@ -427,17 +433,23 @@ impl Screen for GroupsScreen {
                                 if primary.as_deref() == Some(id) {
                                     pill(ui, "primary", theme::ACCENT_INK);
                                 }
+                                if row.pinned {
+                                    pill(ui, "pinned", theme::NEUTRAL);
+                                }
                             });
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} members · {}-of-n · {}",
-                                    member_count(g),
-                                    num(g, "threshold").max(1),
-                                    opt(g, "visibility").unwrap_or("private")
-                                ))
-                                .small()
-                                .color(theme::FAINT),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.add_space(indent);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} members · {}-of-n · {}",
+                                        member_count(g),
+                                        num(g, "threshold").max(1),
+                                        opt(g, "visibility").unwrap_or("private")
+                                    ))
+                                    .small()
+                                    .color(theme::FAINT),
+                                );
+                            });
                         }
                     });
             });
@@ -471,6 +483,18 @@ impl Screen for GroupsScreen {
                                         Some(if is_primary { None } else { Some(sel.clone()) });
                                 }
                             });
+                            let is_pinned = pins.contains(&sel);
+                            let label = if is_pinned {
+                                "Unpin from my list"
+                            } else {
+                                "Pin to my list"
+                            };
+                            if ghost_button(ui, label)
+                                .on_hover_text("Keeps the group on top of the list on this PC.")
+                                .clicked()
+                            {
+                                group_tree::toggle_pin(cx.prefs, &sel);
+                            }
                         });
                     }
                     if let Some(d) = self.detail.as_mut() {
@@ -479,9 +503,13 @@ impl Screen for GroupsScreen {
                         if d.take_changed() {
                             self.list.refresh();
                         }
+                        open = d.take_open();
                     }
                 });
         });
+        if let Some(id) = open {
+            self.select(&id);
+        }
         if let Some(value) = set_primary {
             if !self.busy.is_busy() {
                 let pending = cx

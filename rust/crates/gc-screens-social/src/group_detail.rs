@@ -11,6 +11,7 @@
 
 use crate::group_data::{self, member_count, now_ms, same_key, signers, Guarded};
 use crate::group_presence::{self, presence_for, who};
+use crate::group_tree::Subgroups;
 use crate::group_wallet::GroupWallet;
 use crate::util::{self, arr, enc, err_text, list, num, opt, p, s, Busy, Flash, Reopen};
 use egui::{RichText, Ui};
@@ -55,6 +56,7 @@ pub struct GroupDetail {
     apply_msg: String,
     last_share: Option<String>,
     pub(crate) vault: GroupWallet,
+    pub(crate) tree: Subgroups,
     busy: Busy<GroupOp>,
     pub(crate) flash: Flash,
     reopen: Reopen,
@@ -83,6 +85,7 @@ impl GroupDetail {
             apply_msg: String::new(),
             last_share: None,
             vault: GroupWallet::default(),
+            tree: Subgroups::default(),
             busy: Busy::default(),
             flash: Flash::default(),
             reopen: Reopen::default(),
@@ -103,6 +106,11 @@ impl GroupDetail {
     /// Something here changed the group list.
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
+    }
+
+    /// Another group the player asked to open (Groups tab).
+    pub fn take_open(&mut self) -> Option<String> {
+        self.tree.open.take()
     }
 
     pub fn group(&self) -> Option<&Value> {
@@ -284,6 +292,12 @@ impl GroupDetail {
         }
         self.load(ui, cx);
         self.finish(ui);
+        if self.tree.poll() {
+            self.changed = true;
+            if let Some(l) = &mut self.list {
+                l.refresh();
+            }
+        }
         let wallet_id = self
             .group()
             .map(|g| s(g, "id").to_string())
@@ -502,6 +516,15 @@ impl GroupDetail {
                 });
             }
         });
+
+        ui.add_space(8.0);
+        self.tree.show(ui, cx, &g, &self.groups, member);
+        if !embedded {
+            if let Some(id) = self.tree.open.take() {
+                cx.actions
+                    .push(Action::Navigate(format!("/groups/{}", enc(&id))));
+            }
+        }
 
         // Visitor apply.
         if role == "visitor" && g.get("canApply").and_then(Value::as_bool) == Some(true) {
