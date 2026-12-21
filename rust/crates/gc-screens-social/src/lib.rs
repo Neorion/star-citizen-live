@@ -13,6 +13,7 @@ pub mod chat;
 pub mod contracts;
 pub mod discord;
 pub mod dock;
+mod group_activity;
 mod group_data;
 pub mod group_detail;
 mod group_presence;

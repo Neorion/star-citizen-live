@@ -9,6 +9,7 @@
 //! `/applications` (GroupPage.js:206-250). What the sidecar refuses to this
 //! app is read from the group list and the inbox: see [`crate::group_data`].
 
+use crate::group_activity::{self, describe};
 use crate::group_data::{self, member_count, now_ms, same_key, signers, Guarded};
 use crate::group_presence::{self, presence_for, who};
 use crate::group_settings::{color32, facts_ui, GroupSettings};
@@ -25,6 +26,7 @@ use std::time::Duration;
 pub const GROUP_EVERY: Duration = Duration::from_secs(15);
 /// Sharing apps send their state once a minute.
 const ROSTER_EVERY: Duration = Duration::from_secs(30);
+const LOG_EVERY: Duration = Duration::from_secs(30);
 
 pub(crate) enum GroupOp {
     Vote,
@@ -47,6 +49,8 @@ pub struct GroupDetail {
     changed: bool,
     proposals: Option<Guarded>,
     applications: Option<Guarded>,
+    journal: Option<Guarded>,
+    all_activity: bool,
     inbox: Option<Poller>,
     roster: Option<Poller>,
     wallet: Option<Poller>,
@@ -77,6 +81,8 @@ impl GroupDetail {
             changed: false,
             proposals: None,
             applications: None,
+            journal: None,
+            all_activity: false,
             inbox: None,
             roster: None,
             wallet: None,
@@ -121,9 +127,13 @@ impl GroupDetail {
 
     fn refresh_all(&mut self) {
         self.group.retry();
-        for g in [&mut self.proposals, &mut self.applications]
-            .into_iter()
-            .flatten()
+        for g in [
+            &mut self.proposals,
+            &mut self.applications,
+            &mut self.journal,
+        ]
+        .into_iter()
+        .flatten()
         {
             g.refresh();
         }
@@ -155,9 +165,13 @@ impl GroupDetail {
         );
         self.sync_children();
         let mut refused = false;
-        for g in [&mut self.proposals, &mut self.applications]
-            .into_iter()
-            .flatten()
+        for g in [
+            &mut self.proposals,
+            &mut self.applications,
+            &mut self.journal,
+        ]
+        .into_iter()
+        .flatten()
         {
             g.tick(ctx, cx.remote, now);
             refused |= g.denied();
@@ -204,6 +218,29 @@ impl GroupDetail {
         )
     }
 
+    /// The group's history in words, and why it could not be read.
+    fn activity(
+        &self,
+        name: &dyn Fn(&str) -> String,
+    ) -> (Vec<group_activity::Line>, Option<String>) {
+        match &self.journal {
+            Some(j) if !j.denied() => {
+                let entries = j
+                    .value()
+                    .map(gc_screen::data)
+                    .map_or(&[][..], group_activity::journal_entries);
+                (
+                    group_activity::from_journal(entries, name),
+                    j.error().map(err_text),
+                )
+            }
+            _ => (
+                group_activity::from_inbox(self.inbox_rows(), name),
+                self.inbox_error(),
+            ),
+        }
+    }
+
     fn inbox_error(&self) -> Option<String> {
         self.inbox.as_ref().and_then(Poller::error).map(err_text)
     }
@@ -221,6 +258,10 @@ impl GroupDetail {
         let guarded = |path: &str| Guarded::new(Poller::new(p(path), GROUP_EVERY));
         self.proposals = member.then(|| guarded(&format!("{base}/proposals")));
         self.inbox = None;
+        self.journal = Some(Guarded::new(Poller::new(
+            p(&format!("{base}/statechain?limit=100")),
+            LOG_EVERY,
+        )));
         self.roster = member.then(|| Poller::new(p("/presence/roster"), ROSTER_EVERY));
         self.wallet = member.then(|| Poller::new(p(&format!("{base}/wallet")), GROUP_EVERY));
         self.applications = (role == "creator").then(|| guarded(&format!("{base}/applications")));
@@ -625,10 +666,9 @@ impl GroupDetail {
                             });
                         }
                     });
-                    if let Some(by) = opt(pr, "proposedBy") {
-                        let by = who(by, roster.as_ref(), me.as_deref());
-                        util::muted(ui, format!("Proposed by {by}"));
-                    }
+                    let name = |k: &str| who(k, roster.as_ref(), me.as_deref());
+                    let by = opt(pr, "proposedBy").map_or("Someone".into(), name);
+                    util::muted(ui, format!("{by} proposed: {}", describe(pr, &name)));
                 }
                 if !can_sign && !props.is_empty() {
                     util::muted(ui, "Only the group's signers can sign these.");
@@ -699,6 +739,10 @@ impl GroupDetail {
             ui.add_space(8.0);
             util::muted(ui, "Only the group's creator can change its settings.");
         }
+
+        ui.add_space(8.0);
+        let (lines, error) = self.activity(&|k: &str| who(k, roster.as_ref(), me.as_deref()));
+        group_activity::show(ui, &lines, error, &mut self.all_activity, now);
 
         // Wallet.
         if member {
