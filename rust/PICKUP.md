@@ -981,7 +981,7 @@ or branding from either was used. What exists:
   now also allows `cockpit.rs` and `cockpit_alerts.rs`; the server feeds,
   overlay, voice and runtime are still kept out.
 
-**Tests (verified, Linux, 2026-12-22):** 1,269 pass in the workspace
+**Tests (verified, Linux, 2026-12-22):** 1,378 pass in the workspace
 (1,244 before), `cargo fmt --check` and `cargo clippy --workspace
 --all-targets -D warnings` clean. New: 2 against CIG's mock server (the
 missile light starts one alert that holds and does not repeat, the ship

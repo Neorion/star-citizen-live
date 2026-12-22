@@ -1055,10 +1055,14 @@ impl Shell {
         // The player chose where to go: forget a tab a gate hid.
         self.screens.parked = None;
         let route = route.trim().trim_start_matches('#');
-        // `settings/<section>` opens the settings window at that section
-        // (the Cockpit tab's "Open Game telemetry settings").
-        if let Some(section) = route.strip_prefix("settings/") {
-            self.open_settings(section);
+        // `settings/app/<name>` opens the settings window at the shell's own
+        // section (the Cockpit tab's "Open Game telemetry settings");
+        // screens' sections keep their whole id (`settings/identity`).
+        if route.starts_with("settings/") {
+            let section = route
+                .strip_prefix("settings/")
+                .filter(|s| s.starts_with("app/"));
+            self.open_settings(section.unwrap_or(route));
             return;
         }
         if route.starts_with('/') {

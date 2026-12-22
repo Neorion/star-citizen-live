@@ -1146,3 +1146,40 @@ fn every_app_tab_names_its_controls() {
     }
     assert_eq!(bad, Vec::<String>::new());
 }
+
+/// The Cockpit tab's "Open Game telemetry settings" button navigates to
+/// `settings/app/<name>`: that opens Settings at the shell's own section,
+/// while a screen's whole section id (`settings/fabric`) stays whole.
+#[test]
+fn settings_routes_open_the_settings_window_at_their_section() {
+    let mut r = Registry::default();
+    r.tab(
+        0,
+        TestScreen::new("home", "Home", ScreenClass::Local)
+            .link("Open log settings", "settings/app/log"),
+    );
+    r.tab(
+        1,
+        TestScreen::new("other", "Other", ScreenClass::Local)
+            .link("Open fabric settings", "settings/fabric"),
+    );
+    r.settings(
+        10,
+        TestScreen::new("settings/fabric", "Fabric", ScreenClass::Local),
+    );
+    let mut e = Env::new(r);
+    e.h.get_by_label("Open log settings").click();
+    e.h.run();
+    assert!(e.shell().settings_open());
+    assert!(e.h.query_by_label("Choose file").is_some(), "log section");
+    e.h.get_by_label("Close").click();
+    e.h.run();
+    assert!(!e.shell().settings_open());
+
+    e.h.get_by_label("Other").click();
+    e.h.run();
+    e.h.get_by_label("Open fabric settings").click();
+    e.h.run();
+    assert!(e.shell().settings_open());
+    assert!(e.h.query_by_label("screen:settings/fabric").is_some());
+}
