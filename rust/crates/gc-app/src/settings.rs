@@ -132,6 +132,8 @@ pub struct TelemetrySettings {
     pub enabled: bool,
     /// The game's telemetry port on this PC (`127.0.0.1` only).
     pub port: u16,
+    /// The Cockpit alerts (shown and sounded only; they never act).
+    pub alerts: AlertSettings,
 }
 
 impl Default for TelemetrySettings {
@@ -139,6 +141,53 @@ impl Default for TelemetrySettings {
         TelemetrySettings {
             enabled: false,
             port: gc_telemetry::DEFAULT_PORT,
+            alerts: AlertSettings::default(),
+        }
+    }
+}
+
+/// How the Cockpit alerts reach the player. Every alert is on until the
+/// player turns it off; desktop notifications are off until turned on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AlertSettings {
+    /// Play a short sound when an alert starts.
+    pub sound: bool,
+    /// Sound volume, 0 to 1.
+    pub volume: f32,
+    /// Also show a desktop notification (needs the app's notifications on).
+    pub desktop: bool,
+    /// Alerts the player turned off, by id (`incoming_missile`, ...).
+    pub off: Vec<String>,
+}
+
+impl Default for AlertSettings {
+    fn default() -> Self {
+        AlertSettings {
+            sound: true,
+            volume: 0.8,
+            desktop: false,
+            off: Vec::new(),
+        }
+    }
+}
+
+impl AlertSettings {
+    /// The switched-off alerts the reader skips. Unknown ids (from a newer
+    /// version) are ignored.
+    pub fn off_set(&self) -> gc_telemetry::AlertsOff {
+        self.off
+            .iter()
+            .filter_map(|id| gc_telemetry::AlertKind::from_id(id))
+            .collect()
+    }
+    pub fn is_on(&self, kind: gc_telemetry::AlertKind) -> bool {
+        !self.off.iter().any(|id| id == kind.id())
+    }
+    pub fn set_on(&mut self, kind: gc_telemetry::AlertKind, on: bool) {
+        self.off.retain(|id| id != kind.id());
+        if !on {
+            self.off.push(kind.id().to_string());
         }
     }
 }
@@ -395,8 +444,30 @@ mod tests {
         assert!(!old.telemetry.enabled);
         // The passphrase is never part of the settings file.
         let json = serde_json::to_string(&s).unwrap();
-        assert!(json.contains("\"telemetry\":{\"enabled\":false,\"port\":2942}"));
+        assert!(json.contains("\"telemetry\":{\"enabled\":false,\"port\":2942,\"alerts\":{"));
         assert!(!json.to_lowercase().contains("passphrase"));
+    }
+
+    #[test]
+    fn cockpit_alerts_are_on_with_sound_and_without_desktop_notifications() {
+        let s = AppSettings::default();
+        let a = &s.telemetry.alerts;
+        assert!(a.sound && !a.desktop);
+        assert!(gc_telemetry::AlertKind::ALL.iter().all(|k| a.is_on(*k)));
+        // A file from the first telemetry release has no alerts part.
+        let old: AppSettings =
+            serde_json::from_str(r#"{"telemetry":{"enabled":true,"port":2943}}"#).unwrap();
+        assert!(old.telemetry.enabled && old.telemetry.port == 2943);
+        assert_eq!(old.telemetry.alerts, AlertSettings::default());
+        // Turning one off and on again; unknown ids are kept but skipped.
+        let mut a = AlertSettings::default();
+        a.off.push("from_a_newer_version".into());
+        a.set_on(gc_telemetry::AlertKind::PullUp, false);
+        a.set_on(gc_telemetry::AlertKind::PullUp, false);
+        assert!(!a.is_on(gc_telemetry::AlertKind::PullUp));
+        assert_eq!(a.off_set().len(), 1);
+        a.set_on(gc_telemetry::AlertKind::PullUp, true);
+        assert!(a.off_set().is_empty() && a.off.len() == 1);
     }
 
     #[test]

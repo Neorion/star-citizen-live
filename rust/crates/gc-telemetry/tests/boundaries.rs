@@ -118,13 +118,20 @@ fn only_the_app_depends_on_the_reader() {
 
 #[test]
 fn the_app_keeps_telemetry_out_of_what_it_shares() {
-    // Inside gc-app, only the settings view, the shell and main.rs may
-    // touch the reader; the server feeds, overlay view, voice and runtime
+    // Inside gc-app, only the settings view, the Cockpit tab, the alert
+    // cards, the shell and main.rs may touch the reader; the server feeds, overlay view, voice and runtime
     // (which feed the dashboard, Fabric and other players) may not.
     let src = rust_dir().join("crates/gc-app/src");
     let mut files = Vec::new();
     rust_files(&src, &mut files);
-    let allowed = ["telemetry_view.rs", "shell.rs", "main.rs", "settings.rs"];
+    let allowed = [
+        "telemetry_view.rs",
+        "cockpit.rs",
+        "cockpit_alerts.rs",
+        "shell.rs",
+        "main.rs",
+        "settings.rs",
+    ];
     let mut hits = Vec::new();
     for f in &files {
         let name = f.file_name().unwrap().to_string_lossy().to_string();

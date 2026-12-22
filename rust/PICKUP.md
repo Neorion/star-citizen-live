@@ -61,7 +61,7 @@ These rules are not optional:
 | Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
 | Voice | Group voice and push-to-talk | Built 2026-12-03, final merge `0c29aeb`: two app copies talk over a real WebRTC mesh with fake audio devices and push-to-talk gates the sound; the mesh links with a real headless Chrome both ways, including Chrome's hidden (mDNS) addresses, here and on the Linux CI machine (verified). CI run 47089648029 passed the Windows and Linux tests and both speed tests (Windows 4 GiB: launch to live feed 675 and 633 ms, 55 to 59 MB, idle CPU 0.01 to 0.03 %) (verified); the MSI installed, passed its self-check with the bundled Node sidecar healthy, and uninstalled cleanly (verified). macOS was not tested: GitHub had no macOS machine free on three runs (jobs cancelled with "not acquired by Runner"); run `cargo test --workspace` on the MacBook first. Real microphones, speakers, an Electron peer and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
 | Round 5 | Review findings 9 to 17 (not 14), Passport leftovers, stability and ship-usage tracking | Built 2026-12-03, merged at `8019c11`: 915 Rust tests pass (verified, Linux). CI run 47198402588 on `0b5d865` (same code plus docs) passed the Windows and Linux tests, both speed tests (Windows 4 GiB: launch to live feed 640 and 639 ms, 55 to 64 MB, idle CPU 0.01 to 0.03 %, no archive re-read) and the MSI install, self-check and uninstall (verified); macOS was cancelled again for lack of a free machine, so run `cargo test --workspace` on the MacBook first. Real game logs on SNOWFLAKE, an installed Electron history folder and a real phone scanning the QR code not tried yet (inferred) |
-| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check waits on Neo's first 5.0 hauling session; Neo accepted CIG's Developer Terms on 2026-12-20 (UTC) and Eric confirmed nothing in the app is paid; U2 (the telemetry reader) built 2026-12-20, see "U2 results"; U3 waits on Neo picking the order |
+| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check waits on Neo's first 5.0 hauling session; Neo accepted CIG's Developer Terms on 2026-12-20 (UTC) and Eric confirmed nothing in the app is paid; U2 (the telemetry reader) built 2026-12-20, see "U2 results"; U3 part 1 (Cockpit tab and alerts, Neo's pick) built 2026-12-22, see "U3 results, part 1"; the rest of U3 waits on Neo |
 | Next | Try voice and the Stability tab on SNOWFLAKE; finding 14 and the open decisions below (Neo's call); per-app account-sync rows; new features in "Feature backlog" below | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
@@ -876,7 +876,7 @@ fixtures by another open project (sc-feeder-client; third-party sample,
 | **U1. 5.0 log check** | Neo plays one 5.0 session and gives the agent that session's Game.log (stays on his PC or the project folder, never committed). A new read-only tool counts, per rule, matched lines and lists unmatched line tags, so new or changed lines show up. Fix rules found broken (`vehicle:destroy` first), add `<RequestLocationInventory>` and monitored space, add Nyx I places (sectors, hubs, guild halls) to the location catalog, add the 5.0 ships, pods and MPUV modules to the ship and cargo-grid tables, re-check the Galaxy and Liberator grids, and check whether freight-elevator turn-ins batch in the cargo board. Fixtures use placeholders only | Neo's 5.0 Game.log |
 | **U0. Feed check on LIVE** | Neo turns on Game Telemetry once on 5.0 LIVE and runs CIG's own Telemetry Viewer as a player, to confirm frames arrive and at what rate (CIG's guide says about 20 a second, its API page about 30; 5.0 PTU builds served none). No code; a player using a finished tool needs no developer sign-up (licence section 4) | Neo, about 10 minutes |
 | **U2. Telemetry reader (T0)** | New crate on the SDK (option A), read-only, off until the player turns it on and pastes the passphrase; clear "off", "no passphrase", "wrong passphrase", "game not running" states; frames dropped, not queued, when busy; recorded frames for tests via the SDK's mock server; nothing leaves the PC | Built 2026-12-20 (see "U2 results") |
-| **U3. Features on the feed** | T3 last ship location (place names when you leave the seat, "reported by the game"), T5 session health in Stability (server frame rate, ping, packet loss, shard name), T8 cargo "you are here" and tracked contract, T4 tracked contract on the overlay; then T1, T2, T6 | U2, and Neo picking the order |
+| **U3. Features on the feed** | T3 last ship location (place names when you leave the seat, "reported by the game"), T5 session health in Stability (server frame rate, ping, packet loss, shard name), T8 cargo "you are here" and tracked contract, T4 tracked contract on the overlay; then T1, T2, T6 | T1 and T2 built 2026-12-22 ("U3 results, part 1"); the rest waits on Neo |
 
 ### U2 and U3 in detail (planned on the SDK, Neo 2026-12-19)
 
@@ -921,6 +921,92 @@ explanation with a support and privacy contact. The pre-release
 8. Tests use the SDK's mock server and recorded frames with placeholder
    names; the speed test gains a "telemetry on" run (target: idle CPU stays
    under 0.1 %).
+
+### U3 results, part 1: Cockpit and alerts (2026-12-22)
+
+Neo picked "Cockpit screen and alerts" (T1 and T2) first on 2026-12-22.
+Built on branch `u3/cockpit`, merged to `rust-rebuild`. Ideas came from
+looking at Spooner Systems and Citizen Starter Guide; no code, art, icons
+or branding from either was used. What exists:
+
+- **The feed, read further (`gc-telemetry/src/snapshot.rs`).** The
+  snapshot now also carries the ship panel (kind, speed, hydrogen and
+  quantum fuel, G now and peak, altitude, radar altitude, climb, heading,
+  boost, landed, master mode NAV/SCM/Stealth and whether it is spooled,
+  shield level and each shield face, hull, the 9 power switches, the 10
+  warning lights), weapons (preset, each weapon powered/ready/in preset,
+  decoy and noise counts), your vitals (health, oxygen, hunger, thirst,
+  body temperature, heart rate, gravity, pressure) and the air outside
+  (temperature, radiation, breathable), crew role and operator mode. The
+  handle and balance are still never read. The snapshot now refreshes 4
+  times a second (was 2).
+- **Alert rules (`gc-telemetry/src/alerts.rs`), run on the reader thread.**
+  11 alerts: incoming missile (MISL light), taking hits (HIT light), a
+  shield face under 10 % (ignored when shields are powered off), hull under
+  30 %, pull up (under 150 m above ground and falling faster than 25 m/s),
+  hydrogen fuel under 15 %, quantum fuel under 15 %, oxygen under 25 %,
+  health under 30 %, CrimeStat went up, left an armistice zone. Each has a
+  clearing line above its entry line so it does not flicker, and a 4-second
+  rest before it can start again. Nothing fires outside "In the universe".
+  A switched-off alert is never active. The window is woken only when an
+  alert starts or the set of active alerts changes, not per frame.
+- **Cockpit tab (`gc-app/src/cockpit.rs`)**, tab order 5 (after Home).
+  In a ship: name and maker, master mode, landed, crew role, armistice and
+  CrimeStat pills; the active alerts; a shield drawing (one ring, halves or
+  quarters, each face coloured and thickened by level); hull, shield,
+  fuel and boost bars; flight tiles; the 10 warning lights (flashing ones
+  blink); power; weapons and countermeasures; quantum travel. On foot:
+  vitals and the air. When not connected it says why and has an "Open Game
+  telemetry settings" button (route `settings/app/telemetry`, new in the
+  shell's navigate). Redraws 4 times a second only while it shows live data.
+- **Alerts in the window (`gc-app/src/cockpit_alerts.rs`)**: cards at the top
+  centre of the window, most urgent first, each with Close; a pulsing red
+  edge while a danger alert holds; one short sound per batch (the most
+  urgent one). Cards stay while the alert holds and 6 s after it clears.
+  Sounds and desktop notifications also happen while the window is hidden
+  in the tray.
+- **Sounds (`gc-audio/src/chime.rs`)**: beeps made from sine tones (one for
+  notice, two for warning, three falling for danger), played once on the
+  default output device and then closed; at most one more waits.
+- **Settings > Game telemetry > Cockpit alerts**: sound on/off, volume, three
+  test buttons, desktop notification for warnings and dangers (off by
+  default; also needs Settings > General > Notifications), and one switch
+  per alert. Saved as `telemetry.alerts { sound, volume, desktop, off }` in
+  `app-settings.json`; older files load with the defaults.
+- **The licence text** (`gc_telemetry::EXPLANATION` and
+  `docs/game-telemetry.md`, kept equal by a test) now says what the
+  Cockpit tab shows and that alerts only show and sound.
+- **The shared reader:** `TelemetryHub` in `telemetry_view.rs` holds the
+  one reader for Settings, the Cockpit tab and the shell. The boundary test
+  now also allows `cockpit.rs` and `cockpit_alerts.rs`; the server feeds,
+  overlay, voice and runtime are still kept out.
+
+**Tests (verified, Linux, 2026-12-22):** 1,269 pass in the workspace
+(1,244 before), `cargo fmt --check` and `cargo clippy --workspace
+--all-targets -D warnings` clean. New: 2 against CIG's mock server (the
+missile light starts one alert that holds and does not repeat, the ship
+numbers come through, zero TriggerGameAction calls; a switched-off alert
+stays quiet and inactive), 9 alert-rule tests, 1 snapshot test (vitals,
+air, weapons, countermeasures), 5 card and sound-choice tests, 5 Cockpit
+drawing tests (ship view, on foot, off state, number formats, shield
+angles), 2 sound tests, 1 settings test.
+
+**Not done or not checked (inferred unless tested):**
+
+- Never run against the real game or seen on screen by a person. The
+  drawing tests read the screen's labels; nobody has looked at the layout.
+- No sound was heard: the container has no speakers. The sample maths is
+  tested; playback through Windows audio is not.
+- The thresholds (10 %, 30 %, 150 m, 25 m/s and so on) are first guesses;
+  Neo's play will tell if they are right.
+- Body temperature is read as degrees Celsius and radiation as the game's
+  own unit (inferred from field names; the SDK docs give no units).
+- What the game sends per seat (pilot, turret, passenger) is not known
+  yet; a seat with no instruments shows a line saying so.
+- Not on the in-game overlay yet, and no spoken alerts yet (both next
+  steps if Neo wants them).
+- The Cockpit tab shows even with telemetry off, to point the way to
+  Settings; hide it if Neo prefers.
 
 ### U2 results (2026-12-20)
 

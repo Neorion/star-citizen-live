@@ -3,12 +3,19 @@
 //!
 //! The reader thread starts only when the switch is first turned on, and the
 //! keychain is read only then, so a player who never uses this pays nothing.
+//!
+//! The reader sits in a [`TelemetryHub`] that the Cockpit tab and the shell's
+//! alerts share, so there is one connection to the game however many views
+//! read it.
 
 use egui::{RichText, Ui};
 use gc_telemetry::secret::SecretStore;
-use gc_telemetry::{Passphrase, Reader, ReaderConfig, Snapshot, Status, Waker};
+use gc_telemetry::{
+    Alert, AlertKind, AlertsOff, Passphrase, Reader, ReaderConfig, Snapshot, Status, Waker,
+};
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets;
+use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
 use crate::settings::TelemetrySettings;
@@ -18,10 +25,48 @@ pub const SECTION: &str = "app/telemetry";
 /// Its title.
 pub const TITLE: &str = "Game telemetry";
 
+/// The one telemetry reader, shared by Settings, the Cockpit tab and the
+/// shell's alerts. Empty until the player turns telemetry on.
+#[derive(Clone, Default)]
+pub struct TelemetryHub(Arc<Mutex<Option<Reader>>>);
+
+impl TelemetryHub {
+    fn with<R>(&self, f: impl FnOnce(&Reader) -> R) -> Option<R> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(f)
+    }
+    fn is_running(&self) -> bool {
+        self.with(|_| ()).is_some()
+    }
+    fn put(&self, r: Reader) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+    }
+    pub fn status(&self) -> Status {
+        self.with(Reader::status).unwrap_or(Status::Off)
+    }
+    pub fn snapshot(&self) -> Option<Snapshot> {
+        self.with(Reader::snapshot).flatten()
+    }
+    /// Alerts that started since the last call (the shell takes them).
+    pub fn take_alerts(&self) -> Vec<Alert> {
+        self.with(Reader::take_alerts).unwrap_or_default()
+    }
+    /// Alerts that hold now, most urgent first.
+    pub fn active_alerts(&self) -> Vec<AlertKind> {
+        self.with(Reader::active_alerts).unwrap_or_default()
+    }
+    pub fn set_alerts_off(&self, off: AlertsOff) {
+        self.with(|r| r.set_alerts_off(off));
+    }
+}
+
 pub struct TelemetryPanel {
     store: Box<dyn SecretStore>,
     waker: Waker,
-    reader: Option<Reader>,
+    hub: TelemetryHub,
     /// The passphrase box. Zeroed when dropped; cleared after a save.
     edit: Zeroizing<String>,
     /// A passphrase is in the keychain (known once looked).
@@ -34,11 +79,16 @@ pub struct TelemetryPanel {
 
 impl TelemetryPanel {
     /// Starts the reader at once only if the switch is already on.
-    pub fn new(settings: &TelemetrySettings, store: Box<dyn SecretStore>, waker: Waker) -> Self {
+    pub fn new(
+        settings: &TelemetrySettings,
+        store: Box<dyn SecretStore>,
+        waker: Waker,
+        hub: TelemetryHub,
+    ) -> Self {
         let mut p = TelemetryPanel {
             store,
             waker,
-            reader: None,
+            hub,
             edit: Zeroizing::new(String::new()),
             saved: None,
             note: None,
@@ -77,22 +127,30 @@ impl TelemetryPanel {
     }
 
     fn ensure_reader(&mut self, settings: &TelemetrySettings) {
-        if self.reader.is_some() {
+        if self.hub.is_running() {
             return;
         }
         let pass = self.load_passphrase();
         match Reader::start(Self::config(settings), pass, self.waker.clone()) {
-            Ok(r) => self.reader = Some(r),
+            Ok(r) => {
+                r.set_alerts_off(settings.alerts.off_set());
+                self.hub.put(r);
+            }
             Err(e) => self.note = Some((format!("The reader could not start: {e}"), true)),
         }
     }
 
     pub fn status(&self) -> Status {
-        self.reader.as_ref().map_or(Status::Off, Reader::status)
+        self.hub.status()
     }
 
     pub fn snapshot(&self) -> Option<Snapshot> {
-        self.reader.as_ref().and_then(Reader::snapshot)
+        self.hub.snapshot()
+    }
+
+    /// The shared reader handle (the shell drains alerts through it).
+    pub fn hub(&self) -> TelemetryHub {
+        self.hub.clone()
     }
 
     /// Draw the section. Returns true when `settings` changed (save them).
@@ -124,9 +182,7 @@ impl TelemetryPanel {
             if settings.enabled {
                 self.ensure_reader(settings);
             }
-            if let Some(r) = &self.reader {
-                r.set_config(Self::config(settings));
-            }
+            self.hub.with(|r| r.set_config(Self::config(settings)));
         }
 
         // Port.
@@ -141,9 +197,7 @@ impl TelemetryPanel {
                         if p != settings.port {
                             settings.port = p;
                             changed = true;
-                            if let Some(r) = &self.reader {
-                                r.set_config(Self::config(settings));
-                            }
+                            self.hub.with(|r| r.set_config(Self::config(settings)));
                         }
                     }
                     _ => {
@@ -156,9 +210,7 @@ impl TelemetryPanel {
                 settings.port = gc_telemetry::DEFAULT_PORT;
                 self.port_edit = settings.port.to_string();
                 changed = true;
-                if let Some(r) = &self.reader {
-                    r.set_config(Self::config(settings));
-                }
+                self.hub.with(|r| r.set_config(Self::config(settings)));
             }
         });
         ui.label(
@@ -215,9 +267,7 @@ impl TelemetryPanel {
                 && !matches!(status, Status::Connected { .. })
                 && ui.small_button("Try now").clicked()
             {
-                if let Some(r) = &self.reader {
-                    r.reconnect();
-                }
+                self.hub.with(Reader::reconnect);
             }
         });
         if status.is_connected() {
@@ -228,6 +278,8 @@ impl TelemetryPanel {
                 preview(ui, &s);
             }
         }
+
+        changed |= crate::cockpit_alerts::settings_ui(ui, &mut settings.alerts, &self.hub);
 
         ui.add_space(8.0);
         ui.label(
@@ -265,9 +317,8 @@ impl TelemetryPanel {
                     self.edit.clear();
                     self.saved = Some(true);
                     self.note = Some(("Saved in your system keychain.".into(), false));
-                    if let Some(r) = &self.reader {
-                        r.set_passphrase(Some(p));
-                    } else if settings.enabled {
+                    let running = self.hub.with(|r| r.set_passphrase(Some(p))).is_some();
+                    if !running && settings.enabled {
                         self.ensure_reader(settings);
                     }
                 }
@@ -281,9 +332,7 @@ impl TelemetryPanel {
             Ok(()) => {
                 self.saved = Some(false);
                 self.note = Some(("Forgotten.".into(), false));
-                if let Some(r) = &self.reader {
-                    r.set_passphrase(None);
-                }
+                self.hub.with(|r| r.set_passphrase(None));
             }
             Err(e) => self.note = Some((format!("Not forgotten: {e}"), true)),
         }
@@ -375,14 +424,19 @@ mod tests {
             enabled,
             ..Default::default()
         };
-        let p = TelemetryPanel::new(&settings, Box::new(MemoryStore::default()), Arc::new(|| {}));
+        let p = TelemetryPanel::new(
+            &settings,
+            Box::new(MemoryStore::default()),
+            Arc::new(|| {}),
+            TelemetryHub::default(),
+        );
         (p, settings)
     }
 
     #[test]
     fn off_means_no_thread_and_no_keychain_read() {
         let (p, _) = panel(false);
-        assert!(p.reader.is_none());
+        assert!(!p.hub.is_running());
         assert_eq!(p.saved, None);
         assert_eq!(p.status(), Status::Off);
     }

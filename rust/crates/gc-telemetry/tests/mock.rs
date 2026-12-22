@@ -5,11 +5,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gc_telemetry::{Passphrase, Reader, ReaderConfig, Status, Waker};
+use gc_telemetry::{AlertKind, Passphrase, Reader, ReaderConfig, Status, Waker};
 use sc_telemetry_mock::{sample_frames, MockServer};
+use sc_telemetry_proto::v1::vehicle_annunciator::AnnunciatorState;
 use sc_telemetry_proto::v1::{
     ActorFrame, ActorLocation, ActorState, FrameHeader, GameFrame, GameState, LocationName,
-    TelemetryStreamResponse,
+    TelemetryStreamResponse, VehicleAnnunciator, VehicleFlight, VehicleFlightInstruments,
+    VehicleFrame, VehicleShields, VehicleState,
 };
 
 const PASS: &str = "placeholder-passphrase";
@@ -219,4 +221,104 @@ fn nothing_listening_reads_as_game_not_running() {
     let t = Instant::now();
     drop(r);
     assert!(t.elapsed() < Duration::from_secs(2));
+}
+
+/// In a ship: the first frames are calm, then the incoming-missile light
+/// comes on and stays on.
+fn ship_frames(n: usize, missile_from: usize) -> Vec<TelemetryStreamResponse> {
+    let mut v = frames(n);
+    for (i, f) in v.iter_mut().enumerate() {
+        let misl = if i >= missile_from {
+            AnnunciatorState::MajorFlashing
+        } else {
+            AnnunciatorState::Nominal
+        };
+        f.vehicle = Some(VehicleFrame {
+            state: Some(VehicleState {
+                name: "Placeholder Ship".into(),
+                class_name: "PLACEHOLDER_Ship".into(),
+                manufacturer: "Placeholder Works".into(),
+                annunciators: Some(VehicleAnnunciator {
+                    misl: misl as i32,
+                    ..Default::default()
+                }),
+                flight: Some(VehicleFlight {
+                    instruments: Some(VehicleFlightInstruments {
+                        speed: 210.0,
+                        hydrogen_fuel: 0.8,
+                        radar_altitude: 4000.0,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                shields: Some(VehicleShields {
+                    level: 0.7,
+                    faces: vec![0.9, 0.5, 0.7, 0.7],
+                }),
+                health: Some(0.95),
+                ..Default::default()
+            }),
+        });
+    }
+    v
+}
+
+#[test]
+fn an_incoming_missile_raises_one_alert_and_nothing_reaches_the_game() {
+    let rt = runtime();
+    let server = rt.block_on(
+        MockServer::builder()
+            .frames(ship_frames(600, 60))
+            .interval(Duration::from_millis(20))
+            .passphrase(PASS)
+            .actions([("placeholder_action", "placeholder")])
+            .start(),
+    );
+    let (w, _) = waker();
+    let r = Reader::start(on(server.addr().port()), pass(PASS), w).unwrap();
+    wait_for(&r, "connected", Status::is_connected);
+    let end = Instant::now() + Duration::from_secs(15);
+    let mut started = Vec::new();
+    while !started
+        .iter()
+        .any(|a: &gc_telemetry::Alert| a.kind == AlertKind::IncomingMissile)
+    {
+        assert!(Instant::now() < end, "no missile alert; got {started:?}");
+        std::thread::sleep(Duration::from_millis(50));
+        started.extend(r.take_alerts());
+    }
+    assert!(r.active_alerts().contains(&AlertKind::IncomingMissile));
+    // It holds, and does not start again while the light stays on.
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(r
+        .take_alerts()
+        .iter()
+        .all(|a| a.kind != AlertKind::IncomingMissile));
+    // The cockpit numbers came through.
+    let snap = r.snapshot().unwrap();
+    let ship = snap.ship.unwrap();
+    assert_eq!(ship.shield_faces.len(), 4);
+    assert_eq!(ship.health, Some(0.95));
+    assert_eq!(ship.speed, Some(210.0));
+    assert!(ship.light("MISL").is_major());
+    // Alerts only show: not one action call reached the game.
+    assert!(server.counters().trigger_calls.is_empty());
+}
+
+#[test]
+fn a_switched_off_alert_stays_quiet_against_the_mock() {
+    let rt = runtime();
+    let server = rt.block_on(
+        MockServer::builder()
+            .frames(ship_frames(400, 0))
+            .interval(Duration::from_millis(20))
+            .passphrase(PASS)
+            .start(),
+    );
+    let r = Reader::start(on(server.addr().port()), pass(PASS), waker().0).unwrap();
+    r.set_alerts_off([AlertKind::IncomingMissile].into_iter().collect());
+    wait_for(&r, "connected", Status::is_connected);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(r.take_alerts().is_empty());
+    assert!(r.active_alerts().is_empty());
 }

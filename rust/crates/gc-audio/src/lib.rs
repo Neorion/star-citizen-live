@@ -27,6 +27,7 @@
 
 pub mod backend;
 pub mod capture;
+pub mod chime;
 pub mod codec;
 pub mod cpal_backend;
 pub mod device;

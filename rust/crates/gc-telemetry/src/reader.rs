@@ -2,9 +2,9 @@
 //! keeps the latest-frame cell.
 //!
 //! While off, the thread sleeps on its command channel. While on, it wakes
-//! when the SDK's connection state changes and twice a second while frames
-//! arrive (to rebuild the snapshot and count frames). The 20-a-second frames
-//! themselves are never handled one by one here.
+//! when the SDK's connection state changes and four times a second while
+//! frames arrive (to rebuild the snapshot, check alerts and count frames).
+//! The 20-a-second frames themselves are never handled one by one here.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -15,14 +15,19 @@ use sc_telemetry_client::{ConnectionStatus, Passphrase};
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
+use crate::alerts::{Alert, AlertEngine, AlertKind, AlertsOff};
 use crate::{Snapshot, Status};
 
 /// Called (from the reader's thread) when the status changes kind, so the
 /// app can repaint. Never called per frame.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
-/// How often the snapshot is rebuilt while frames arrive.
-const REFRESH: Duration = Duration::from_millis(500);
+/// How often the snapshot is rebuilt (and alerts checked) while frames
+/// arrive. Four a second keeps an incoming-missile alert within a quarter
+/// second of the game's own light.
+const REFRESH: Duration = Duration::from_millis(250);
+/// Alerts the app has not picked up yet are dropped past this many.
+const MAX_PENDING: usize = 16;
 
 /// What the switch and the port box say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +50,7 @@ enum Cmd {
     Config(ReaderConfig),
     Passphrase(Option<Passphrase>),
     Reconnect,
+    AlertsOff(AlertsOff),
     Stop,
 }
 
@@ -52,6 +58,10 @@ enum Cmd {
 struct Shared {
     status: Option<Status>,
     snapshot: Option<Snapshot>,
+    /// Alerts that started since the app last asked.
+    pending: Vec<Alert>,
+    /// Alerts on right now, most urgent first.
+    active: Vec<AlertKind>,
 }
 
 /// The app's handle on the reader thread. Dropping it stops the thread.
@@ -80,6 +90,8 @@ impl Reader {
                 Status::Off
             }),
             snapshot: None,
+            pending: Vec::new(),
+            active: Vec::new(),
         }));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -111,6 +123,18 @@ impl Reader {
     pub fn reconnect(&self) {
         let _ = self.tx.send(Cmd::Reconnect);
     }
+    /// Switch alerts off (the rest stay on).
+    pub fn set_alerts_off(&self, off: AlertsOff) {
+        let _ = self.tx.send(Cmd::AlertsOff(off));
+    }
+    /// The alerts that started since the last call, most urgent first.
+    pub fn take_alerts(&self) -> Vec<Alert> {
+        std::mem::take(&mut lock(&self.shared).pending)
+    }
+    /// The alerts on right now, most urgent first.
+    pub fn active_alerts(&self) -> Vec<AlertKind> {
+        lock(&self.shared).active.clone()
+    }
     pub fn status(&self) -> Status {
         lock(&self.shared).status.clone().unwrap_or(Status::Off)
     }
@@ -138,6 +162,7 @@ struct Live {
     open: bool,
     last_seq: Option<(u64, Instant)>,
     ticks: u32,
+    alerts: AlertEngine,
 }
 
 impl Live {
@@ -161,6 +186,7 @@ impl Live {
             open: true,
             last_seq: None,
             ticks: 0,
+            alerts: AlertEngine::new(),
         }
     }
 }
@@ -183,6 +209,7 @@ impl State {
         let wake = g.status.as_ref().is_none_or(|old| !old.same_kind(&s));
         if !s.is_connected() {
             g.snapshot = None;
+            g.active.clear();
         }
         g.status = Some(s);
         drop(g);
@@ -199,6 +226,22 @@ impl State {
     fn set_snapshot(&self, s: Option<Snapshot>) {
         lock(&self.shared).snapshot = s;
     }
+    /// Keep the alerts that just started and wake the window for them.
+    fn set_alerts(&self, started: Vec<Alert>, active: Vec<AlertKind>) {
+        let mut g = lock(&self.shared);
+        let changed = g.active != active;
+        g.active = active;
+        let wake = !started.is_empty() || changed;
+        g.pending.extend(started);
+        let n = g.pending.len();
+        if n > MAX_PENDING {
+            g.pending.drain(..n - MAX_PENDING);
+        }
+        drop(g);
+        if wake {
+            (self.waker)();
+        }
+    }
 }
 
 async fn run(
@@ -210,6 +253,7 @@ async fn run(
 ) {
     let state = State { shared, waker };
     let mut live: Option<Live> = None;
+    let mut alerts_off = AlertsOff::new();
     let mut after_rejection = false;
     let mut refresh = tokio::time::interval(REFRESH);
     refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -245,12 +289,13 @@ async fn run(
                                 l.last_seq = None;
                                 l.ticks = 0;
                             }
+                            l.alerts.reset();
                             state.set_status(ours);
                         }
                         continue;
                     }
                     _ = refresh.tick(), if connected => {
-                        tick(l, &state);
+                        tick(l, &state, &alerts_off);
                         continue;
                     }
                 }
@@ -277,14 +322,15 @@ async fn run(
                 }
                 _ => live = None,
             },
+            Cmd::AlertsOff(off) => alerts_off = off,
         }
     }
     drop(live);
 }
 
-/// Rebuild the snapshot from the newest frame, and the frame rate once a
-/// second.
-fn tick(l: &mut Live, state: &State) {
+/// Rebuild the snapshot from the newest frame, check the alerts, and the
+/// frame rate once a second.
+fn tick(l: &mut Live, state: &State, alerts_off: &AlertsOff) {
     let (seq, snap) = {
         let frame = l.rx.frames.borrow();
         let Some(frame) = frame.as_ref() else {
@@ -296,10 +342,12 @@ fn tick(l: &mut Live, state: &State) {
             Snapshot::from_frame(frame, contract.current()),
         )
     };
+    let now = Instant::now();
+    let started = l.alerts.update(&snap, now, alerts_off);
     state.set_snapshot(Some(snap));
+    state.set_alerts(started, l.alerts.active());
     l.ticks += 1;
-    if l.ticks.is_multiple_of(2) {
-        let now = Instant::now();
+    if l.ticks.is_multiple_of(4) {
         if let (Some(seq), Some((prev, at))) = (seq, l.last_seq) {
             let secs = now.duration_since(at).as_secs_f64().max(0.001);
             let fps = (seq.saturating_sub(prev) as f64 / secs).round() as u32;

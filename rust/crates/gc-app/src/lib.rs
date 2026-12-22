@@ -8,11 +8,15 @@
 //! - [`overlay_view`] hosts the gc-overlay window as a deferred viewport.
 //! - [`settings`] holds the data folder, `app-settings.json` and `prefs.json`.
 //! - [`perf`] is the headless measurement mode (`gc-app --perf-report`).
+//! - [`cockpit`] is the Cockpit tab and [`cockpit_alerts`] the alert cards and
+//!   sounds, both fed by the game's own telemetry (display only).
 //!
 //! Spec: `rust/docs/port-specs/screens.md` section 1.
 
 pub mod alerts;
 pub mod autolock;
+pub mod cockpit;
+pub mod cockpit_alerts;
 pub mod links;
 pub mod overlay_view;
 pub mod perf;

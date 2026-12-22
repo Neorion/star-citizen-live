@@ -85,7 +85,14 @@ fn main() -> eframe::Result {
                 main: Arc::new(move || main_ctx.request_repaint_of(egui::ViewportId::ROOT)),
                 overlay: Arc::new(move || ctx.request_repaint_of(overlay_view::overlay_id())),
             };
-            let (registry, observers, feeds) = gc_app::assemble(&data_dir);
+            let (mut registry, observers, feeds) = gc_app::assemble(&data_dir);
+            // One telemetry reader, shared by Settings, the Cockpit tab and
+            // the alerts; empty until the player turns telemetry on.
+            let telemetry_hub = gc_app::telemetry_view::TelemetryHub::default();
+            registry.tab(
+                gc_app::cockpit::ORDER,
+                gc_app::cockpit::CockpitScreen::new(telemetry_hub.clone()),
+            );
             let mut cfg = RuntimeConfig::for_app(&data_dir, &app_settings);
             cfg.core.observers = observers;
             cfg.feeds = Some(feeds);
@@ -120,6 +127,7 @@ fn main() -> eframe::Result {
                 &shell_telemetry,
                 Box::new(gc_telemetry::secret::Keychain),
                 Arc::new(move || tele_ctx.request_repaint_of(egui::ViewportId::ROOT)),
+                telemetry_hub,
             );
             shell.attach_telemetry(telemetry);
             shell.attach_restart(restart_in);

@@ -20,15 +20,23 @@
 //!   never written to SQLite, settings or a crash report.
 //! - **Off by default** and idle-cheap: no thread work while off, a few
 //!   snapshot builds a second while connected.
+//! - **Alerts only show or sound** ([`alerts`]): the reader checks each
+//!   snapshot and hands the app the alerts that just started; nothing is
+//!   ever sent to the game.
 
+pub mod alerts;
 mod reader;
 pub mod secret;
 mod snapshot;
 mod status;
 
+pub use alerts::{Alert, AlertKind, AlertsOff, Severity};
 pub use reader::{Reader, ReaderConfig, Waker};
 pub use sc_telemetry_client::{Passphrase, PassphraseError, PASSPHRASE_HINT};
-pub use snapshot::{ContractInfo, QuantumInfo, Snapshot, VehicleInfo};
+pub use snapshot::{
+    ContractInfo, Light, QuantumInfo, ShipPanel, Snapshot, VehicleInfo, Vitals, WeaponInfo,
+    WeaponsPanel, LIGHT_NAMES, POWER_NAMES,
+};
 pub use status::Status;
 
 /// The game's default telemetry port.
@@ -59,21 +67,25 @@ pub const EXPLANATION: &[(&str, &str)] = &[
     (
         "What it does",
         "Reads the telemetry stream Star Citizen 5.0 offers to programs on this PC, using \
-         CIG's official SDK, and shows you where you are, your ship, quantum travel, your \
-         tracked contract and, if the game's Debug Info option is on, server frame rate, ping \
-         and shard.",
+         CIG's official SDK. The Cockpit tab shows where you are, your ship's shields, hull, \
+         fuel, flight numbers, warning lights, power and weapons, quantum travel and, on foot, \
+         your vitals. Alerts (incoming missile, low fuel, pull up and more) show at the top of \
+         the window and play a short sound; each one can be turned off. Settings also shows \
+         your tracked contract and, if the game's Debug Info option is on, server frame rate, \
+         ping and shard.",
     ),
     (
         "What it never does",
-        "It never presses, triggers or changes anything in the game. It never connects to \
-         another computer: only 127.0.0.1 on this PC. It never reads other players' data.",
+        "It never presses, triggers or changes anything in the game: alerts only show and \
+         sound. It never connects to another computer: only 127.0.0.1 on this PC. It never reads other players' data.",
     ),
     (
         "How it uses your data",
         "What it reads is shown to you only, on this PC. Only the latest frame is kept, in \
          memory, and dropped when the game stops or you turn this off. Nothing is written to \
-         disk, sent to a server, shared with your group or Fabric, or used to track you. Your \
-         player handle and aUEC balance are ignored.",
+         disk, sent to a server, shared with your group or Fabric, or used to track you. Desktop \
+         notifications for alerts stay off unless you turn them on. Your player handle and \
+         aUEC balance are ignored.",
     ),
     (
         "Your passphrase",

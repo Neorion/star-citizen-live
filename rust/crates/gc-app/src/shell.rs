@@ -371,6 +371,8 @@ pub struct Shell {
     voice_refreshed: Option<Option<String>>,
     /// Settings > Game telemetry (gc-telemetry), when attached.
     telemetry: Option<TelemetryPanel>,
+    /// The Cockpit alert cards (display and sound only).
+    alerts: crate::cockpit_alerts::AlertsUi,
 }
 
 impl Shell {
@@ -463,6 +465,30 @@ impl Shell {
             voice: None,
             voice_refreshed: None,
             telemetry: None,
+            alerts: Default::default(),
+        }
+    }
+
+    // ----- cockpit alerts -----
+
+    /// Take the alerts that started from the telemetry reader: play one
+    /// sound and send any desktop notifications the player turned on. The
+    /// cards themselves draw in [`Self::ui`]. Display and sound only.
+    fn take_alerts(&mut self, now: Instant) {
+        let Some(t) = &self.telemetry else {
+            return;
+        };
+        let out = self.alerts.take(
+            &t.hub(),
+            &self.settings.telemetry.alerts,
+            self.settings.notifications,
+            now,
+        );
+        if let Some(tone) = out.sound {
+            gc_audio::chime::play(tone, self.settings.telemetry.alerts.volume);
+        }
+        for (title, body) in out.notify {
+            let _ = self.host.send(HostCmd::Notify { title, body });
         }
     }
 
@@ -615,6 +641,7 @@ impl Shell {
     /// nothing asks for more frames; only events, the overlay and saving.
     fn hidden_frame(&mut self, ctx: &egui::Context) {
         self.drain_events();
+        self.take_alerts(Instant::now());
         if let Some(v) = self.voice.as_mut() {
             v.sync();
         }
@@ -1028,6 +1055,12 @@ impl Shell {
         // The player chose where to go: forget a tab a gate hid.
         self.screens.parked = None;
         let route = route.trim().trim_start_matches('#');
+        // `settings/<section>` opens the settings window at that section
+        // (the Cockpit tab's "Open Game telemetry settings").
+        if let Some(section) = route.strip_prefix("settings/") {
+            self.open_settings(section);
+            return;
+        }
         if route.starts_with('/') {
             let opened = self
                 .screens
@@ -1290,6 +1323,7 @@ impl Shell {
         self.st.gates = self.compute_gates();
         self.fix_selection();
         self.voice_frame(&ctx, now);
+        self.take_alerts(now);
 
         let gate_idx = {
             let g = &self.st.gates;
@@ -1317,6 +1351,9 @@ impl Shell {
             self.content(ui, now);
             self.settings_modal(&ctx, now);
             self.link_modal(&ctx);
+        }
+        if let Some(t) = &self.telemetry {
+            self.alerts.draw(&ctx, &t.hub(), now);
         }
         self.toasts.show(&ctx);
         self.handle_overlay(&ctx);
