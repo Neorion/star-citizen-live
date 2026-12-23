@@ -254,6 +254,9 @@ pub struct ContractInfo {
     pub objective: Option<String>,
     pub objectives_completed: u32,
     pub objectives_total: u32,
+    /// When it times out, UTC milliseconds since 1970; `None` without a
+    /// time limit.
+    pub ends_at_ms: Option<i64>,
 }
 
 impl Snapshot {
@@ -300,6 +303,7 @@ impl Snapshot {
                     .filter(|t| !t.is_empty()),
                 objectives_completed: details.objectives_completed,
                 objectives_total: details.objectives_total,
+                ends_at_ms: details.ends_at_unix_ms,
             });
         }
         s

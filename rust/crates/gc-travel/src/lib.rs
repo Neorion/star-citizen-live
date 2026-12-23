@@ -8,6 +8,8 @@
 //! - [`names`]: readable names for the game's destination ids.
 //! - [`here`]: "where you are", inferred from the live log (in memory
 //!   only), shown on the Home and Map tabs.
+//! - [`ships`]: where you left each ship, from the log or the game's
+//!   telemetry (`data_dir/travel/ships.json`), on the Cockpit tab.
 //! - [`store`]: the trips on the player's PC (`data_dir/travel/trips.json`),
 //!   the per-pair middle value and [`TravelHandle::estimate`], the lookup
 //!   for the route strip and stop-order suggestions.
@@ -27,6 +29,7 @@ pub mod learn;
 pub mod names;
 pub mod parse;
 pub mod seed;
+pub mod ships;
 pub mod store;
 mod ui;
 

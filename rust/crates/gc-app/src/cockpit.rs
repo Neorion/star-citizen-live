@@ -4,10 +4,11 @@
 //! In a ship: master mode, shields by face, hull, fuel, boost, flight
 //! numbers, the warning lights, power, weapons, countermeasures and quantum
 //! travel. On foot: your vitals and the air around you. Both show where you
-//! are and the alerts that hold now.
+//! are and the alerts that hold now. Below, with telemetry on or off: where
+//! you left your ships ([`gc_travel::ships`]).
 //!
 //! It reads the shared [`TelemetryHub`] and draws; it sends nothing to the
-//! game or to anyone else, and keeps nothing after the window closes. Only
+//! game or to anyone else. Only
 //! your own data is shown (the game sends no one else's), and your player
 //! handle and balance are never read.
 
@@ -16,6 +17,7 @@ use gc_screen::{Action, Cx, Screen};
 use gc_telemetry::{
     Light, ShipPanel, Snapshot, Status, Vitals, WeaponsPanel, LIGHT_NAMES, POWER_NAMES,
 };
+use gc_travel::ships::{self, ShipsHandle, ShipsPanel};
 use gc_ui_kit::{theme, widgets};
 use std::time::Duration;
 
@@ -32,11 +34,17 @@ pub const SETTINGS_ROUTE: &str = "settings/app/telemetry";
 
 pub struct CockpitScreen {
     hub: TelemetryHub,
+    ships: ShipsHandle,
+    ships_panel: ShipsPanel,
 }
 
 impl CockpitScreen {
-    pub fn new(hub: TelemetryHub) -> Self {
-        CockpitScreen { hub }
+    pub fn new(hub: TelemetryHub, ships: ShipsHandle) -> Self {
+        CockpitScreen {
+            hub,
+            ships,
+            ships_panel: ShipsPanel::default(),
+        }
     }
 }
 
@@ -60,6 +68,11 @@ impl Screen for CockpitScreen {
                     // Notice when the game comes up.
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
+                // Works from the game log too, so it shows either way.
+                ui.add_space(12.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("gc-cockpit-ships")
+                    .show(ui, |ui| self.ships(ui));
                 return;
             }
         };
@@ -67,7 +80,17 @@ impl Screen for CockpitScreen {
         let active = self.hub.active_alerts();
         egui::ScrollArea::vertical()
             .id_salt("gc-cockpit")
-            .show(ui, |ui| cockpit(ui, &snap, &active));
+            .show(ui, |ui| {
+                cockpit(ui, &snap, &active);
+                self.ships(ui);
+            });
+    }
+}
+
+impl CockpitScreen {
+    fn ships(&mut self, ui: &mut Ui) {
+        let now = ships::ms(&ships::now_stamp()).unwrap_or(0);
+        self.ships_panel.show(ui, &self.ships, now);
     }
 }
 

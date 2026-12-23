@@ -85,13 +85,13 @@ fn main() -> eframe::Result {
                 main: Arc::new(move || main_ctx.request_repaint_of(egui::ViewportId::ROOT)),
                 overlay: Arc::new(move || ctx.request_repaint_of(overlay_view::overlay_id())),
             };
-            let (mut registry, observers, feeds) = gc_app::assemble(&data_dir);
+            let (mut registry, observers, feeds, stores) = gc_app::assemble_with_stores(&data_dir);
             // One telemetry reader, shared by Settings, the Cockpit tab and
             // the alerts; empty until the player turns telemetry on.
             let telemetry_hub = gc_app::telemetry_view::TelemetryHub::default();
             registry.tab(
                 gc_app::cockpit::ORDER,
-                gc_app::cockpit::CockpitScreen::new(telemetry_hub.clone()),
+                gc_app::cockpit::CockpitScreen::new(telemetry_hub.clone(), stores.ships.clone()),
             );
             let mut cfg = RuntimeConfig::for_app(&data_dir, &app_settings);
             cfg.core.observers = observers;
@@ -106,6 +106,7 @@ fn main() -> eframe::Result {
                 started.voice_remote,
                 Arc::new(move || voice_ctx.request_repaint_of(egui::ViewportId::ROOT)),
             );
+            let overlay = started.overlay.clone();
             let shell_telemetry = app_settings.telemetry.clone();
             let mut shell = Shell::new(ShellParts {
                 registry,
@@ -120,6 +121,13 @@ fn main() -> eframe::Result {
                 overlay: Some(started.overlay),
             });
             shell.attach_voice(voice);
+            // What the reader notices goes to the local stores and overlay.
+            let wake_ctx = cc.egui_ctx.clone();
+            telemetry_hub.set_sink(gc_app::moment_links::sink(
+                stores,
+                overlay,
+                Arc::new(move || wake_ctx.request_repaint_of(overlay_view::overlay_id())),
+            ));
             // The game's own telemetry (off by default; its thread starts
             // only when the player turns it on).
             let tele_ctx = cc.egui_ctx.clone();

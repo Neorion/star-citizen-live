@@ -322,3 +322,61 @@ fn a_switched_off_alert_stays_quiet_against_the_mock() {
     assert!(r.take_alerts().is_empty());
     assert!(r.active_alerts().is_empty());
 }
+
+#[test]
+fn leaving_the_pilot_seat_reaches_the_app_without_a_window() {
+    use gc_telemetry::Moment;
+    use sc_telemetry_proto::v1::{ActorCrewRole, ActorLocomotionState};
+    let rt = runtime();
+    let mut v = ship_frames(600, usize::MAX);
+    for (i, f) in v.iter_mut().enumerate() {
+        let seated = i < 60;
+        let s = f.actor.as_mut().unwrap().state.as_mut().unwrap();
+        if seated {
+            s.locomotion = ActorLocomotionState::Seated as i32;
+            s.crew_role = ActorCrewRole::Pilot as i32;
+        } else {
+            s.locomotion = ActorLocomotionState::OnFoot as i32;
+            f.vehicle = None;
+        }
+    }
+    let server = rt.block_on(
+        MockServer::builder()
+            .frames(v)
+            .interval(Duration::from_millis(20))
+            .passphrase(PASS)
+            .start(),
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let r = Reader::start_with(
+        on(server.addr().port()),
+        pass(PASS),
+        waker().0,
+        Arc::new(move |m| {
+            let _ = tx.lock().unwrap().send(m);
+        }),
+    )
+    .unwrap();
+    let mut left = None;
+    while left.is_none() {
+        if let Moment::LeftShip(l) = rx.recv_timeout(Duration::from_secs(20)).expect("a moment") {
+            left = Some(l);
+        }
+    }
+    let l = left.unwrap();
+    assert_eq!(l.vehicle.class_name, "PLACEHOLDER_Ship");
+    // "Placeholder Moon" is where the frames put the player.
+    assert_eq!(l.places, vec!["Placeholder Moon".to_string()]);
+    // Turning it off clears the place.
+    r.set_config(ReaderConfig {
+        enabled: false,
+        port: server.addr().port(),
+    });
+    loop {
+        if rx.recv_timeout(Duration::from_secs(20)).expect("cleared") == Moment::Place(Vec::new()) {
+            break;
+        }
+    }
+    assert!(server.counters().trigger_calls.is_empty());
+}

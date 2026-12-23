@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
 use crate::alerts::{Alert, AlertEngine, AlertKind, AlertsOff};
+use crate::moments::{Moment, MomentSink, MomentTracker};
 use crate::{Snapshot, Status};
 
 /// Called (from the reader's thread) when the status changes kind, so the
@@ -82,6 +83,17 @@ impl Reader {
         passphrase: Option<Passphrase>,
         waker: Waker,
     ) -> std::io::Result<Reader> {
+        Self::start_with(config, passphrase, waker, Arc::new(|_| {}))
+    }
+
+    /// [`Self::start`], handing derived moments ([`crate::moments`]) to
+    /// `sink` from the reader's thread.
+    pub fn start_with(
+        config: ReaderConfig,
+        passphrase: Option<Passphrase>,
+        waker: Waker,
+        sink: MomentSink,
+    ) -> std::io::Result<Reader> {
         let (tx, rx) = mpsc::unbounded_channel();
         let shared = Arc::new(Mutex::new(Shared {
             status: Some(if config.enabled {
@@ -101,7 +113,7 @@ impl Reader {
             .spawn({
                 let shared = Arc::clone(&shared);
                 move || {
-                    runtime.block_on(run(rx, shared, waker, config, passphrase));
+                    runtime.block_on(run(rx, shared, waker, sink, config, passphrase));
                 }
             })?;
         Ok(Reader {
@@ -201,10 +213,21 @@ impl Drop for Live {
 struct State {
     shared: Arc<Mutex<Shared>>,
     waker: Waker,
+    sink: MomentSink,
+    moments: Mutex<MomentTracker>,
 }
 
 impl State {
+    fn track(&self, f: impl FnOnce(&mut MomentTracker) -> Vec<Moment>) {
+        let out = f(&mut self.moments.lock().unwrap_or_else(|p| p.into_inner()));
+        for m in out {
+            (self.sink)(m);
+        }
+    }
     fn set_status(&self, s: Status) {
+        if !s.is_connected() {
+            self.track(MomentTracker::reset);
+        }
         let mut g = lock(&self.shared);
         let wake = g.status.as_ref().is_none_or(|old| !old.same_kind(&s));
         if !s.is_connected() {
@@ -248,10 +271,16 @@ async fn run(
     mut cmds: mpsc::UnboundedReceiver<Cmd>,
     shared: Arc<Mutex<Shared>>,
     waker: Waker,
+    sink: MomentSink,
     mut config: ReaderConfig,
     mut passphrase: Option<Passphrase>,
 ) {
-    let state = State { shared, waker };
+    let state = State {
+        shared,
+        waker,
+        sink,
+        moments: Mutex::default(),
+    };
     let mut live: Option<Live> = None;
     let mut alerts_off = AlertsOff::new();
     let mut after_rejection = false;
@@ -344,6 +373,7 @@ fn tick(l: &mut Live, state: &State, alerts_off: &AlertsOff) {
     };
     let now = Instant::now();
     let started = l.alerts.update(&snap, now, alerts_off);
+    state.track(|t| t.update(&snap, now));
     state.set_snapshot(Some(snap));
     state.set_alerts(started, l.alerts.active());
     l.ticks += 1;

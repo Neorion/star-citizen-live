@@ -180,6 +180,7 @@ impl Db {
                 last_error = Some(format!("stability store not opened, kept in memory: {e}"));
                 let c = Connection::open_in_memory().expect("in-memory sqlite");
                 c.execute_batch(SCHEMA).expect("schema");
+                c.execute_batch(crate::health::SCHEMA).expect("schema");
                 c
             }
         };
@@ -219,8 +220,14 @@ impl Db {
         c.pragma_update(None, "journal_mode", "WAL")?;
         c.pragma_update(None, "synchronous", "NORMAL")?;
         c.execute_batch(SCHEMA)?;
+        // An added table: older builds leave it alone, so same version.
+        c.execute_batch(crate::health::SCHEMA)?;
         c.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(c)
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
     }
 
     fn meta(&self, key: &str) -> Option<String> {
@@ -240,7 +247,7 @@ impl Db {
         self.note(r.map(|_| ()));
     }
 
-    fn note(&mut self, r: rusqlite::Result<()>) {
+    pub(crate) fn note(&mut self, r: rusqlite::Result<()>) {
         if let Err(e) = r {
             self.last_error = Some(format!("stability store: {e}"));
         }

@@ -128,6 +128,7 @@ fn the_app_keeps_telemetry_out_of_what_it_shares() {
         "telemetry_view.rs",
         "cockpit.rs",
         "cockpit_alerts.rs",
+        "moment_links.rs",
         "shell.rs",
         "main.rs",
         "settings.rs",
@@ -147,6 +148,47 @@ fn the_app_keeps_telemetry_out_of_what_it_shares() {
         }
     }
     assert!(hits.is_empty(), "telemetry used in: {hits:?}");
+}
+
+/// What the reader feeds on this PC: the saved ship places, the minutes of
+/// server health, the Cargo position and the overlay's tracked contract.
+const FED_WORDS: &[&str] = &[
+    "ShipsHandle",
+    "gc_travel::ships",
+    "ships.json",
+    "server_health",
+    "HealthSample",
+    ".position()",
+    "TrackedContract",
+];
+
+#[test]
+fn what_telemetry_feeds_is_not_served_or_shared() {
+    let crates = rust_dir().join("crates");
+    let mut files = Vec::new();
+    for c in SHARING_CRATES {
+        // The overlay draws the tracked contract; its group view must not.
+        if *c != "gc-overlay" {
+            rust_files(&crates.join(c), &mut files);
+        }
+    }
+    files.push(crates.join("gc-overlay/src/group.rs"));
+    let app = crates.join("gc-app/src");
+    for f in ["server_feeds.rs", "runtime.rs"] {
+        let f = app.join(f);
+        assert!(f.exists(), "{} moved", f.display());
+        files.push(f);
+    }
+    let mut hits = Vec::new();
+    for f in &files {
+        let text = std::fs::read_to_string(f).unwrap();
+        for w in FED_WORDS {
+            if text.contains(w) {
+                hits.push(format!("{}: {w}", f.display()));
+            }
+        }
+    }
+    assert!(hits.is_empty(), "telemetry-fed data in: {hits:#?}");
 }
 
 #[test]

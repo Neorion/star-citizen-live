@@ -11,7 +11,7 @@
 use crate::widgets::{short_date_time, sub};
 use egui::{RichText, Ui};
 use gc_screen::{Action, Cx, Screen, ScreenClass};
-use gc_stability::{Basis, BuildRow, Snapshot, StabilityHandle, NAME};
+use gc_stability::{Basis, BuildRow, ServerHealth, Snapshot, StabilityHandle, NAME};
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets::{empty_state, panel, primary_button, stat_tile, tab_bar};
 
@@ -22,12 +22,14 @@ pub const STABILITY_TAB_ORDER: i32 = 18;
 enum View {
     Health,
     Ships,
+    Server,
 }
 
 pub struct StabilityScreen {
     store: StabilityHandle,
     seen: Option<u64>,
     snap: Snapshot,
+    server: ServerHealth,
     view: View,
     asked_replay: bool,
     wake_set: bool,
@@ -39,6 +41,7 @@ impl StabilityScreen {
             store,
             seen: None,
             snap: Snapshot::default(),
+            server: ServerHealth::default(),
             view: View::Health,
             asked_replay: false,
             wake_set: false,
@@ -60,6 +63,7 @@ impl StabilityScreen {
         if self.seen != Some(v) {
             self.seen = Some(v);
             self.snap = self.store.snapshot();
+            self.server = self.store.server_health();
         }
     }
 
@@ -251,6 +255,140 @@ impl StabilityScreen {
     }
 }
 
+/// `24.3`, or a dash.
+fn num(v: Option<f64>) -> String {
+    v.map_or_else(|| "\u{2014}".into(), |v| format!("{v:.1}"))
+}
+
+/// The game's own figures, once a minute (gc-stability's `health`).
+fn server_view(ui: &mut Ui, h: &ServerHealth) {
+    let Some(last) = h.recent.last() else {
+        empty_state(
+            ui,
+            "No server figures yet",
+            "Turn on Game telemetry in Settings, and the Debug Info option beside Game Telemetry in the game. One line a minute is then kept here while you play.",
+            None,
+        );
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        // A server simulating below about 15 frames a second feels it.
+        let slow = last.server_fps.is_some_and(|f| f < 15.0);
+        stat_tile(
+            ui,
+            &num(last.server_fps),
+            "Server frames/s",
+            slow.then_some(theme::WARNING),
+        );
+        stat_tile(ui, &num(last.ping_ms), "Ping, ms", None);
+        stat_tile(ui, &num(last.loss_percent), "Packet loss, %", None);
+        stat_tile(
+            ui,
+            &last
+                .hitches
+                .map_or_else(|| "\u{2014}".into(), |n| n.to_string()),
+            "Slow server frames",
+            None,
+        );
+        stat_tile(ui, &num(last.client_fps), "Your frames/s", None);
+    });
+    sub(
+        ui,
+        format!(
+            "Latest minute, {} UTC, on {}. Reported by the game.",
+            short_date_time(&last.at),
+            last.shard.as_deref().unwrap_or("an unnamed server")
+        ),
+    );
+    ui.add_space(8.0);
+    panel(ui, "Server frames a second, last hour of play", |ui| {
+        chart(ui, h);
+    });
+    ui.add_space(8.0);
+    panel(ui, "By server \u{2014} last played first", |ui| {
+        egui::Grid::new("stability-servers")
+            .striped(true)
+            .spacing([18.0, 6.0])
+            .show(ui, |ui| {
+                for t in [
+                    "Server",
+                    "Minutes",
+                    "Server frames/s",
+                    "Lowest",
+                    "Ping, ms",
+                    "Last played (UTC)",
+                ] {
+                    ui.label(RichText::new(t).size(11.0).color(theme::FAINT));
+                }
+                ui.end_row();
+                for r in &h.servers {
+                    ui.label(
+                        RichText::new(r.shard.as_deref().unwrap_or("not named"))
+                            .color(theme::INK_STRONG),
+                    );
+                    ui.label(r.minutes.to_string());
+                    ui.label(num(r.server_fps));
+                    ui.label(num(r.server_fps_low));
+                    ui.label(num(r.ping_ms));
+                    ui.label(short_date_time(&r.last_at));
+                    ui.end_row();
+                }
+            });
+    });
+    ui.add_space(4.0);
+    sub(ui, "Kept 30 days, on this computer only.");
+}
+
+/// One bar a minute, oldest left; its text says the same for a reader.
+fn chart(ui: &mut Ui, h: &ServerHealth) {
+    let top = h
+        .recent
+        .iter()
+        .filter_map(|s| s.server_fps)
+        .fold(30.0f64, f64::max);
+    let (rect, r) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().min(640.0), 80.0),
+        egui::Sense::hover(),
+    );
+    let step = rect.width() / h.recent.len().max(20) as f32;
+    for (i, s) in h.recent.iter().enumerate() {
+        let Some(f) = s.server_fps else { continue };
+        let x = rect.left() + i as f32 * step;
+        let y = rect.bottom() - rect.height() * (f / top) as f32;
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(x, y),
+                egui::pos2(x + (step - 2.0).max(1.0), rect.bottom()),
+            ),
+            1.0,
+            if f < 15.0 {
+                theme::WARNING
+            } else {
+                theme::ACCENT
+            },
+        );
+    }
+    let low = h
+        .recent
+        .iter()
+        .filter_map(|s| s.server_fps)
+        .fold(f64::MAX, f64::min);
+    let text = if low == f64::MAX {
+        "The game reported no server frame rate.".to_string()
+    } else {
+        format!(
+            "Between {low:.0} and {:.0} over {} minutes. Orange is below 15.",
+            h.recent
+                .iter()
+                .filter_map(|s| s.server_fps)
+                .fold(0.0, f64::max),
+            h.recent.len()
+        )
+    };
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &text));
+    sub(ui, text);
+}
+
 fn build_row(ui: &mut Ui, b: &BuildRow) {
     ui.label(RichText::new(&b.build).color(theme::INK_STRONG));
     ui.label(b.sessions.to_string());
@@ -316,10 +454,17 @@ impl Screen for StabilityScreen {
                 tab_bar(
                     ui,
                     &mut self.view,
-                    &[(View::Health, "Session health"), (View::Ships, "Ship usage")],
+                    &[
+                        (View::Health, "Session health"),
+                        (View::Ships, "Ship usage"),
+                        (View::Server, "Server health"),
+                    ],
                 );
                 ui.add_space(8.0);
-                if self.snap.totals.sessions == 0 && self.snap.ships.is_empty() {
+                if self.view != View::Server
+                    && self.snap.totals.sessions == 0
+                    && self.snap.ships.is_empty()
+                {
                     let body = if self.snap.replaying || self.snap.needs_replay {
                         "Reading your saved logs; sessions appear as they are found."
                     } else {
@@ -331,6 +476,7 @@ impl Screen for StabilityScreen {
                 match self.view {
                     View::Health => self.health(ui),
                     View::Ships => self.ships(ui),
+                    View::Server => server_view(ui, &self.server),
                 }
             });
     }

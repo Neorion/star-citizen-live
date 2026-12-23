@@ -2334,6 +2334,18 @@ Newest first. "Open" items wait for Neo.
 - Discord: saving a token starts the bot at once (sidecar behaviour), so the
   page says so and shows what it posts. Secrets are never read back.
 
+## Telemetry part 2 (2026-12-23, Neo: "Rest of telemetry", all local)
+
+- Derived moments leave the reader through a sink on its own thread, not
+  through the window: egui draws no frames while minimised, which is when
+  Neo plays. Only `gc-app/src/moment_links.rs` connects it to the stores.
+- Now saved to disk: where each ship was left, and one row a minute of
+  server health (30 days). The licence text says so. Neither has a server
+  route, Fabric message or group view, and a test checks it.
+- The log's guess of a ship's place is always marked inferred, with the age
+  of the place name; the log never says where the ship itself is.
+- Nyx I sector and settlement names are not fixed per id, so none is built in.
+
 ## Fabric parity round (2026-12-21, Neo: "Go as far as you can without me")
 
 - What was built, left out and checked: `docs/fabric-parity.md`.

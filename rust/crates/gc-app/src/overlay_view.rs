@@ -196,6 +196,18 @@ impl SharedOverlay {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Set the contract the player tracks (this PC's own line, drawn with
+    /// the stats, never in the group view); true when the overlay should
+    /// repaint.
+    pub fn set_tracked(&self, t: Option<gc_overlay::TrackedContract>) -> bool {
+        let mut g = self.lock();
+        if g.model.tracked == t {
+            return false;
+        }
+        g.model.tracked = t;
+        g.visible && g.view.shows_stats()
+    }
+
     /// Feed a bus message; returns true when the overlay should repaint.
     pub fn apply(&self, msg: &BusMessage) -> bool {
         let mut g = self.lock();

@@ -181,9 +181,78 @@ pub struct OverlayModel {
     /// with [`OverlayModel::set_player`]). A kill whose victim is this
     /// player is a death, as the JS feed labels it (`involves: 'death'`).
     pub player: Option<String>,
+    /// The contract the player tracks in game, set by the host. Local to
+    /// this PC: the group view never shows it.
+    pub tracked: Option<TrackedContract>,
     /// Clock seconds of the last death by a kill (to fold the corpse line
     /// that follows it into the same death).
     last_killed_at: Option<u32>,
+}
+
+/// The contract the player tracks, as the game reports it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TrackedContract {
+    pub title: String,
+    pub objective: Option<String>,
+    pub done: u32,
+    pub total: u32,
+    /// When it times out, UTC milliseconds since 1970.
+    pub ends_at_ms: Option<i64>,
+}
+
+impl TrackedContract {
+    /// `2 of 5 done, 1 h 4 min left`; `None` when there is nothing to say.
+    pub fn progress(&self, now_ms: i64) -> Option<String> {
+        let mut out = Vec::new();
+        if self.total > 0 {
+            out.push(format!("{} of {} done", self.done, self.total));
+        }
+        if let Some(end) = self.ends_at_ms {
+            // Rounded up, so "1 min left" is the last minute.
+            let min = (end - now_ms + 59_999).div_euclid(60_000);
+            out.push(match min {
+                i64::MIN..=0 => "time is up".to_string(),
+                1..=59 => format!("{min} min left"),
+                _ => format!("{} h {} min left", min / 60, min % 60),
+            });
+        }
+        (!out.is_empty()).then(|| out.join(", "))
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn tracked_box(ui: &mut Ui, t: &TrackedContract) {
+    ui.label(
+        RichText::new("Tracked contract")
+            .small()
+            .color(theme::ACCENT_INK),
+    );
+    let line = |ui: &mut Ui, text: RichText| {
+        ui.add(egui::Label::new(text.small()).truncate());
+    };
+    if !t.title.is_empty() {
+        line(
+            ui,
+            RichText::new(&t.title).strong().color(theme::OVERLAY_INK),
+        );
+    }
+    if let Some(o) = &t.objective {
+        line(ui, RichText::new(o).color(theme::OVERLAY_INK));
+    }
+    if let Some(p) = t.progress(now_ms()) {
+        line(ui, RichText::new(p).color(theme::OVERLAY_MUTED));
+    }
+    if t.ends_at_ms.is_some() {
+        // The countdown shows minutes.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs(20));
+    }
+    ui.add_space(6.0);
 }
 
 fn push(list: &mut VecDeque<String>, line: String) {
@@ -421,6 +490,9 @@ pub fn show_view(
                     stat(ui, model.counts.sessions, "sessions");
                 });
                 ui.add_space(6.0);
+                if let Some(t) = &model.tracked {
+                    tracked_box(ui, t);
+                }
                 // Lists scroll above a footer that always stays in view.
                 let footer_h = ui.text_style_height(&egui::TextStyle::Small) + 6.0;
                 egui::ScrollArea::vertical()
@@ -964,5 +1036,54 @@ mod tests {
         h.get_by_label("Done").click();
         h.run_steps(2);
         assert_eq!(h.state().as_slice(), &[OverlayAction::Done]);
+    }
+
+    #[test]
+    fn the_tracked_contract_shows_with_the_stats_only() {
+        let t = TrackedContract {
+            title: "Placeholder haul".into(),
+            objective: Some("Deliver to Placeholder Port".into()),
+            done: 2,
+            total: 5,
+            ends_at_ms: Some(3_600_000 + 4 * 60_000),
+        };
+        assert_eq!(t.progress(0).unwrap(), "2 of 5 done, 1 h 4 min left");
+        assert_eq!(
+            t.progress(3_600_000 + 3 * 60_000 + 1).unwrap(),
+            "2 of 5 done, 1 min left"
+        );
+        assert!(t.progress(9_000_000).unwrap().ends_with("time is up"));
+        assert_eq!(TrackedContract::default().progress(0), None);
+        for (view, shown) in [
+            (OverlayView::Stats, true),
+            (OverlayView::Both, true),
+            (OverlayView::Group, false),
+        ] {
+            let model = OverlayModel {
+                tracked: Some(TrackedContract {
+                    ends_at_ms: None,
+                    ..t.clone()
+                }),
+                ..Default::default()
+            };
+            let mut first = true;
+            let mut h = Harness::builder()
+                .with_size(vec2(300.0, 420.0))
+                .build_ui(move |u| {
+                    if first {
+                        theme::apply_overlay(u.ctx());
+                        first = false;
+                        return;
+                    }
+                    show_view(u, &model, &GroupOverlay::default(), view, false);
+                });
+            h.run_steps(3);
+            assert_eq!(
+                h.query_by_label("Placeholder haul").is_some(),
+                shown,
+                "{view:?}"
+            );
+            assert_eq!(h.query_by_label("2 of 5 done").is_some(), shown);
+        }
     }
 }

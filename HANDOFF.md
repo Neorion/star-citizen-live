@@ -1,6 +1,6 @@
 # HANDOFF: pick up here (any session, any machine)
 
-*Last updated 2026-12-21. Update this file whenever you
+*Last updated 2026-12-23. Update this file whenever you
 stop work. Every hand-over must include it (Neo's rule, 2026-12-19).*
 
 ## 1. Read these first, in this order
@@ -31,7 +31,23 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
 `claude/u1-log-50-*` have **no work left that is not on `rust-rebuild`**
 (checked 2026-12-19).
 
-## 3. State as of 2026-12-21
+## 3. State as of 2026-12-23
+
+- **Telemetry round U3, part 2 (Neo: "Rest of telemetry"): built.** Where you
+  left your ships, server health in Stability, "You are here" in Cargo,
+  tracked contract on the overlay. Details and what is not verified: PICKUP,
+  "U3 results, part 2". Tested against CIG's mock server only; the feed has
+  never run against the live game. The game was seen listening on port 2942
+  on 2026-12-23, so its telemetry option is on. The log-based ship list was
+  seen working on his live game the same day (telemetry off).
+- **Small open question in Cargo:** the route strip and the Next card can
+  name the same stop differently (PICKUP, "U3 results, part 2").
+- **App check (2026-12-22, build `57c44f5`, real logs):** Home, Cockpit,
+  Deaths, Stability, Map, Cargo and Game contracts looked at. Fixed: route
+  cards overlapping their buttons, bare numbers in the Map's recent list,
+  wrong Nyx I names from U1. Not looked at: Ledger, Fleets, Mining, Network,
+  Quiet servers, Settings.
+- **5.0 cargo and ship-destroyed lines: verified** on 18 logs (PICKUP, U1).
 
 - **Fabric parity round (2026-12-21, Neo: "Go as far as you can without me"):
   built.** Chat, groups, people, presence, account switch, network, Discord,
@@ -58,8 +74,6 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
 - **CI:** all jobs passed on `92c65ad` after one rerun. The Windows speed check
   failed once at 3.6 s on a slow runner, then passed at 0.4 s. On `0dda6a1`, the
   tests and the Windows exe passed; check the speed and MSI jobs.
-- **Not yet seen by a person in the running app:** the "Where you are" line and
-  the Deaths change. Only automated tests have checked them.
 
 ## 4. In flight / next (each needs Neo's go unless marked)
 
@@ -67,14 +81,15 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
    list is in `rust/BRIEF.md`, "Proposed next: a better Map". **Not started:
    Neo picks which ones.** Known flaw: the Map tab is `ScreenClass::Sidecar`, so
    it is hidden when the sidecar is off, even for its log-only parts.
-2. **U1 cargo check**: waits on Neo playing a 5.0 hauling contract and taking
-   one contract screenshot.
+2. **One 5.0 contract screenshot** from Neo, for the screenshot reader.
 3. **U2/U3 telemetry**: Neo accepted CIG's Developer Terms on 2026-12-20 (UTC)
    and Eric confirmed nothing in the app is paid. U2, the read-only reader
    (`gc-telemetry`, Settings > Game telemetry), is built; see "U2 results" in
-   `rust/PICKUP.md`. Building now needs `protoc` on PATH; installing it on Neo's
-   PC needs his yes. A release with the reader also needs a support and privacy
-   contact. U3 waits on Neo picking the order.
+   `rust/PICKUP.md`. U3 parts 1 and 2 are built. **Next: Neo turns it on**
+   (Settings > Game telemetry, passphrase from the game) and flies; then check
+   PICKUP's "Not verified" list. Building needs `protoc` on PATH (installed on
+   Neo's PC 2026-12-22). A release with the reader also needs a support and
+   privacy contact. Left of U3: cleaner travel times, T6, T7.
 4. **Publishing:** on 2026-12-19, Neo said "Publish pre-release". The first public
    **pre-release** is `rust-v0.1.0-pre.20261219`: the unsigned MSI from commit
    `0dda6a1` plus `SHA256SUMS.txt`. Still open: the signing key, the real version

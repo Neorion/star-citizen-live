@@ -98,4 +98,29 @@ fn stability_tab_pictures() {
     h.event(egui::Event::PointerGone);
     h.run_steps(4);
     h.snapshot_options("27b-stability-ships", &opts);
+    for m in 0..45u32 {
+        let fps = 18.0 + 10.0 * (f64::from(m) / 6.0).sin();
+        st.add_health(&gc_stability::HealthSample {
+            at: format!("2030-01-01T10:{m:02}:00.000Z"),
+            shard: Some(
+                if m < 20 {
+                    "pub_test_one"
+                } else {
+                    "pub_test_two"
+                }
+                .into(),
+            ),
+            server_fps: Some(fps),
+            server_fps_low: Some(fps - 4.0),
+            hitches: Some(m % 5),
+            ping_ms: Some(150.0 + f64::from(m)),
+            loss_percent: Some(0.1),
+            client_fps: Some(72.0),
+        });
+    }
+    h.get_by_label("Server health").click();
+    h.run_steps(2);
+    h.event(egui::Event::PointerGone);
+    h.run_steps(4);
+    h.snapshot_options("27c-stability-server", &opts);
 }

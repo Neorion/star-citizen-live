@@ -61,7 +61,7 @@ These rules are not optional:
 | Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
 | Voice | Group voice and push-to-talk | Built 2026-12-03, final merge `0c29aeb`: two app copies talk over a real WebRTC mesh with fake audio devices and push-to-talk gates the sound; the mesh links with a real headless Chrome both ways, including Chrome's hidden (mDNS) addresses, here and on the Linux CI machine (verified). CI run 47089648029 passed the Windows and Linux tests and both speed tests (Windows 4 GiB: launch to live feed 675 and 633 ms, 55 to 59 MB, idle CPU 0.01 to 0.03 %) (verified); the MSI installed, passed its self-check with the bundled Node sidecar healthy, and uninstalled cleanly (verified). macOS was not tested: GitHub had no macOS machine free on three runs (jobs cancelled with "not acquired by Runner"); run `cargo test --workspace` on the MacBook first. Real microphones, speakers, an Electron peer and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
 | Round 5 | Review findings 9 to 17 (not 14), Passport leftovers, stability and ship-usage tracking | Built 2026-12-03, merged at `8019c11`: 915 Rust tests pass (verified, Linux). CI run 47198402588 on `0b5d865` (same code plus docs) passed the Windows and Linux tests, both speed tests (Windows 4 GiB: launch to live feed 640 and 639 ms, 55 to 64 MB, idle CPU 0.01 to 0.03 %, no archive re-read) and the MSI install, self-check and uninstall (verified); macOS was cancelled again for lack of a free machine, so run `cargo test --workspace` on the MacBook first. Real game logs on SNOWFLAKE, an installed Electron history folder and a real phone scanning the QR code not tried yet (inferred) |
-| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check waits on Neo's first 5.0 hauling session; Neo accepted CIG's Developer Terms on 2026-12-20 (UTC) and Eric confirmed nothing in the app is paid; U2 (the telemetry reader) built 2026-12-20, see "U2 results"; U3 part 1 (Cockpit tab and alerts, Neo's pick) built 2026-12-22, see "U3 results, part 1"; the rest of U3 waits on Neo |
+| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check done 2026-12-23 on his first 5.0 hauls; Neo accepted CIG's Developer Terms on 2026-12-20 (UTC) and Eric confirmed nothing in the app is paid; U2 (the telemetry reader) built 2026-12-20, see "U2 results"; U3 part 1 (Cockpit tab and alerts, Neo's pick) built 2026-12-22, see "U3 results, part 1"; part 2 (ship places, server health, Cargo "you are here", tracked contract on the overlay) built 2026-12-23, see "U3 results, part 2"; not yet run against the live game |
 | Next | Try voice and the Stability tab on SNOWFLAKE; finding 14 and the open decisions below (Neo's call); per-app account-sync rows; new features in "Feature backlog" below | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
@@ -1083,6 +1083,56 @@ Built on branch `u2/telemetry`, merged to `rust-rebuild`. What exists:
   Windows and macOS keep it.
 - macOS not compiled or tested (no Mac machine; Mac work is off).
 
+### U3 results, part 2: ships, server health, Cargo, overlay (2026-12-23)
+
+Neo picked "Rest of telemetry" on 2026-12-22: T3, T5, T8 and T4, all local
+to his PC.
+
+- **Derived moments (`gc-telemetry/src/moments.rs`).** The reader's thread
+  turns snapshots into four moments: left a pilot seat, the place changed,
+  the tracked contract changed, one minute of server health passed. They go
+  to a sink (`gc-app/src/moment_links.rs`), not through the window, so they
+  work while the app is minimised. Raw frames are never passed on. Going to
+  the menu is not "leaving the ship".
+- **T3, where you left your ships** (`gc-travel/src/ships.rs`, bottom of the
+  Cockpit tab, with telemetry on or off). From the game when telemetry is
+  on; else from the log (`vehicle:control` plus the last place the log
+  named, marked "inferred from your log" with that place's age). The game's
+  report wins over the log's guess of the same exit (within 2 minutes).
+  Stored and destroyed come from the log. Saved in `travel/ships.json`: ship
+  class and name, place, time, law, server; no ids, handle or position.
+- **T5, Stability > Server health** (`gc-stability/src/health.rs`, table
+  `server_health`, 30 days). One row a minute, only while the game's Debug
+  Info option is on: latest figures, last hour as bars, one row per server.
+- **T8, Cargo "You are here"** on the Fly card and the route strip. Matching
+  was tightened: being in Pyro no longer matches "Endgame ... of Pyro VI".
+  Quantum distance left is on the Cockpit tab only.
+- **T4, tracked contract on the overlay**: title, objective, done of total,
+  minutes left. In the stats and combined views, never the group view.
+- **Boundary tests** also check that none of this data is named in the
+  server, bridge, Fabric, voice or group-overlay code.
+- **Also fixed:** Cargo route cards drew their text over the Earlier and
+  Later buttons; the Map's recent list showed bare object numbers.
+
+**Seen live 2026-12-23** (scratch copy of his data, his running game,
+telemetry off): the log-based ship list caught three seat exits (Hull C, Nox,
+Dragonfly Pink) near Levski.
+
+**Open question, Cargo:** for a contract with several drop-offs, the Next
+card uses the destination in the title ("Levski") while the route strip and
+By location say "Unnamed stop J", because `location::by_place` trusts the
+title only for one-stop contracts. Seen on "DIRECT Bulk Haul | Everus Harbor
+> Levski" (four parcels, two positions). Pick one rule for both.
+
+**Not verified:** any telemetry against the live game (the tests use CIG's
+mock server). To check on the first real run: the vehicle class names match the
+log's (else a ship shows twice), how detailed the place names are, and what
+the seat fields say in the moment after standing up.
+
+**Known test quirk:** `gc-app --test perf_mode` fails on Neo's PC, also on
+the unchanged `57c44f5` build, because it finds his 1,679 real logs besides
+its two samples and runs out of its 60 seconds. It passes on CI.
+
 **Before any release that includes the reader (release blockers):**
 
 1. A support and privacy contact (Neo to name it); it goes in
@@ -1091,10 +1141,10 @@ Built on branch `u2/telemetry`, merged to `rust-rebuild`. What exists:
    also shown in Settings) before download, and the independence line.
 3. Neo's yes to the release itself.
 
-**Building on Neo's PC now needs `protoc`** (the Protocol Buffers compiler)
-on PATH, because the SDK generates its code at build time. CI installs it
-itself. Installing it on Neo's PC needs his yes (for example
-`winget install Google.Protobuf`); agents never install it unasked.
+**Building needs `protoc`** (the Protocol Buffers compiler) on PATH, because
+the SDK generates its code at build time. CI installs it itself. On Neo's PC
+it was installed on 2026-12-22 with his yes (winget, libprotoc 36.2); a shell
+opened before then needs its PATH refreshed.
 
 **U3, features (Neo picks the order):**
 
@@ -1110,7 +1160,9 @@ itself. Installing it on Neo's PC needs his yes (for example
 Alerts (T2) only show or sound; they never press anything in the game
 (licence section 4).
 
-The "Last ship location" backlog item should wait for U1 and U3: the
+T3, T4, T5 and T8 are built (part 2 above). Left: Travel, T6, T7.
+
+The "Last ship location" backlog item was to wait for U1 and U3: the
 log-only version would lose its zone and position source (see
 `vehicle:destroy` above), while the feed gives the place by name.
 
@@ -1207,10 +1259,12 @@ elevator itself is the `CSCLoadingPlatformManager` platform-state line
 
 - `gc_travel::names` (used by Travel times, the Cargo route strip and the
   Map tab's "Where you are") now names `nyx1` (Nyx I, the game's own start
-  name in route lines), eight Nyx I sectors and 14 settlements and hubs,
-  taken from Neo's 5.0 logs, where the game writes each name in brackets
-  beside its id (for example `sector_ht_a_swamp_001 (Planters Claim)`).
-  The ninth sector was not in the logs yet. Guild halls appear only as a
+  name in route lines). **Corrected 2026-12-23:** the fixed names for
+  eight sectors and 14 settlements were wrong and are removed. The game's
+  names move between ids: `sector_ht_a_swamp_001` was "Planters Claim" in
+  the 2026-12-18 logs and "Holcomb Territories" from 2026-12-20, on the same
+  build 13468618; why is not known. The app now says what the id says ("Nyx I
+  swamp sector", "Nyx I logistics hub"). Guild halls appear only as a
   building inside a hub (`ht_a_guildhall`) and as contract-board consoles
   (Interstellar Transport Guild, Mercenary Guild): no named guild hall
   place to add. Whether quantum targets on Nyx I use these ids is not
@@ -1224,19 +1278,18 @@ elevator itself is the `CSCLoadingPlatformManager` platform-state line
 
 **U1: what is still waiting, and the next step.**
 
-1. **U1's cargo check (Neo):** play one 5.0 hauling contract, ideally to a
-   freight elevator with two or more contracts at once, then re-run
-   `rule_check` and `check_logs` on the LIVE folder. What it must show is
-   in `docs/cargo-load-planner.md` ("5.0 freight elevator candidates").
+1. **U1's cargo check: done 2026-12-23** (`rule_check`, 18 logs of 5.0.0
+   build 13468618, 270,441 lines). The hauling lines parse on 5.0: 20
+   contract accepts, 24 deliver lines, 123 objective states, 860 markers, 10
+   mission ends. The freight elevator questions in
+   `docs/cargo-load-planner.md` were not looked at again.
 2. **One 5.0 contract screenshot (Neo)** from Medal, for the screenshot
    reader: the 5.0 contract boards are new, so the reader's layout may
    have changed.
-3. **Ship destroyed on 5.0:** verified on 4.10 only; confirm on the first
-   5.0 log with a `<Vehicle Destroyed>` line (the rule check counts it).
-4. **Not checked in the running app:** the "Where you are" line (Home and
-   Map tabs) and the Deaths changes were tested by unit tests only.
-5. U2 (telemetry reader) still waits on Neo's licence decision; nothing of
-   the SDK is in the code.
+3. **Ship destroyed on 5.0: verified 2026-12-23:** 117 lines on 5.0.0 build
+   13468618, all read.
+4. **Seen in the running app 2026-12-22** (build `57c44f5`, his real logs):
+   the "Where you are" line and the Deaths tab.
 
 ## Open decisions (need Neo)
 

@@ -48,6 +48,7 @@ Data: a synthetic log archive from `gc-perf gen` (placeholder pilots `TestPilot`
 | 25-wallet.png | Wallet (regtest, hub offline): plain explanation, Retry and the raw detail; escrow and group wallet panels |
 | 26-files.png | Files tab (Advanced mode on, sidecar running, Document Exchange on with `SC_DOCUMENTS=1`) |
 | 27-stability-health.png | Stability tab, Session health: sessions, verified and inferred crashes, disconnects; one row per game build with the average session length (inferred) and disconnects by cause category; recent crashes (cause 30013) with time to crash and signal; the verified or inferred note for each number. Rendered headless on 2026-12-03 (branch round5/stability) by `cargo test -p gc-screens-local --features snapshots --test stability_snapshots` with placeholder logs; tab content only, not a real window |
+| 27c-stability-server.png | Stability tab, Server health: latest minute, last hour of server frame rate as bars, one row per server (same headless render, 2026-12-23, placeholder data) |
 | 27b-stability-ships.png | Stability tab, Ship usage: hours per ship (hour-bucket presence, inferred), sessions and last flown (same headless render) |
 
 Not captured: Discord, detail pages.

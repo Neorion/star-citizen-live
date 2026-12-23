@@ -4,7 +4,9 @@
 //! (Options > Comms, FOIP, VR & Head Tracking > Game Telemetry). This crate
 //! connects to that stream with the player's passphrase and keeps one
 //! latest-frame cell: a small [`Snapshot`] of where the player is, what they
-//! fly and how the server runs. Nothing else is kept.
+//! fly and how the server runs. A few derived moments ([`moments`]: a ship
+//! was left, the place or tracked contract changed, a minute of server
+//! health) are handed to the app; raw frames never are.
 //!
 //! Rules this crate keeps, and tests check (tests/boundaries.rs):
 //!
@@ -25,12 +27,14 @@
 //!   ever sent to the game.
 
 pub mod alerts;
+pub mod moments;
 mod reader;
 pub mod secret;
 mod snapshot;
 mod status;
 
 pub use alerts::{Alert, AlertKind, AlertsOff, Severity};
+pub use moments::{HealthMinute, LeftShip, Moment, MomentSink};
 pub use reader::{Reader, ReaderConfig, Waker};
 pub use sc_telemetry_client::{Passphrase, PassphraseError, PASSPHRASE_HINT};
 pub use snapshot::{
@@ -69,10 +73,10 @@ pub const EXPLANATION: &[(&str, &str)] = &[
         "Reads the telemetry stream Star Citizen 5.0 offers to programs on this PC, using \
          CIG's official SDK. The Cockpit tab shows where you are, your ship's shields, hull, \
          fuel, flight numbers, warning lights, power and weapons, quantum travel and, on foot, \
-         your vitals. Alerts (incoming missile, low fuel, pull up and more) show at the top of \
-         the window and play a short sound; each one can be turned off. Settings also shows \
-         your tracked contract and, if the game's Debug Info option is on, server frame rate, \
-         ping and shard.",
+         your vitals, and where you left your ships. Alerts (incoming missile, low fuel, pull up and more) show at the top of \
+         the window and play a short sound; each one can be turned off. Your tracked \
+         contract shows on the overlay, the Cargo tab marks the stop you are at and, if the \
+         game's Debug Info option is on, the Stability tab shows server frame rate and ping.",
     ),
     (
         "What it never does",
@@ -81,9 +85,11 @@ pub const EXPLANATION: &[(&str, &str)] = &[
     ),
     (
         "How it uses your data",
-        "What it reads is shown to you only, on this PC. Only the latest frame is kept, in \
-         memory, and dropped when the game stops or you turn this off. Nothing is written to \
-         disk, sent to a server, shared with your group or Fabric, or used to track you. Desktop \
+        "What it reads is shown to you only, on this PC. Live numbers stay in \
+         memory and are dropped when the game stops or you turn this off. Two things are saved, \
+         in the app's data folder on this PC: where you last left each ship (name, place, time, \
+         server), and one line a minute of server health, kept 30 days. Nothing is sent to a \
+         server, shared with your group or Fabric, or used to track you. Desktop \
          notifications for alerts stay off unless you turn them on. Your player handle and \
          aUEC balance are ignored.",
     ),

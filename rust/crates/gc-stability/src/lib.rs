@@ -26,10 +26,12 @@
 //! is stored. Data stays on this machine; nothing is sent anywhere.
 
 mod db;
+mod health;
 mod observer;
 mod rollup;
 mod time;
 
+pub use health::{HealthSample, ServerHealth, ServerRow};
 pub use observer::StabilityObserver;
 pub use rollup::{BuildRow, CrashRow, Label, ShipRow, Snapshot, Totals, LABELS};
 

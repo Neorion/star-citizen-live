@@ -11,7 +11,8 @@
 use egui::{RichText, Ui};
 use gc_telemetry::secret::SecretStore;
 use gc_telemetry::{
-    Alert, AlertKind, AlertsOff, Passphrase, Reader, ReaderConfig, Snapshot, Status, Waker,
+    Alert, AlertKind, AlertsOff, MomentSink, Passphrase, Reader, ReaderConfig, Snapshot, Status,
+    Waker,
 };
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets;
@@ -28,11 +29,15 @@ pub const TITLE: &str = "Game telemetry";
 /// The one telemetry reader, shared by Settings, the Cockpit tab and the
 /// shell's alerts. Empty until the player turns telemetry on.
 #[derive(Clone, Default)]
-pub struct TelemetryHub(Arc<Mutex<Option<Reader>>>);
+pub struct TelemetryHub {
+    reader: Arc<Mutex<Option<Reader>>>,
+    /// Where derived moments go; set before the reader starts.
+    sink: Arc<Mutex<Option<MomentSink>>>,
+}
 
 impl TelemetryHub {
     fn with<R>(&self, f: impl FnOnce(&Reader) -> R) -> Option<R> {
-        self.0
+        self.reader
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
@@ -42,7 +47,19 @@ impl TelemetryHub {
         self.with(|_| ()).is_some()
     }
     fn put(&self, r: Reader) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+        *self.reader.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+    }
+    /// Where the reader's derived moments go (`moment_links`). Call it
+    /// before the reader starts.
+    pub fn set_sink(&self, sink: MomentSink) {
+        *self.sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    }
+    fn sink(&self) -> MomentSink {
+        self.sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| Arc::new(|_| {}))
     }
     pub fn status(&self) -> Status {
         self.with(Reader::status).unwrap_or(Status::Off)
@@ -131,7 +148,12 @@ impl TelemetryPanel {
             return;
         }
         let pass = self.load_passphrase();
-        match Reader::start(Self::config(settings), pass, self.waker.clone()) {
+        match Reader::start_with(
+            Self::config(settings),
+            pass,
+            self.waker.clone(),
+            self.hub.sink(),
+        ) {
             Ok(r) => {
                 r.set_alerts_off(settings.alerts.off_set());
                 self.hub.put(r);

@@ -179,3 +179,28 @@ fn new_lines_show_without_input() {
     feed(&st, "/logs/a.log", false, &fixture());
     until(&mut h, "the new build", |h| has(h, "4.8.184.9000001"));
 }
+
+#[test]
+fn server_health_says_how_to_turn_it_on_then_lists_servers() {
+    let d = tempfile::tempdir().unwrap();
+    let st = StabilityHandle::open(d.path(), d.path());
+    let mut h = harness(&st);
+    h.get_by_label("Server health").click();
+    h.step();
+    h.step();
+    assert!(has(&h, "No server figures yet"));
+    for (m, fps) in [(0, 28.0), (1, 11.0)] {
+        st.add_health(&gc_stability::HealthSample {
+            at: format!("2030-01-01T10:0{m}:00.000Z"),
+            shard: Some("pub_test_one".into()),
+            server_fps: Some(fps),
+            server_fps_low: Some(fps - 2.0),
+            ping_ms: Some(140.0),
+            ..Default::default()
+        });
+    }
+    until(&mut h, "figures", |h| has(h, "pub_test_one"));
+    assert!(has(&h, "Between 11 and 28 over 2 minutes"));
+    assert!(has(&h, "Reported by the game"));
+    assert!(has(&h, "140.0"));
+}

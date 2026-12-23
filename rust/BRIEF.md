@@ -1,6 +1,6 @@
 # GoonCitizen (Rust edition): a plain-English brief
 
-*Last updated 2026-12-19. Written for Neo and for anyone joining the project.
+*Last updated 2026-12-23. Written for Neo and for anyone joining the project.
 For agents and developers, the detailed guides are [`PICKUP.md`](PICKUP.md)
 and [`../HANDOFF.md`](../HANDOFF.md).*
 
@@ -30,14 +30,15 @@ code. The Rust app never rewrites that code.
 | Map | A clickable galaxy → system → planet map, a place search and recent location reports | Yes |
 | Deaths | Your deaths and ship losses, and what caused them | No |
 | Ledger | Money spent and earned at kiosks and terminals, rebuilt from the log (*inferred*) | No |
-| Stability | Server crashes, disconnects and how long sessions lasted | No |
+| Cockpit | Your ship, shields, fuel, vitals and alerts, live from the game (needs Game telemetry on). Below it, where you left each ship, which also works from the log (*inferred*) | No |
+| Stability | Server crashes, disconnects and how long sessions lasted. Server health shows the server's frame rate and ping minute by minute (needs Game telemetry and its Debug Info option) | No |
 | Mining | A calculator: pick your ship, lasers, modules and gadget, type a rock's scan values, and see whether it will crack | No |
-| Cargo | Your hauling contracts as a pickup → drop-off board, with travel times between stops and a "suggest order" button | No |
+| Cargo | Your hauling contracts as a pickup → drop-off board, with travel times between stops and a "suggest order" button. Marks the stop you are at when Game telemetry is on | No |
 | Game contracts | Every contract of this game session from your log, active and done, with each objective's progress, plus Resync, Clear carried over and Clear finished | No |
 | Quiet servers | Estimated quiet times by region, in your own time zone | No |
 | Network, Groups, Chat, Wallet, Library, Files | Group and sharing features | Yes, plus an unlocked identity for some |
 
-There is also a small overlay on top of the game, a system-tray icon and
+There is also a small overlay on top of the game (with your tracked contract when Game telemetry is on), a system-tray icon and
 group voice with push-to-talk. Pop-ups tell you about invites, decisions and messages,
 also when the window is hidden; Settings has a switch for each kind.
 
@@ -62,25 +63,30 @@ builds 13468618 and 13119881):
 - **Still works:** quantum travel, location, logins, your ship spawning,
   leaving the pilot seat, and the death marker.
 - **Fixed:** ship destroyed. The game changed this line in 4.10, so the
-  app now reads the new line (verified on 4.10 logs). It is unconfirmed on
-  5.0 until a ship is destroyed there.
-- **Added:** Nyx I place names (8 sectors, 14 settlements and hubs), the
-  five new 5.0 ships, and a "Where you are" line on Home and Map.
-- **Not checkable yet:** cargo and contracts on 5.0. No 5.0 contract has
-  been played yet.
+  app now reads the new line (verified on 4.10 and, on 23 December, 5.0).
+- **Added:** the five new 5.0 ships, and a "Where you are" line on Home and
+  Map.
+- **Corrected:** the Nyx I place names added on 18 December were wrong. The
+  game moves those names around, so the app now describes the place instead
+  ("Nyx I swamp sector").
+- **Cargo and contracts on 5.0:** the lines from your first hauls are read
+  (verified on 18 of your logs, 23 December).
 
-Rounds **U2** and **U3** would use CIG's official telemetry feed. They wait
-on your decision about its licence (see below).
+Rounds **U2** and **U3** use CIG's official telemetry feed, on this PC only:
+the Cockpit tab, alerts, where you left your ships, server health, "You are
+here" in Cargo and your tracked contract on the overlay. All of it is built
+and tested against CIG's own test server; none has met the real game yet.
 
 ## What waits on you (Neo)
 
-1. **Play one 5.0 hauling contract**, ideally two or more delivered at a
-   freight elevator. That lets us confirm the cargo reading on 5.0.
+1. **Turn on Game telemetry**: in Settings > Game telemetry, paste the
+   passphrase from the game's options (Comms, FOIP, VR & Head Tracking), then
+   fly a ship, land and stand up. That is the first real test of the feed.
 2. **Take one 5.0 contract screenshot** with Medal for the screenshot reader.
 3. **In game:** check the Galaxy, Liberator, MPUV cargo module and cargo
    pod layouts.
-4. **SDK licence:** yes or no to building on CIG's telemetry SDK under its
-   Developer Terms.
+4. **A support and privacy contact** for the telemetry feature. CIG's terms
+   ask for one before any release that includes it.
 5. **Publishing:** whether, where and how to publish the app (GitHub
    Releases or not, and who holds the signing key). Nothing is published
    until you decide.

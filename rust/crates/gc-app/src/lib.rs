@@ -18,6 +18,7 @@ pub mod autolock;
 pub mod cockpit;
 pub mod cockpit_alerts;
 pub mod links;
+pub mod moment_links;
 pub mod overlay_view;
 pub mod perf;
 pub mod runtime;
@@ -47,6 +48,23 @@ pub fn registry(data_dir: &std::path::Path) -> Registry {
 /// read. The observers go into gc-core's config before it starts, so they
 /// see every stored line; the feeds go into [`runtime::RuntimeConfig`].
 pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers, ServerFeeds) {
+    let (r, obs, feeds, _) = assemble_with_stores(data_dir);
+    (r, obs, feeds)
+}
+
+/// The stores on this PC that the game's own reports also feed (see
+/// `moment_links`). None of them is served or shared.
+#[derive(Clone)]
+pub struct LocalStores {
+    pub ships: gc_travel::ships::ShipsHandle,
+    pub cargo: gc_cargo::CargoHandle,
+    pub stability: gc_stability::StabilityHandle,
+}
+
+/// [`assemble`], with the local stores.
+pub fn assemble_with_stores(
+    data_dir: &std::path::Path,
+) -> (Registry, Observers, ServerFeeds, LocalStores) {
     let mut r = Registry::default();
     let mut obs = Observers::default();
     // "Where you are": one observer (added by the places crate), shown on
@@ -62,19 +80,26 @@ pub fn assemble(data_dir: &std::path::Path) -> (Registry, Observers, ServerFeeds
     let insights = gc_insights::install(data_dir, &mut obs, &mut r);
     let ledger = gc_ledger::install(data_dir, &mut obs, &mut r);
     let stability = gc_stability::install(data_dir, &data_dir.join(runtime::ENGINE_DIR), &mut obs);
-    gc_screens_local::register_stability(&mut r, stability);
+    gc_screens_local::register_stability(&mut r, stability.clone());
     gc_screens_fleets::install(data_dir, &mut obs, &mut r);
     gc_screens_files::install(data_dir, &mut obs, &mut r);
     // Travel first: the Cargo tab's route strip shows its learned times.
     let travel = gc_travel::install(data_dir, &mut obs, &mut r);
-    gc_cargo::install(data_dir, &mut obs, &mut r, Some(travel));
+    let cargo = gc_cargo::install(data_dir, &mut obs, &mut r, Some(travel));
+    let ships = gc_travel::ships::ShipsHandle::open(&data_dir.join(gc_travel::FOLDER));
+    obs.add(ships.observer());
     let feeds = ServerFeeds {
         deaths: insights.deaths,
         shards: insights.shards,
         ledger,
         rescan_wait: server_feeds::RESCAN_WAIT,
     };
-    (r, obs, feeds)
+    let stores = LocalStores {
+        ships,
+        cargo,
+        stability,
+    };
+    (r, obs, feeds, stores)
 }
 
 /// The command that starts this program again with the arguments it was
