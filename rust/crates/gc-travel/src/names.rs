@@ -132,85 +132,6 @@ const TABLE: &[(&str, &str, Sureness)] = &[
     // Nyx.
     ("levski_all-001", "Levski", FromId),
     ("nyx1", "Nyx I", FromLogs),
-    // Nyx I (new in 5.0). The game writes each name in brackets beside the
-    // id ("sector_ht_a_swamp_001 (Planters Claim) ... in grid of nyx1",
-    // Neo's 5.0 logs, build 13468618, 2026-12-18). Eight of the nine
-    // sectors the patch notes name; the ninth was not in the logs yet.
-    ("sector_ht_a_alpine_001", "Eastern Expanse", GameText),
-    ("sector_ht_a_arctic_001", "Averson Region", GameText),
-    ("sector_ht_a_beach_001", "Keern Region", GameText),
-    (
-        "sector_ht_a_desert_001",
-        "Unified Autonomous Region",
-        GameText,
-    ),
-    ("sector_ht_a_forest_001", "Western Expanse", GameText),
-    ("sector_ht_a_grass_001", "Northern Reach", GameText),
-    ("sector_ht_a_mountains_001", "Fenwick Territories", GameText),
-    ("sector_ht_a_swamp_001", "Planters Claim", GameText),
-    // Nyx I settlements and hubs, same source.
-    (
-        "cluster_ht_a_agriculture_l_002_hq_grass",
-        "Steady Crossings",
-        GameText,
-    ),
-    (
-        "cluster_ht_a_agriculture_l_003_remote_low",
-        "Royal Vista",
-        GameText,
-    ),
-    ("cluster_ht_a_compound_l_001", "Peaceful Acres", GameText),
-    (
-        "cluster_ht_a_extraction_l_004_hq_high",
-        "Stormy Park",
-        GameText,
-    ),
-    (
-        "cluster_ht_a_extraction_l_005_remote_desert",
-        "Lucky Crest",
-        GameText,
-    ),
-    (
-        "cluster_ht_a_habitation_l_004_farming",
-        "Rising Fields",
-        GameText,
-    ),
-    (
-        "cluster_ht_a_habitation_l_005_farmingmining_tree",
-        "Keystone Hold",
-        GameText,
-    ),
-    (
-        "cluster_ht_a_habitation_l_007_remote_mining_high",
-        "Winter Dale",
-        GameText,
-    ),
-    (
-        "cluster_ht_a_habitation_l_008_remote_farming_low",
-        "Fiddler's Fields",
-        GameText,
-    ),
-    (
-        "cluster_ht_a_habitation_l_010_remote_miningscience_desert",
-        "Noble Hold",
-        GameText,
-    ),
-    (
-        "cluster_ht_a_logistics_l_001",
-        "Splintered Territory",
-        GameText,
-    ),
-    ("cluster_ht_a_logistics_l_002_hq", "Stormy Fields", GameText),
-    (
-        "cluster_ht_a_logistics_l_003_low_beach",
-        "Happy Crest",
-        GameText,
-    ),
-    (
-        "cluster_ht_a_surveyance_s_004_remote",
-        "Monument Landings",
-        GameText,
-    ),
 ];
 
 /// Ids that name a kind of place, not one place: every rest stop is
@@ -276,8 +197,39 @@ pub fn lookup(id: &str) -> Option<(&'static str, Sureness)> {
         .map(|&(_, n, s)| (n, s))
 }
 
+/// Nyx I's sectors and settlements (`sector_ht_a_swamp_001`,
+/// `cluster_ht_a_compound_l_001`), described by what the id says. The game
+/// gives each a proper name in the log ("Planters Claim"), but those names
+/// move between places: logs of 2026-12-18 and logs from 2026-12-20 on, both
+/// build 13468618, give the same sector different names. Why is not known,
+/// so no fixed name is right.
+fn nyx1_area(id: &str) -> Option<String> {
+    let id = id.to_ascii_lowercase();
+    let word = |rest: &str| rest.split('_').next().unwrap_or("").to_string();
+    if let Some(r) = id.strip_prefix("sector_ht_a_") {
+        return Some(format!("Nyx I {} sector", word(r)));
+    }
+    let kind = match word(id.strip_prefix("cluster_ht_a_")?).as_str() {
+        "agriculture" => "farming settlement",
+        "extraction" => "mining settlement",
+        "habitation" => "settlement",
+        "logistics" => "logistics hub",
+        "science" => "science outpost",
+        "surveyance" => "survey outpost",
+        "compound" => "compound",
+        _ => "outpost",
+    };
+    Some(format!("Nyx I {kind}"))
+}
+
 /// The name to show for a destination id.
 pub fn name(id: &str) -> Name {
+    if let Some(text) = nyx1_area(id) {
+        return Name {
+            text,
+            sure: Some(FromId),
+        };
+    }
     match lookup(id) {
         Some((n, s)) => Name {
             text: n.to_string(),
@@ -318,6 +270,9 @@ pub fn location(code: &str) -> Name {
     }
     if let Some((n, s)) = lookup(code) {
         return named(n, s);
+    }
+    if let Some(n) = nyx1_area(code) {
+        return named(&n, FromId);
     }
     if let Some(r) = code.strip_prefix("RR_") {
         let mut parts = r.split('_');
@@ -476,8 +431,12 @@ mod tests {
         assert_eq!(a.text, "Area18");
         assert!(a.unnamed());
         assert_eq!(location("Stanton4_NewBabbage").text, "New Babbage");
-        assert_eq!(location("sector_ht_a_swamp_001").text, "Planters Claim");
-        assert_eq!(name("SECTOR_HT_A_GRASS_001").text, "Northern Reach");
+        assert_eq!(location("sector_ht_a_swamp_001").text, "Nyx I swamp sector");
+        assert_eq!(name("SECTOR_HT_A_GRASS_001").text, "Nyx I grass sector");
+        assert_eq!(
+            location("cluster_ht_a_logistics_l_001").text,
+            "Nyx I logistics hub"
+        );
         assert_eq!(name("nyx1").text, "Nyx I");
     }
 
