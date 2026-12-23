@@ -49,6 +49,14 @@ static TOKEN: LazyLock<Regex> =
 static GENERIC: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^(stanton|pyro|nyx)\s+system$").expect("system rule"));
 
+/// A system, planet or numbered planet ("Pyro VI"), in lower case: too wide
+/// to say which stop someone is at.
+pub fn is_wide(name: &str) -> bool {
+    static NUMBERED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(stanton|pyro|nyx)( [ivx]+)?$").expect("planet rule"));
+    NUMBERED.is_match(name) || BODY_ORDER.iter().any(|b| b.eq_ignore_ascii_case(name))
+}
+
 /// The body a station or landing zone is on, from its name.
 pub fn body_of_station(name: &str) -> Option<String> {
     let n = name.to_lowercase();

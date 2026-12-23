@@ -181,6 +181,10 @@ impl MapScreen {
                 for r in &rows {
                     let Some(slug) = s(r, "slug") else { continue };
                     let name = s(r, "name").unwrap_or(slug);
+                    // A bare number is an object in the game, not a place.
+                    if name.bytes().all(|b| b.is_ascii_digit()) {
+                        continue;
+                    }
                     let n = r["playerCount"].as_u64().unwrap_or(0);
                     let meta = format!("{n} player{}", if n == 1 { "" } else { "s" });
                     if row(ui, name, &meta).clicked() {

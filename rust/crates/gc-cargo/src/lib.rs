@@ -490,14 +490,14 @@ impl CargoHandle {
         self.lock().book.clone()
     }
 
-    /// Where the player is, from a live source (none yet: see
-    /// [`route::Position`]).
+    /// Where the player is, from the game's telemetry when that is
+    /// on (see [`route::Position`]).
     pub fn position(&self) -> Option<route::Position> {
         self.lock().position.clone()
     }
 
-    /// Sets or clears the live position (the future telemetry reader, and
-    /// tests). Repaints when it changes; never saved.
+    /// Sets or clears the live position (gc-app, from the telemetry
+    /// reader). Repaints when it changes; never saved.
     pub fn set_position(&self, p: Option<route::Position>) {
         let mut st = self.lock();
         if st.position != p {

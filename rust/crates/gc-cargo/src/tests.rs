@@ -426,3 +426,21 @@ fn cards_by_stage_and_stops_in_route_order() {
     assert_eq!(next_stop(&s, Some(&nowhere)), Some(0));
     assert_eq!(next_stop(&[], Some(&at)), None);
 }
+
+#[test]
+fn being_in_a_system_or_at_a_planet_is_not_being_at_its_stops() {
+    use crate::route::Position;
+    let at = |places: &[&str]| Position {
+        places: places.iter().map(|p| p.to_string()).collect(),
+        source: "test".into(),
+    };
+    let endgame = "Endgame at the L3 Lagrange of Pyro VI";
+    assert!(!at(&["Pyro"]).at(endgame));
+    assert!(!at(&["Pyro", "Pyro VI"]).at(endgame));
+    assert!(at(&["Pyro", "Pyro VI", "Endgame"]).at(endgame));
+    assert!(!at(&["Stanton"]).at("Stanton Gateway"));
+    assert!(at(&["Pyro", "Stanton Gateway"]).at("Stanton Gateway"));
+    assert!(!at(&["Stanton", "Hurston"]).at("HUR-L1 Green Glade Station"));
+    assert!(at(&["Stanton", "Green Glade Station"]).at("HUR-L1 Green Glade Station"));
+    assert!(!at(&["Stanton", "Hurston"]).at(""));
+}

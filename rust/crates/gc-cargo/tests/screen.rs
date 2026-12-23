@@ -196,7 +196,10 @@ fn a_live_position_marks_the_stop_you_are_at() {
     }));
     h.run();
     assert!(has(&h, "You are here"));
-    assert!(has(&h, "Location from game telemetry (test)."));
+    assert!(has(
+        &h,
+        "You are at HUR-L2 Faithful Dream Station, reported by game telemetry (test)."
+    ));
 }
 
 fn plan_prefs() -> Prefs {

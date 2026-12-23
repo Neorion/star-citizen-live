@@ -2509,11 +2509,17 @@ fn next_card(
             format!("Stop {} of {total} \u{b7} {left} after this", i + 1),
         );
         match at {
-            Some(p) => sub(ui, format!("Location from {}.", p.source)),
+            Some(p) => sub(
+                ui,
+                match p.places.last() {
+                    Some(l) => format!("You are at {l}, reported by {}.", p.source),
+                    None => format!("Location from {}.", p.source),
+                },
+            ),
             None => sub(
                 ui,
                 "Location: not known. Advances as the log reports pickups and deliveries; \
-                 live location needs the game's 5.0 data feed.",
+                 live location needs Game telemetry (Settings).",
             ),
         }
         if let Some(t) = tracked {

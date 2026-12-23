@@ -297,6 +297,16 @@ fn the_route_strip_lists_stops_with_the_hold_between_and_reorders() {
     assert!(has(&h, "Drop 16 SCU Hydrogen"));
     assert!(has(&h, "/ 180"));
     // Later moves the first stop to second; the order is remembered.
+    // The buttons sit below every line of the first card, not beside them
+    // (cards overlapped in the app on 2026-12-22).
+    let later = h.query_all_by_label("Later").next().unwrap().rect();
+    let words = h
+        .query_all_by_label_contains("Pick up")
+        .chain(h.query_all_by_label_contains("Drop "))
+        .map(|n| n.rect())
+        .filter(|r| r.intersects(later))
+        .count();
+    assert_eq!(words, 0, "card text under its buttons");
     h.query_all_by_label("Later").next().unwrap().click();
     h.run();
     assert!(has(&h, "Your order"), "{:?}", labels(&h));

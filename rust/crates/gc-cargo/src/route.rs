@@ -537,10 +537,8 @@ pub struct Stop {
     pub shot: bool,
 }
 
-/// Where the player is, from a live source. Nothing fills it yet: the
-/// game's local data feed (5.0 telemetry, PICKUP T0) reports place names
-/// (system, planet, station) but no coordinates. Kept as a seam so the Fly
-/// view can use it the day the feed is readable.
+/// Where the player is, from a live source: the game's telemetry, when the
+/// player turned it on (gc-app fills it). Place names only, no coordinates.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Position {
     /// Place names, widest first, e.g. Stanton, Crusader, Seraphim Station.
@@ -552,11 +550,28 @@ pub struct Position {
 impl Position {
     /// True when this position is at `place` (case-insensitive, either name
     /// containing the other, so "Seraphim Station" matches "Seraphim").
+    ///
+    /// A system or planet only matches a stop of that very name: being in
+    /// Pyro is not being at "Endgame at the L3 Lagrange of Pyro VI".
     pub fn at(&self, place: &str) -> bool {
-        let p = place.to_lowercase();
-        self.places.iter().any(|x| {
-            let x = x.to_lowercase();
-            !x.is_empty() && (x == p || x.contains(&p) || p.contains(&x))
+        let full = place.trim().to_lowercase();
+        // The stop's own name, without where it lies.
+        let p = [" at the ", " above ", " on "]
+            .iter()
+            .filter_map(|w| full.find(w))
+            .min()
+            .map_or(full.as_str(), |i| full[..i].trim_end());
+        if p.is_empty() {
+            return false;
+        }
+        self.places.iter().enumerate().any(|(i, x)| {
+            let x = x.trim().to_lowercase();
+            if x.is_empty() {
+                return false;
+            }
+            x == p
+                || x == full
+                || (i > 0 && !places::is_wide(&x) && (x.contains(p) || p.contains(&x)))
         })
     }
 }

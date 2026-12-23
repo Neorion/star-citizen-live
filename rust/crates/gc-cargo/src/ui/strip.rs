@@ -99,15 +99,31 @@ pub(super) enum StripAsk {
 
 /// A stop's card: its words are the drag handle; Earlier and Later sit
 /// below, outside it, so a press is never taken for a drag.
-fn stop_card(ui: &mut Ui, n: usize, s: &StripStop, last: usize) -> Option<(usize, usize)> {
+fn stop_card(
+    ui: &mut Ui,
+    n: usize,
+    s: &StripStop,
+    last: usize,
+    here: bool,
+) -> Option<(usize, usize)> {
     let mut mv = None;
     Frame::new()
         .fill(theme::WASH)
-        .stroke(Stroke::new(1.0, theme::LINE))
+        .stroke(Stroke::new(
+            1.0,
+            if here { theme::ACCENT } else { theme::LINE },
+        ))
         .corner_radius(theme::RADIUS)
         .inner_margin(Margin::same(6))
         .show(ui, |ui| {
             ui.set_width(CARD_W);
+            if here {
+                ui.label(
+                    RichText::new("You are here")
+                        .size(11.0)
+                        .color(theme::ACCENT),
+                );
+            }
             let id = egui::Id::unique(("cargo-strip-stop", n));
             ui.dnd_drag_source(id, n, |ui| {
                 ui.set_width(CARD_W);
@@ -354,10 +370,22 @@ impl CargoScreen {
                                         ui.horizontal_top(|ui| {
                                             for k in i..j {
                                                 let stop = &s.stops[k];
+                                                let here = self
+                                                    .position
+                                                    .as_ref()
+                                                    .is_some_and(|p| p.at(&stop.label));
                                                 let (pressed, dropped) = ui
                                                     .dnd_drop_zone::<usize, _>(
                                                         Frame::new(),
-                                                        |ui| stop_card(ui, k, stop, last),
+                                                        |ui| {
+                                                            // The strip lays out left to
+                                                            // right; a card's own lines
+                                                            // stack.
+                                                            ui.vertical(|ui| {
+                                                                stop_card(ui, k, stop, last, here)
+                                                            })
+                                                            .inner
+                                                        },
                                                     );
                                                 if let Some((from, to)) = pressed.inner {
                                                     ask = Some(StripAsk::Order(strip::moved(
