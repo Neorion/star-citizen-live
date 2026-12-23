@@ -1118,11 +1118,13 @@ to his PC.
 telemetry off): the log-based ship list caught three seat exits (Hull C, Nox,
 Dragonfly Pink) near Levski.
 
-**Open question, Cargo:** for a contract with several drop-offs, the Next
-card uses the destination in the title ("Levski") while the route strip and
-By location say "Unnamed stop J", because `location::by_place` trusts the
-title only for one-stop contracts. Seen on "DIRECT Bulk Haul | Everus Harbor
-> Levski" (four parcels, two positions). Pick one rule for both.
+**Cargo, one rule for stop names (Neo, 2026-12-23):** the destination in a
+contract's title names every drop-off the log does not name, on the route
+strip and By location as on the Next card (before, "Unnamed stop J" beside
+"Levski"). It is inferred and the weakest name: a delivery line, a name typed
+by hand or a screenshot wins, and "Name this place" stays on such a drop-off.
+Two positions stay two entries. Only one-stop titles are remembered in
+`places.json`.
 
 **Not verified:** any telemetry against the live game (the tests use CIG's
 mock server). To check on the first real run: the vehicle class names match the

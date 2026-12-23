@@ -1899,8 +1899,14 @@ fn place_panel(
             title.color(theme::MUTED)
         };
         ui.label(title).on_hover_text(p.source.label());
-        // A place the log has not named can be named by hand.
-        let by_hand = matches!(p.source, NameSource::Unnamed | NameSource::Hand);
+        // A place the log has not named can be named by hand, and so can a
+        // drop-off named only from a title, which may be wrong for one stop
+        // of several.
+        let by_hand = match p.source {
+            NameSource::Unnamed | NameSource::Hand => true,
+            NameSource::Title => !p.dropoffs.is_empty(),
+            _ => false,
+        };
         if let Some(pos) = p.pos.filter(|_| by_hand) {
             ui.horizontal_wrapped(|ui| {
                 let held = (p.source == NameSource::Hand).then_some(p.label.as_str());

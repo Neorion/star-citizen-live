@@ -352,19 +352,17 @@ pub fn by_place(board: &Board, book: &PlaceBook) -> Vec<Place> {
     let mut places: Vec<Place> = Vec::new();
     for m in board.missions.values().filter(|m| m.outcome().is_none()) {
         pickup_rows(board, book, m, &mut places);
-        let one_stop = m.parcels.len() == 1;
         for p in m.parcels.values() {
             let own = p
                 .station
                 .clone()
                 .filter(|s| !places::is_generic_system(s))
                 .map(|s| (s, NameSource::Delivery))
-                .or_else(|| {
-                    m.title_dropoff
-                        .clone()
-                        .filter(|_| one_stop)
-                        .map(|s| (s, NameSource::Title))
-                });
+                // The title's one destination stands for every stop the log
+                // does not name (Neo, 2026-12-23), as on the Next card.
+                // It is only shown: `Board` still learns a place's name
+                // from the title of one-stop contracts alone.
+                .or_else(|| Some((m.title_dropoff.clone()?, NameSource::Title)));
             let amount = p.amount();
             let row = Row {
                 mission_id: m.mission_id.clone(),

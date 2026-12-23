@@ -40,8 +40,8 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
   never run against the live game. The game was seen listening on port 2942
   on 2026-12-23, so its telemetry option is on. The log-based ship list was
   seen working on his live game the same day (telemetry off).
-- **Small open question in Cargo:** the route strip and the Next card can
-  name the same stop differently (PICKUP, "U3 results, part 2").
+- **Cargo stop names:** the contract title's destination now names every
+  drop-off the log does not name, on all Cargo cards (Neo, 2026-12-23).
 - **App check (2026-12-22, build `57c44f5`, real logs):** Home, Cockpit,
   Deaths, Stability, Map, Cargo and Game contracts looked at. Fixed: route
   cards overlapping their buttons, bare numbers in the Map's recent list,

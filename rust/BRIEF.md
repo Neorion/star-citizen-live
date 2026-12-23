@@ -33,7 +33,7 @@ code. The Rust app never rewrites that code.
 | Cockpit | Your ship, shields, fuel, vitals and alerts, live from the game (needs Game telemetry on). Below it, where you left each ship, which also works from the log (*inferred*) | No |
 | Stability | Server crashes, disconnects and how long sessions lasted. Server health shows the server's frame rate and ping minute by minute (needs Game telemetry and its Debug Info option) | No |
 | Mining | A calculator: pick your ship, lasers, modules and gadget, type a rock's scan values, and see whether it will crack | No |
-| Cargo | Your hauling contracts as a pickup → drop-off board, with travel times between stops and a "suggest order" button. Marks the stop you are at when Game telemetry is on | No |
+| Cargo | Your hauling contracts as a pickup → drop-off board, with travel times between stops and a "suggest order" button. Marks the stop you are at when Game telemetry is on. Drop-offs the log does not name use the contract title's destination (*inferred*) | No |
 | Game contracts | Every contract of this game session from your log, active and done, with each objective's progress, plus Resync, Clear carried over and Clear finished | No |
 | Quiet servers | Estimated quiet times by region, in your own time zone | No |
 | Network, Groups, Chat, Wallet, Library, Files | Group and sharing features | Yes, plus an unlocked identity for some |

@@ -2345,6 +2345,8 @@ Newest first. "Open" items wait for Neo.
 - The log's guess of a ship's place is always marked inferred, with the age
   of the place name; the log never says where the ship itself is.
 - Nyx I sector and settlement names are not fixed per id, so none is built in.
+- Cargo: a contract title's destination names all its unnamed drop-offs (Neo:
+  "Yes, use the title"). Shown only; a multi-stop title teaches no place name.
 
 ## Fabric parity round (2026-12-21, Neo: "Go as far as you can without me")
 

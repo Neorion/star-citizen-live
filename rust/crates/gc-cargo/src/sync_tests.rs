@@ -2908,6 +2908,37 @@ fn several_pickups_are_not_named_against_the_place_table() {
 }
 
 #[test]
+fn a_title_names_every_stop_the_log_does_not_but_teaches_no_place() {
+    let h = CargoHandle::in_memory();
+    h.apply_lines(&[
+        start(T0),
+        marker_at(M1, &format!("dropoff_{G1}_0"), NEAR, 7),
+        marker_at(M1, &format!("dropoff_{G1}_1"), FAR, 7),
+        accept(
+            "2026-06-28T18:01:00.000Z",
+            M1,
+            "Master | DIRECT Bulk Haul | Placeholder Yard > Placeholder Station",
+        ),
+    ]);
+    let places = by_place(&h);
+    let drops: Vec<&Place> = places.iter().filter(|p| !p.dropoffs.is_empty()).collect();
+    assert_eq!(drops.len(), 2, "two positions stay two places");
+    for p in &drops {
+        assert_eq!(p.label, "Placeholder Station");
+        assert_eq!(p.source, NameSource::Title);
+    }
+    // One of the two may be elsewhere, so nothing is remembered...
+    assert_eq!(h.places().name(&[100, 0, 0]), None);
+    assert_eq!(h.places().name(&[5000, 0, 0]), None);
+    // ...and a name given by hand wins.
+    assert!(h.name_place([5000, 0, 0], Some("Placeholder Dock")));
+    assert_eq!(
+        at(&by_place(&h), "Placeholder Dock").source,
+        NameSource::Hand
+    );
+}
+
+#[test]
 fn an_a_to_b_title_names_both_ends() {
     let h = CargoHandle::in_memory();
     h.apply_lines(&[
