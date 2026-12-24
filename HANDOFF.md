@@ -1,6 +1,6 @@
 # HANDOFF: pick up here (any session, any machine)
 
-*Last updated 2026-12-23. Update this file whenever you
+*Last updated 2026-12-24. Update this file whenever you
 stop work. Every hand-over must include it (Neo's rule, 2026-12-19).*
 
 ## 1. Read these first, in this order
@@ -31,8 +31,13 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
 `claude/u1-log-50-*` have **no work left that is not on `rust-rebuild`**
 (checked 2026-12-19).
 
-## 3. State as of 2026-12-23
+## 3. State as of 2026-12-24
 
+- **UI profiles (Neo: "All four"): built.** Clean (default), Flight Deck,
+  Hologram and Bridge, switched live in Settings > Appearance, with Reduce
+  motion and a pause while the window is not in front. Tests and clippy pass
+  on Linux; not yet seen on Windows or timed on SNOWFLAKE. Details: PICKUP,
+  "UI profiles round"; design choices: DECISIONS, "UI profiles".
 - **Telemetry round U3, part 2 (Neo: "Rest of telemetry"): built.** Where you
   left your ships, server health in Stability, "You are here" in Cargo,
   tracked contract on the overlay. Details and what is not verified: PICKUP,
