@@ -1,0 +1,23 @@
+[package]
+name = "gc-safety"
+description = "Disconnect safety net: what was at risk when the game dropped you from a server, and a recovery checklist (local only, no player ids)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gc-model.workspace = true
+gc-core = { path = "../gc-core" }
+gc-parse = { path = "../gc-parse" }
+gc-screen = { path = "../gc-screen" }
+gc-ui-kit = { path = "../gc-ui-kit" }
+egui = "0.38"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+gc-screen = { path = "../gc-screen", features = ["testing"] }
+egui_kittest = "0.38"
+tempfile = "3"

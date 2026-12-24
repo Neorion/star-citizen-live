@@ -179,6 +179,7 @@ sync) are in [`PICKUP.md`](PICKUP.md).
 | `crates/gc-screens-*` | Screens: local, identity, social, places, fleets, files |
 | `crates/gc-insights`, `gc-ledger` | Deaths and shards; ledger and mining |
 | `crates/gc-stability` | Crashes and disconnects per game build, hours per ship (local only, no player ids) |
+| `crates/gc-safety` | Disconnect safety net: what was at risk when the game dropped you, and a recovery checklist (local only, no player ids) |
 | `crates/gc-overlay`, `gc-capture` | In-game overlay; screen capture |
 | `crates/gc-voice`, `gc-voice-rtc`, `gc-audio`, `gc-ptt`, `gc-screens-voice` | Group voice: session and settings, WebRTC (Web Real-Time Communication) mesh, microphone/speakers and Opus, push-to-talk keys, voice screens |
 | `crates/gc-update`, `gc-perf` | Updater; synthetic archive and speed test |

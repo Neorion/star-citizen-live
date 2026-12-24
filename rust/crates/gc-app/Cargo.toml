@@ -32,6 +32,8 @@ gc-ledger = { path = "../gc-ledger" }
 gc-stability = { path = "../gc-stability" }
 gc-cargo = { path = "../gc-cargo" }
 gc-travel = { path = "../gc-travel" }
+# Disconnect safety net: what was at risk when the game dropped you.
+gc-safety = { path = "../gc-safety" }
 gc-screens-fleets = { path = "../gc-screens-fleets" }
 gc-screens-files = { path = "../gc-screens-files" }
 gc-update = { path = "../gc-update" }

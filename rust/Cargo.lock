@@ -2116,6 +2116,7 @@ dependencies = [
  "gc-overlay",
  "gc-parse",
  "gc-ptt",
+ "gc-safety",
  "gc-screen",
  "gc-screens-files",
  "gc-screens-fleets",
@@ -2299,6 +2300,22 @@ dependencies = [
  "serde_json",
  "windows-sys 0.61.2",
  "x11-dl",
+]
+
+[[package]]
+name = "gc-safety"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "gc-core",
+ "gc-model",
+ "gc-parse",
+ "gc-screen",
+ "gc-ui-kit",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

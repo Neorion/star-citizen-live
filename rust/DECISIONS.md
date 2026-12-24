@@ -2369,3 +2369,18 @@ Newest first. "Open" items wait for Neo.
   reports the new key in use; the sealed secret is never rewritten.
 - Received files: name cleaned, never overwritten, never opened, marked as
   coming from the internet.
+
+## Disconnect safety net (2026-12-24, Neo: "Disconnect safety net")
+
+- A record is made only from a live server-channel disconnect line that is
+  not routine and not the player's own quit. Old lines (archive, backfill,
+  replay) never make one, because the at-risk part is read from today's
+  stores and would be wrong for an old disconnect.
+- What was at risk is read once, at the line, from the app's own stores
+  (Cargo board, ship places, where you are) through a capture function that
+  gc-app passes in; gc-safety depends on none of those crates. The observer
+  is added last so those stores already hold the batch.
+- The checklist is general advice, labelled so on screen; it never claims to
+  know what the game did with the ship or cargo.
+- No desktop pop-up: the banner shows while the window is open, keeping the
+  rule that pop-ups come only from `alerts.rs`.

@@ -61,7 +61,7 @@ These rules are not optional:
 | Parity | Group overlay, system tray, identity auto-lock | Done 2026-12-03, merged at `43b80f7`: 643 Rust tests pass (verified); CI run 47053823052 passed every job, including the MSI install and self-check and the 4 GiB speed test (launch to live feed 465 and 399 ms, 55 to 63 MB, idle CPU 0.01 to 0.03 %) (verified); details in "Parity round" below |
 | Voice | Group voice and push-to-talk | Built 2026-12-03, final merge `0c29aeb`: two app copies talk over a real WebRTC mesh with fake audio devices and push-to-talk gates the sound; the mesh links with a real headless Chrome both ways, including Chrome's hidden (mDNS) addresses, here and on the Linux CI machine (verified). CI run 47089648029 passed the Windows and Linux tests and both speed tests (Windows 4 GiB: launch to live feed 675 and 633 ms, 55 to 59 MB, idle CPU 0.01 to 0.03 %) (verified); the MSI installed, passed its self-check with the bundled Node sidecar healthy, and uninstalled cleanly (verified). macOS was not tested: GitHub had no macOS machine free on three runs (jobs cancelled with "not acquired by Runner"); run `cargo test --workspace` on the MacBook first. Real microphones, speakers, an Electron peer and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
 | Round 5 | Review findings 9 to 17 (not 14), Passport leftovers, stability and ship-usage tracking | Built 2026-12-03, merged at `8019c11`: 915 Rust tests pass (verified, Linux). CI run 47198402588 on `0b5d865` (same code plus docs) passed the Windows and Linux tests, both speed tests (Windows 4 GiB: launch to live feed 640 and 639 ms, 55 to 64 MB, idle CPU 0.01 to 0.03 %, no archive re-read) and the MSI install, self-check and uninstall (verified); macOS was cancelled again for lack of a free machine, so run `cargo test --workspace` on the MacBook first. Real game logs on SNOWFLAKE, an installed Electron history folder and a real phone scanning the QR code not tried yet (inferred) |
-| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check done 2026-12-23 on his first 5.0 hauls; Neo accepted CIG's Developer Terms on 2026-12-20 (UTC) and Eric confirmed nothing in the app is paid; U2 (the telemetry reader) built 2026-12-20, see "U2 results"; U3 part 1 (Cockpit tab and alerts, Neo's pick) built 2026-12-22, see "U3 results, part 1"; part 2 (ship places, server health, Cargo "you are here", tracked contract on the overlay) built 2026-12-23, see "U3 results, part 2"; not yet run against the live game |
+| 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check done 2026-12-23 on his first 5.0 hauls; Neo accepted CIG's Developer Terms on 2026-12-20 (UTC) and Eric confirmed nothing in the app is paid; U2 (the telemetry reader) built 2026-12-20, see "U2 results"; U3 part 1 (Cockpit tab and alerts, Neo's pick) built 2026-12-22, see "U3 results, part 1"; part 2 (ship places, server health, Cargo "you are here", tracked contract on the overlay) built 2026-12-23, see "U3 results, part 2"; the disconnect safety net (Neo's pick from the player-needs research) built 2026-12-24, see "Disconnect safety net"; not yet run against the live game |
 | Next | Try voice and the Stability tab on SNOWFLAKE; finding 14 and the open decisions below (Neo's call); per-app account-sync rows; new features in "Feature backlog" below | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
@@ -1167,6 +1167,42 @@ T3, T4, T5 and T8 are built (part 2 above). Left: Travel, T6, T7.
 The "Last ship location" backlog item was to wait for U1 and U3: the
 log-only version would lose its zone and position source (see
 `vehicle:destroy` above), while the feed gives the place by name.
+
+### Disconnect safety net (2026-12-24)
+
+Neo picked "Disconnect safety net" on 2026-12-24 (first of seven ideas in the
+player-needs research of 2026-12-22, ideas doc). New crate `gc-safety`; the
+app's part is `gc-app/src/safety_net.rs`.
+
+- **What sets it off (verified line):** a live `<Channel Process
+  Disconnection>` on the server channel (`hostType="Replicant"`) whose cause
+  is not routine (30010, 30020) and not the player's own quit (30016). So the
+  "30k" timeout (30000), the crash cause (30013), the server causes (30009,
+  30015, 64004, 64008), idle (30028) and unknown causes count. Archive reads,
+  backfill and replays never add a record.
+- **What it keeps, at that moment** (`safety/disconnects.json`, newest 20):
+  the open Cargo board contracts (stage, cargo, SCU done of total, drop-offs,
+  reward, which one was tracked), cargo aboard (the route's picked-up and not
+  delivered SCU, inferred), the ship in use (Cargo tab's pick, else the ship
+  last left) with where it was left (telemetry verified, log inferred), the
+  tracked objective, and the last place the log named (inferred). No player
+  name, id, session id, address or path; a test checks the saved file.
+- **Where it shows:** a banner under the header ("See what was at risk",
+  "Dismiss") and a **Safety net** tab after Stability (order 19): the risk
+  with verified or inferred on each value, a recovery checklist (general
+  steps, filled in with the ship, cargo, contracts and time; ticks are kept),
+  and earlier disconnects. Opening the tab marks it seen. No desktop pop-up
+  (DECISIONS: pop-ups come only from `alerts.rs`). Nothing acts in the game.
+- **Colours:** the tab and banner take every colour from three helpers at the
+  top of `gc-safety/src/screen.rs` (`ink`, `muted`, `danger`), so the UI
+  profiles change touches one place.
+
+**Verified:** 12 new tests (10 in `gc-safety/tests/safety.rs`, 2 in
+`gc-app` `safety_net`) on placeholder lines.
+**Not verified:** a real 30k in Neo's game. To check on the first one: the
+banner appears, the ship and contracts match what he had, and the cargo
+figure is close (it is the Cargo board's route figure, so it is only as good
+as the board).
 
 ### U1 results (round started 2026-12-18 on Neo's "Start U1")
 

@@ -22,6 +22,7 @@ pub mod moment_links;
 pub mod overlay_view;
 pub mod perf;
 pub mod runtime;
+pub mod safety_net;
 pub mod self_check;
 pub mod server_feeds;
 pub mod settings;
@@ -59,6 +60,8 @@ pub struct LocalStores {
     pub ships: gc_travel::ships::ShipsHandle,
     pub cargo: gc_cargo::CargoHandle,
     pub stability: gc_stability::StabilityHandle,
+    /// The disconnect safety net's records.
+    pub safety: gc_safety::SafetyHandle,
 }
 
 /// [`assemble`], with the local stores.
@@ -71,6 +74,7 @@ pub fn assemble_with_stores(
     // Home (no sidecar needed) and on the Map tab.
     let here = gc_travel::here::HereHandle::default();
     gc_screens_local::register_with_here(&mut r, here.clone());
+    let here_for_safety = here.clone();
     gc_screens_identity::register_with(
         &mut r,
         gc_screens_identity::IdentityConfig::with_data_dir(data_dir),
@@ -88,6 +92,22 @@ pub fn assemble_with_stores(
     let cargo = gc_cargo::install(data_dir, &mut obs, &mut r, Some(travel));
     let ships = gc_travel::ships::ShipsHandle::open(&data_dir.join(gc_travel::FOLDER));
     obs.add(ships.observer());
+    // Last, so the Cargo board, ship places and "where you are" already
+    // hold the batch when a disconnect line in it is seen.
+    let safety = gc_safety::SafetyHandle::open(data_dir);
+    obs.add(safety.observer(safety_net::capture(
+        cargo.clone(),
+        ships.clone(),
+        here_for_safety,
+    )));
+    r.tab(
+        gc_safety::SAFETY_TAB_ORDER,
+        gc_safety::SafetyScreen::new(safety.clone()),
+    );
+    r.chrome(
+        gc_screen::Slot::Banner,
+        gc_safety::SafetyBanner::new(safety.clone()),
+    );
     let feeds = ServerFeeds {
         deaths: insights.deaths,
         shards: insights.shards,
@@ -98,6 +118,7 @@ pub fn assemble_with_stores(
         ships,
         cargo,
         stability,
+        safety,
     };
     (r, obs, feeds, stores)
 }
