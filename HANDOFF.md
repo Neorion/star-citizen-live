@@ -33,6 +33,13 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
 
 ## 3. State as of 2026-12-24
 
+- **Test app on Neo's PC now runs `5b4fa7f`** (the roll-up of everything on
+  `rust-rebuild`; GitHub run 51568828495, all jobs passed). It reconnected to
+  the game's telemetry by itself after the swap (verified: link to
+  127.0.0.1:2942). The previous build is kept as `app\gc-app.bc16443.exe`.
+  Old JavaScript branches (`feature/*`, `feat/*`) were reviewed and not
+  merged: they belong to the Node app, and the Rust app already has most of
+  their features; "op participation" is the one not rebuilt.
 - **Telemetry reader on the live game (2026-12-24): connected.** Neo turned on
   Settings > Game telemetry in the test app (build `bc16443`, which has the
   U2 reader but not U3's Cockpit, ship and health features) while playing.
