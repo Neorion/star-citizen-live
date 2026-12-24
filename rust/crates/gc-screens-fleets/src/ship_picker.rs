@@ -231,18 +231,18 @@ impl ShipPicker {
 
         let inner = ui.push_id(self.id, |ui| {
             if let Some(l) = props.label {
-                ui.label(RichText::new(l).small().color(theme::MUTED));
+                ui.label(RichText::new(l).small().color(theme::muted()));
             }
             if !props.compact {
                 let line = if cleared {
-                    RichText::new("No ship · cleared").color(theme::MUTED)
+                    RichText::new("No ship · cleared").color(theme::muted())
                 } else if has_manual {
                     RichText::new(format!("{} · manual", published_label.unwrap_or("?")))
-                        .color(theme::INK)
+                        .color(theme::ink())
                 } else if let Some(l) = published_label {
-                    RichText::new(format!("Autodetect · {l}")).color(theme::INK)
+                    RichText::new(format!("Autodetect · {l}")).color(theme::ink())
                 } else {
-                    RichText::new("No ship yet. Search to set one.").color(theme::MUTED)
+                    RichText::new("No ship yet. Search to set one.").color(theme::muted())
                 };
                 ui.label(line);
             }
@@ -307,9 +307,9 @@ impl ShipPicker {
             if self.open && !props.disabled && event.is_none() {
                 let hits = self.search.hits();
                 egui::Frame::new()
-                    .fill(theme::SUNKEN)
+                    .fill(theme::sunken())
                     .stroke(theme::hairline())
-                    .corner_radius(theme::RADIUS)
+                    .corner_radius(theme::radius())
                     .inner_margin(4.0)
                     .show(ui, |ui| {
                         if hits.is_empty() {
@@ -322,7 +322,7 @@ impl ShipPicker {
                             } else {
                                 "No catalog matches"
                             };
-                            ui.label(RichText::new(t).small().color(theme::MUTED));
+                            ui.label(RichText::new(t).small().color(theme::muted()));
                             return;
                         }
                         ScrollArea::vertical()
@@ -348,7 +348,7 @@ impl ShipPicker {
                             o.label()
                         ))
                         .small()
-                        .color(theme::WARNING),
+                        .color(theme::warning()),
                     );
                 }
                 if cleared {
@@ -357,7 +357,7 @@ impl ShipPicker {
                             "Ship cleared: peers see no ship until you pick one or switch back to Autodetect.",
                         )
                         .small()
-                        .color(theme::WARNING),
+                        .color(theme::warning()),
                     );
                 }
             }
@@ -381,13 +381,13 @@ impl ShipPicker {
 /// Its accessible label is the ship name.
 pub(crate) fn hit_row(ui: &mut Ui, h: &CatalogShip, on: bool) -> egui::Response {
     let tag = h.kind.as_deref().unwrap_or("");
-    let text = RichText::new(format!("{}  {tag}\n{}", h.name, h.meta())).color(theme::INK);
+    let text = RichText::new(format!("{}  {tag}\n{}", h.name, h.meta())).color(theme::ink());
     let b = egui::Button::new(text)
         .selected(on)
         .fill(if on {
-            theme::WASH_SELECTED
+            theme::wash_selected()
         } else {
-            theme::WASH
+            theme::wash()
         })
         .min_size(Vec2::new(ui.available_width(), theme::ROW_H));
     let r = ui.add(b);

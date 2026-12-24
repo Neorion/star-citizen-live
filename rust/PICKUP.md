@@ -62,6 +62,7 @@ These rules are not optional:
 | Voice | Group voice and push-to-talk | Built 2026-12-03, final merge `0c29aeb`: two app copies talk over a real WebRTC mesh with fake audio devices and push-to-talk gates the sound; the mesh links with a real headless Chrome both ways, including Chrome's hidden (mDNS) addresses, here and on the Linux CI machine (verified). CI run 47089648029 passed the Windows and Linux tests and both speed tests (Windows 4 GiB: launch to live feed 675 and 633 ms, 55 to 59 MB, idle CPU 0.01 to 0.03 %) (verified); the MSI installed, passed its self-check with the bundled Node sidecar healthy, and uninstalled cleanly (verified). macOS was not tested: GitHub had no macOS machine free on three runs (jobs cancelled with "not acquired by Runner"); run `cargo test --workspace` on the MacBook first. Real microphones, speakers, an Electron peer and Windows/macOS key reading not tried yet (inferred). See "Voice round" below |
 | Round 5 | Review findings 9 to 17 (not 14), Passport leftovers, stability and ship-usage tracking | Built 2026-12-03, merged at `8019c11`: 915 Rust tests pass (verified, Linux). CI run 47198402588 on `0b5d865` (same code plus docs) passed the Windows and Linux tests, both speed tests (Windows 4 GiB: launch to live feed 640 and 639 ms, 55 to 64 MB, idle CPU 0.01 to 0.03 %, no archive re-read) and the MSI install, self-check and uninstall (verified); macOS was cancelled again for lack of a free machine, so run `cargo test --workspace` on the MacBook first. Real game logs on SNOWFLAKE, an installed Electron history folder and a real phone scanning the QR code not tried yet (inferred) |
 | 5.0 | Plan for Star Citizen Alpha 5.0 (LIVE 18 Dec 2026): Game.log re-check, official telemetry SDK, rounds U1 to U3 | U1 (log check) done 2026-12-18 on Neo's own logs, see "U1 results"; U1's cargo check done 2026-12-23 on his first 5.0 hauls; Neo accepted CIG's Developer Terms on 2026-12-20 (UTC) and Eric confirmed nothing in the app is paid; U2 (the telemetry reader) built 2026-12-20, see "U2 results"; U3 part 1 (Cockpit tab and alerts, Neo's pick) built 2026-12-22, see "U3 results, part 1"; part 2 (ship places, server health, Cargo "you are here", tracked contract on the overlay) built 2026-12-23, see "U3 results, part 2"; the disconnect safety net (Neo's pick from the player-needs research) built 2026-12-24, see "Disconnect safety net"; not yet run against the live game |
+| Looks | UI profiles: Clean, Flight Deck, Hologram, Bridge, switched in Settings > Appearance (Neo: "All four", 2026-12-22) | Built 2026-12-24, see "UI profiles round" below: 1,407 Rust tests and clippy pass on Linux (verified); pictures drawn on the CPU (verified); not yet seen in the running app on Windows (inferred) |
 | Next | Try voice and the Stability tab on SNOWFLAKE; finding 14 and the open decisions below (Neo's call); per-app account-sync rows; new features in "Feature backlog" below | Neo said performance on SNOWFLAKE is great (2026-12-03, his words) |
 
 CI (`.github/workflows/rust.yml`) builds, lints and tests on Windows, Linux
@@ -1194,11 +1195,13 @@ app's part is `gc-app/src/safety_net.rs`.
   and earlier disconnects. Opening the tab marks it seen. No desktop pop-up
   (DECISIONS: pop-ups come only from `alerts.rs`). Nothing acts in the game.
 - **Colours:** the tab and banner take every colour from three helpers at the
-  top of `gc-safety/src/screen.rs` (`ink`, `muted`, `danger`), so the UI
-  profiles change touches one place.
+  top of `gc-safety/src/screen.rs`, which read the picked look
+  (`theme::ink_strong()`, `muted()`, `hostile()`), so they follow all four UI
+  profiles. The panels, tiles and buttons are the shared widgets.
 
 **Verified:** 12 new tests (10 in `gc-safety/tests/safety.rs`, 2 in
-`gc-app` `safety_net`) on placeholder lines.
+`gc-app` `safety_net`) on placeholder lines; with the UI profiles round
+merged, format, clippy and all 1,419 workspace tests pass on Linux.
 **Not verified:** a real 30k in Neo's game. To check on the first one: the
 banner appears, the ship and contracts match what he had, and the cargo
 figure is close (it is the Cargo board's route figure, so it is only as good
@@ -1328,6 +1331,48 @@ elevator itself is the `CSCLoadingPlatformManager` platform-state line
    13468618, all read.
 4. **Seen in the running app 2026-12-22** (build `57c44f5`, his real logs):
    the "Where you are" line and the Deaths tab.
+
+## UI profiles round (2026-12-22 to 2026-12-24)
+
+Neo asked for a "cooler" look with profiles to switch between, from basic
+up to something like the game's own screens. He saw the mockup
+(https://claude.ai/artifact/MwagE2F9HRfi98vnnG4BMc) and said "All four".
+
+**Built (verified by tests on Linux unless marked):**
+
+- `gc-ui-kit::theme` now reads a per-thread `Look` (profile, palette,
+  effects, motion). Every `theme::INK`-style constant became a call,
+  `theme::ink()` (about 980 uses in 80 files, changed mechanically). Sizes stay
+  constants. `clean_keeps_the_original_tokens` pins Clean to the old values.
+- Profiles: **Clean** (default, today's look; faint text now about 4.5 to 1
+  contrast), **Flight Deck** (IBM Plex and Chakra Petch, cut corners, amber
+  labels, segmented meters), **Hologram** (Exo 2 and Oxanium, cyan glass,
+  glow, corner brackets, scan lines, a slow light sweep), **Bridge** (Exo 2,
+  star field and nebula behind everything, a 1.4 s start-up sequence, accent
+  Amber, Cyan, Violet or Teal).
+- `widgets::fx` paints the decorations; `panel`, `stat`, `section_label`,
+  buttons and the Cockpit meter use it, so screens did not change.
+- Settings > Appearance: profile, Bridge accent, Reduce motion, pause
+  animation when the window is not in front (on by default), profile colours
+  in the in-game overlay (off by default). Applies at once, saved in
+  `appearance` in the settings file. Test: `appearance_switches_the_profile_at_once`.
+- Reduce motion also stops the Cockpit lamps blinking and the alert pulse.
+- `gc-ui-kit` feature `soft-render`: a CPU renderer for kittest. Pictures:
+  `cargo test -p gc-ui-kit --features soft-render --test soft_pictures -- --ignored`
+  writes the gallery in every profile to `target/profile-pictures/`.
+- New fonts (OFL, licence files in `assets/fonts/`) add about 1.5 MB to the exe.
+
+**Not done or not checked (inferred):**
+
+- Not seen in the running app on Windows, and not timed on SNOWFLAKE. Motion
+  repaints about 30 times a second only for Hologram and Bridge while the
+  window is in front; the CPU cost on his PC is not measured.
+- Screens that paint their own colours (charts, map) follow the palette but
+  get no frames or glow; only the shared widgets do.
+- `docs/screenshots` still show the old Clean (faint text slightly darker);
+  re-take them on a machine with a graphics card if needed.
+- Bridge's start-up sequence plays when you switch to Bridge, not at launch;
+  whether Neo wants it at every launch too is his call.
 
 ## Open decisions (need Neo)
 

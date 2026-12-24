@@ -34,11 +34,11 @@ fn status_line(ui: &mut Ui, load: &Load, what: &str) -> bool {
         } else {
             err_text(e)
         };
-        ui.label(RichText::new(text).color(theme::HOSTILE));
+        ui.label(RichText::new(text).color(theme::hostile()));
         return true;
     }
     if load.value().is_none() {
-        ui.label(RichText::new(format!("Loading {what}…")).color(theme::MUTED));
+        ui.label(RichText::new(format!("Loading {what}…")).color(theme::muted()));
         return true;
     }
     false
@@ -48,15 +48,15 @@ fn stage(ui: &mut Ui, height: f32, sense: Sense) -> (Rect, egui::Response) {
     let w = ui.available_width().max(120.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, height), sense);
     let p = ui.painter();
-    p.rect_filled(rect, theme::RADIUS, pal::CANVAS);
+    p.rect_filled(rect, theme::radius(), pal::CANVAS);
     (rect, resp)
 }
 
 fn frame_line(ui: &Ui, rect: Rect) {
     ui.painter().rect_stroke(
         rect,
-        theme::RADIUS,
-        Stroke::new(1.0, theme::LINE),
+        theme::radius(),
+        Stroke::new(1.0, theme::line()),
         egui::StrokeKind::Inside,
     );
 }
@@ -100,7 +100,7 @@ impl GalaxyLayer {
         let systems = model::points(&layout, "systems");
         let edges = model::edges(&layout);
         if systems.is_empty() {
-            ui.label(RichText::new("No systems in the catalog.").color(theme::MUTED));
+            ui.label(RichText::new("No systems in the catalog.").color(theme::muted()));
             return None;
         }
         if self.specks.is_empty() {
@@ -434,7 +434,7 @@ pub fn star_legend(ui: &mut Ui) {
         ] {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 4.0, c);
-            ui.label(RichText::new(t).small().color(theme::MUTED));
+            ui.label(RichText::new(t).small().color(theme::muted()));
         }
     });
 }
@@ -483,7 +483,7 @@ impl BodyLayer {
         h: f32,
     ) -> Option<BodyPick> {
         let Some(body) = body.filter(|b| !b.is_empty()) else {
-            ui.label(RichText::new("No body selected.").color(theme::MUTED));
+            ui.label(RichText::new("No body selected.").color(theme::muted()));
             return None;
         };
         let key = format!("{system}|{body}");
@@ -498,7 +498,7 @@ impl BodyLayer {
         }
         let layout = self.load.value().cloned().unwrap_or(Value::Null);
         if !layout["body"].is_object() {
-            ui.label(RichText::new(format!("{body} is not in the catalog.")).color(theme::MUTED));
+            ui.label(RichText::new(format!("{body} is not in the catalog.")).color(theme::muted()));
             return None;
         }
         ui.horizontal(|ui| {
@@ -528,7 +528,7 @@ impl BodyLayer {
             {
                 self.globe = true;
             }
-            ui.label(RichText::new("Drag to turn").small().color(theme::FAINT));
+            ui.label(RichText::new("Drag to turn").small().color(theme::faint()));
         });
         let body_info = &layout["body"];
         let fill =
@@ -544,7 +544,7 @@ impl BodyLayer {
             self.view_lon = model::wrap_lon(self.view_lon - resp.drag_delta().x as f64 * rate);
         }
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, theme::RADIUS, pal::DEEP);
+        painter.rect_filled(rect, theme::radius(), pal::DEEP);
         let mut picked = None;
         let name = body_info["name"].as_str().unwrap_or(body).to_string();
         if self.globe {
@@ -667,9 +667,13 @@ impl BodyLayer {
             "{pois_n} POI{}",
             if pois_n == 1 { "" } else { "s" }
         ));
-        ui.label(RichText::new(meta.join(" · ")).small().color(theme::MUTED));
+        ui.label(
+            RichText::new(meta.join(" · "))
+                .small()
+                .color(theme::muted()),
+        );
         if let Some(credit) = layout["coordsCredit"].as_str() {
-            ui.label(RichText::new(credit).small().color(theme::FAINT));
+            ui.label(RichText::new(credit).small().color(theme::faint()));
         }
         picked
     }
@@ -834,22 +838,22 @@ impl UniverseMap {
         ui.horizontal_wrapped(|ui| {
             let f = self.focus.clone();
             if f.scale == Scale::Galaxy {
-                ui.label(RichText::new("Universe").strong().color(theme::INK));
+                ui.label(RichText::new("Universe").strong().color(theme::ink()));
             } else if ui.link("Universe").clicked() {
                 self.go_galaxy();
             }
             if f.scale != Scale::Galaxy {
-                ui.label(RichText::new("›").color(theme::FAINT));
+                ui.label(RichText::new("›").color(theme::faint()));
                 if f.scale == Scale::System {
-                    ui.label(RichText::new(&f.system).strong().color(theme::INK));
+                    ui.label(RichText::new(&f.system).strong().color(theme::ink()));
                 } else if ui.link(&f.system).clicked() {
                     self.go_system(&f.system);
                 }
             }
             if f.scale == Scale::Body {
-                ui.label(RichText::new("›").color(theme::FAINT));
+                ui.label(RichText::new("›").color(theme::faint()));
                 let n = f.body_name.or(f.body).unwrap_or_else(|| "Surface".into());
-                ui.label(RichText::new(n).strong().color(theme::INK));
+                ui.label(RichText::new(n).strong().color(theme::ink()));
             }
             ui.add_space(12.0);
             let can_out = f.scale != Scale::Galaxy;
@@ -913,7 +917,7 @@ impl UniverseMap {
                 }
             }
         }
-        ui.label(RichText::new(self.hint()).small().color(theme::MUTED));
+        ui.label(RichText::new(self.hint()).small().color(theme::muted()));
         open
     }
 }

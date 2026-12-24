@@ -6,10 +6,11 @@ use gc_ui_kit::theme;
 
 /// A toggle chip (the SPA's `.chip` / `.chip.on`).
 pub fn chip(ui: &mut Ui, label: &str, on: bool) -> Response {
-    let text =
-        RichText::new(label)
-            .size(12.0)
-            .color(if on { theme::INK_STRONG } else { theme::MUTED });
+    let text = RichText::new(label).size(12.0).color(if on {
+        theme::ink_strong()
+    } else {
+        theme::muted()
+    });
     ui.add(egui::Button::selectable(on, text).corner_radius(9.0))
 }
 
@@ -51,9 +52,9 @@ impl Kpi {
 
 fn kpi_sized(ui: &mut Ui, content_w: f32, k: &Kpi) {
     egui::Frame::new()
-        .fill(theme::WASH)
+        .fill(theme::wash())
         .stroke(theme::hairline())
-        .corner_radius(theme::RADIUS)
+        .corner_radius(theme::radius())
         .inner_margin(egui::Margin::symmetric(KPI_MARGIN_X as i8, 8))
         .show(ui, |ui| {
             ui.set_min_width(content_w);
@@ -63,7 +64,7 @@ fn kpi_sized(ui: &mut Ui, content_w: f32, k: &Kpi) {
                     egui::Label::new(
                         RichText::new(k.label.to_uppercase())
                             .size(theme::HUD_SIZE)
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     )
                     .wrap(),
                 );
@@ -75,7 +76,7 @@ fn kpi_sized(ui: &mut Ui, content_w: f32, k: &Kpi) {
                 );
                 if let Some(n) = &k.note {
                     ui.add(
-                        egui::Label::new(RichText::new(n).size(11.0).color(theme::FAINT)).wrap(),
+                        egui::Label::new(RichText::new(n).size(11.0).color(theme::faint())).wrap(),
                     );
                 }
             });
@@ -112,17 +113,17 @@ pub fn heading(ui: &mut Ui, title: &str, sub: &str) {
             RichText::new(title)
                 .size(15.0)
                 .family(theme::display())
-                .color(theme::INK_STRONG),
+                .color(theme::ink_strong()),
         );
         if !sub.is_empty() {
-            ui.label(RichText::new(sub).size(12.0).color(theme::MUTED));
+            ui.label(RichText::new(sub).size(12.0).color(theme::muted()));
         }
     });
 }
 
 /// Muted helper text that wraps.
 pub fn note(ui: &mut Ui, text: impl Into<String>) {
-    ui.add(egui::Label::new(RichText::new(text.into()).size(11.5).color(theme::MUTED)).wrap());
+    ui.add(egui::Label::new(RichText::new(text.into()).size(11.5).color(theme::muted())).wrap());
 }
 
 /// Draw `f` in a cell of exactly `width` (clipped), left to right.

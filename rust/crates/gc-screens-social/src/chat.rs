@@ -552,16 +552,16 @@ impl ChatScreen {
         let top = ui.cursor().min;
         ui.horizontal(|ui| {
             let name = egui::Label::new(RichText::new(&who).strong().color(if mine {
-                theme::ACCENT_INK
+                theme::accent_ink()
             } else {
-                theme::INK
+                theme::ink()
             }))
             .sense(Sense::click());
             if ui.add(name).on_hover_text(author).clicked() && !author.is_empty() {
                 self.people_open = Some(true);
                 self.people.show_card(author);
             }
-            ui.label(RichText::new(util::short_time(&m["ts"])).color(theme::FAINT))
+            ui.label(RichText::new(util::short_time(&m["ts"])).color(theme::faint()))
                 .on_hover_text(m["ts"].as_str().unwrap_or(""));
             if pinned {
                 badge(ui, "pinned", theme::Status::Warning);
@@ -595,7 +595,7 @@ impl ChatScreen {
         });
         let text = files::caption(m);
         if !text.is_empty() {
-            ui.label(RichText::new(text).color(theme::INK));
+            ui.label(RichText::new(text).color(theme::ink()));
         }
         if let Some(a) = files::attachment(m) {
             self.file_card(ui, cx, &a);
@@ -609,7 +609,7 @@ impl ChatScreen {
             ui.label(
                 RichText::new("not on the network yet")
                     .small()
-                    .color(theme::FAINT),
+                    .color(theme::faint()),
             );
         }
         let area =
@@ -620,7 +620,7 @@ impl ChatScreen {
         }
         if self.highlight.as_deref() == Some(id.as_str()) {
             ui.painter()
-                .rect_filled(area, theme::RADIUS, theme::WASH_SELECTED);
+                .rect_filled(area, theme::radius(), theme::wash_selected());
         }
         ui.add_space(4.0);
     }
@@ -637,7 +637,7 @@ impl ChatScreen {
         let wire = opt(d, "wireHash").map(str::to_string);
         let can_ack = wire.is_some() && local.get("receipt").and_then(Value::as_bool) != Some(true);
         ui.horizontal(|ui| {
-            let c = |on: bool| if on { theme::SUCCESS } else { theme::FAINT };
+            let c = |on: bool| if on { theme::success() } else { theme::faint() };
             ui.label(
                 RichText::new(format!(
                     "{} received {}/{}",
@@ -659,7 +659,7 @@ impl ChatScreen {
                 .color(c(rcpt_on)),
             );
             if wire.is_none() {
-                ui.label(RichText::new("awaiting wire").small().color(theme::FAINT));
+                ui.label(RichText::new("awaiting wire").small().color(theme::faint()));
             }
             if can_ack {
                 ui.add_enabled_ui(!self.busy.is_busy(), |ui| {
@@ -811,7 +811,7 @@ impl ChatScreen {
         });
         self.flash.show(ui);
         if let Some(e) = self.messages.error() {
-            ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+            ui.label(RichText::new(err_text(e)).color(theme::hostile()));
         }
         if self.pins_open {
             self.pins(ui, &pinned);

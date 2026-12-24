@@ -230,7 +230,7 @@ fn tracked_box(ui: &mut Ui, t: &TrackedContract) {
     ui.label(
         RichText::new("Tracked contract")
             .small()
-            .color(theme::ACCENT_INK),
+            .color(theme::accent_ink()),
     );
     let line = |ui: &mut Ui, text: RichText| {
         ui.add(egui::Label::new(text.small()).truncate());
@@ -238,14 +238,14 @@ fn tracked_box(ui: &mut Ui, t: &TrackedContract) {
     if !t.title.is_empty() {
         line(
             ui,
-            RichText::new(&t.title).strong().color(theme::OVERLAY_INK),
+            RichText::new(&t.title).strong().color(theme::overlay_ink()),
         );
     }
     if let Some(o) = &t.objective {
-        line(ui, RichText::new(o).color(theme::OVERLAY_INK));
+        line(ui, RichText::new(o).color(theme::overlay_ink()));
     }
     if let Some(p) = t.progress(now_ms()) {
-        line(ui, RichText::new(p).color(theme::OVERLAY_MUTED));
+        line(ui, RichText::new(p).color(theme::overlay_muted()));
     }
     if t.ends_at_ms.is_some() {
         // The countdown shows minutes.
@@ -427,8 +427,8 @@ pub fn show_view(
     let ctx = root.ctx().clone();
     let mut actions = Vec::new();
     let frame = Frame::new()
-        .fill(theme::OVERLAY_BG)
-        .stroke(Stroke::new(1.0, theme::OVERLAY_LINE))
+        .fill(theme::overlay_bg())
+        .stroke(Stroke::new(1.0, theme::overlay_line()))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(10));
     let title = match view {
@@ -451,7 +451,7 @@ pub fn show_view(
                         |ui| {
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(title).strong().color(theme::OVERLAY_INK),
+                                    RichText::new(title).strong().color(theme::overlay_ink()),
                                 )
                                 .truncate(),
                             );
@@ -472,7 +472,7 @@ pub fn show_view(
                     let r = ui.label(
                         RichText::new("Drag to move")
                             .small()
-                            .color(theme::OVERLAY_MUTED),
+                            .color(theme::overlay_muted()),
                     );
                     if r.contains_pointer() && ui.input(|i| i.pointer.primary_pressed()) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -503,15 +503,15 @@ pub fn show_view(
                             group_body(ui, group, true);
                             ui.add_space(4.0);
                         }
-                        section(ui, "Kills", &model.kills, theme::FRIENDLY);
-                        section(ui, "Deaths", &model.deaths, theme::HOSTILE);
-                        section(ui, "Missions", &model.missions, theme::ACCENT_INK);
+                        section(ui, "Kills", &model.kills, theme::friendly());
+                        section(ui, "Deaths", &model.deaths, theme::hostile());
+                        section(ui, "Missions", &model.missions, theme::accent_ink());
                     });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     let color = if model.log_open {
-                        theme::SUCCESS
+                        theme::success()
                     } else {
-                        theme::WARNING
+                        theme::warning()
                     };
                     ui.label(RichText::new(model.status_line()).small().color(color));
                 });
@@ -529,36 +529,36 @@ fn group_body(ui: &mut Ui, group: &GroupOverlay, with_title: bool) {
                 RichText::new(group.title())
                     .small()
                     .strong()
-                    .color(theme::ACCENT_INK),
+                    .color(theme::accent_ink()),
             )
             .truncate(),
         );
     }
     if let Some(meta) = group.online_meta() {
-        ui.label(RichText::new(meta).small().color(theme::OVERLAY_MUTED));
+        ui.label(RichText::new(meta).small().color(theme::overlay_muted()));
     }
     voice_box(ui, &group.voice);
     ui.add_space(4.0);
     match &group.state {
         GroupState::Message(text) => {
-            ui.label(RichText::new(text).small().color(theme::OVERLAY_MUTED));
+            ui.label(RichText::new(text).small().color(theme::overlay_muted()));
         }
         GroupState::NoGroup => {
             ui.label(
                 RichText::new("Pick one in the Groups tab: Make primary group.")
                     .small()
-                    .color(theme::OVERLAY_MUTED),
+                    .color(theme::overlay_muted()),
             );
         }
         GroupState::Group { members, note, .. } => {
             if let Some(n) = note {
-                ui.label(RichText::new(n).small().color(theme::WARNING));
+                ui.label(RichText::new(n).small().color(theme::warning()));
             }
             if members.is_empty() && note.is_none() {
                 ui.label(
                     RichText::new("No members yet.")
                         .small()
-                        .color(theme::OVERLAY_MUTED),
+                        .color(theme::overlay_muted()),
                 );
             }
             let body = |ui: &mut Ui| {
@@ -569,7 +569,7 @@ fn group_body(ui: &mut Ui, group: &GroupOverlay, with_title: bool) {
                     ui.label(
                         RichText::new(format!("+{} more", members.len() - group::MAX_MEMBERS))
                             .small()
-                            .color(theme::OVERLAY_MUTED),
+                            .color(theme::overlay_muted()),
                     );
                 }
             };
@@ -588,15 +588,15 @@ fn group_body(ui: &mut Ui, group: &GroupOverlay, with_title: bool) {
 fn voice_box(ui: &mut Ui, v: &VoiceLine) {
     let (fill, stroke, ink) = if v.joined {
         (
-            theme::fade(theme::SUCCESS, 0.10),
-            theme::fade(theme::SUCCESS, 0.28),
-            theme::OVERLAY_INK,
+            theme::fade(theme::success(), 0.10),
+            theme::fade(theme::success(), 0.28),
+            theme::overlay_ink(),
         )
     } else {
         (
             Color32::from_white_alpha(8),
-            theme::OVERLAY_LINE,
-            theme::OVERLAY_MUTED,
+            theme::overlay_line(),
+            theme::overlay_muted(),
         )
     };
     Frame::new()
@@ -613,7 +613,7 @@ fn voice_box(ui: &mut Ui, v: &VoiceLine) {
             ui.add(egui::Label::new(t).truncate());
             if let Some(d) = &v.detail {
                 ui.add(
-                    egui::Label::new(RichText::new(d).small().color(theme::OVERLAY_MUTED))
+                    egui::Label::new(RichText::new(d).small().color(theme::overlay_muted()))
                         .truncate(),
                 );
             }
@@ -625,24 +625,24 @@ fn member_row(ui: &mut Ui, m: &GroupMember) {
     ui.horizontal_top(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(8.0, 14.0), egui::Sense::hover());
         let color = if m.online {
-            theme::SUCCESS
+            theme::success()
         } else {
-            theme::OVERLAY_MUTED
+            theme::overlay_muted()
         };
         ui.painter()
             .circle_filled(egui::pos2(rect.center().x, rect.top() + 7.0), 4.0, color);
         ui.vertical(|ui| {
             ui.add(
-                egui::Label::new(RichText::new(&m.name).strong().color(theme::OVERLAY_INK))
+                egui::Label::new(RichText::new(&m.name).strong().color(theme::overlay_ink()))
                     .truncate(),
             );
             ui.add(
-                egui::Label::new(RichText::new(&m.ship).small().color(theme::OVERLAY_MUTED))
+                egui::Label::new(RichText::new(&m.ship).small().color(theme::overlay_muted()))
                     .truncate(),
             );
             if let Some(l) = &m.location {
                 ui.add(
-                    egui::Label::new(RichText::new(l).small().color(theme::OVERLAY_MUTED))
+                    egui::Label::new(RichText::new(l).small().color(theme::overlay_muted()))
                         .truncate(),
                 );
             }
@@ -656,9 +656,9 @@ fn stat(ui: &mut egui::Ui, value: u64, label: &str) {
         ui.label(
             RichText::new(value.to_string())
                 .size(18.0)
-                .color(theme::OVERLAY_INK),
+                .color(theme::overlay_ink()),
         );
-        ui.label(RichText::new(label).small().color(theme::OVERLAY_MUTED));
+        ui.label(RichText::new(label).small().color(theme::overlay_muted()));
     });
     ui.add_space(6.0);
 }
@@ -669,11 +669,11 @@ fn section(ui: &mut egui::Ui, title: &str, lines: &VecDeque<String>, accent: Col
         ui.label(
             RichText::new("none yet")
                 .small()
-                .color(theme::OVERLAY_MUTED),
+                .color(theme::overlay_muted()),
         );
     }
     for l in lines {
-        ui.add(egui::Label::new(RichText::new(l).small().color(theme::OVERLAY_INK)).truncate());
+        ui.add(egui::Label::new(RichText::new(l).small().color(theme::overlay_ink())).truncate());
     }
     ui.add_space(4.0);
 }

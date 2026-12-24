@@ -242,7 +242,7 @@ impl CargoScreen {
             });
         }
         if let Some(n) = &self.fetch.note {
-            ui.label(RichText::new(n).size(12.0).color(theme::WARNING));
+            ui.label(RichText::new(n).size(12.0).color(theme::warning()));
         }
         if self.fetch.rx.is_some() {
             sub(ui, "Fetching ship data from star-citizen.wiki\u{2026}");
@@ -304,8 +304,8 @@ impl CargoScreen {
                     l.ramp.label().to_lowercase()
                 ));
                 let color = match from {
-                    LayoutFrom::You => theme::MUTED,
-                    _ => theme::WARNING,
+                    LayoutFrom::You => theme::muted(),
+                    _ => theme::warning(),
                 };
                 let words = match (from, &s.spec) {
                     (LayoutFrom::SideBySide, Some((sp, df))) => {
@@ -392,7 +392,7 @@ impl CargoScreen {
                     ]
                     .iter()
                     .map(|h| {
-                        ui.label(RichText::new(*h).size(12.0).color(theme::MUTED))
+                        ui.label(RichText::new(*h).size(12.0).color(theme::muted()))
                             .id
                     })
                     .collect();

@@ -76,7 +76,7 @@ pub fn state_ui(ui: &mut Ui, p: Option<&Value>, now: i64) {
             ui.label(
                 egui::RichText::new("not shared")
                     .small()
-                    .color(theme::FAINT),
+                    .color(theme::faint()),
             )
             .on_hover_text(
                 "Nothing received from this member. They may not share their online state \
@@ -109,7 +109,7 @@ pub fn state_ui(ui: &mut Ui, p: Option<&Value>, now: i64) {
         }
     }
     if p.get("sharing").and_then(Value::as_bool) == Some(false) {
-        pill(ui, "only you see this", theme::MUTED).on_hover_text(
+        pill(ui, "only you see this", theme::muted()).on_hover_text(
             "You do not share your online state. The Identity page has the switch for it.",
         );
     }

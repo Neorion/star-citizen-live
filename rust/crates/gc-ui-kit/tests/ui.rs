@@ -206,14 +206,14 @@ fn log_view_unsticks_on_scroll_up_and_jump_returns() {
 
 #[test]
 fn theme_tokens_match_design() {
-    assert_eq!(theme::BG, egui::Color32::from_rgb(0x12, 0x13, 0x16));
-    assert_eq!(theme::PANEL, egui::Color32::from_rgb(0x10, 0x10, 0x14));
-    assert_eq!(theme::CONTROLS, egui::Color32::from_rgb(0x1e, 0x1f, 0x22));
-    assert_eq!(theme::ACCENT, egui::Color32::from_rgb(0x2d, 0x81, 0xff));
+    assert_eq!(theme::bg(), egui::Color32::from_rgb(0x12, 0x13, 0x16));
+    assert_eq!(theme::panel(), egui::Color32::from_rgb(0x10, 0x10, 0x14));
+    assert_eq!(theme::controls(), egui::Color32::from_rgb(0x1e, 0x1f, 0x22));
+    assert_eq!(theme::accent(), egui::Color32::from_rgb(0x2d, 0x81, 0xff));
     assert_eq!(theme::CONTROL_H, 34.0);
-    assert_eq!(theme::RADIUS, egui::CornerRadius::same(3));
-    assert_eq!(theme::LINE.a(), 38);
-    assert!(theme::OVERLAY_BG.a() < 255 && theme::OVERLAY_BG.a() > 0);
+    assert_eq!(theme::radius(), egui::CornerRadius::same(3));
+    assert_eq!(theme::line().a(), 38);
+    assert!(theme::overlay_bg().a() < 255 && theme::overlay_bg().a() > 0);
 }
 
 #[test]
@@ -222,12 +222,12 @@ fn apply_and_overlay_variant_install_visuals() {
     theme::apply(&ctx);
     assert_eq!(
         ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
-        theme::BG
+        theme::bg()
     );
     theme::apply_overlay(&ctx);
     assert_eq!(
         ctx.style_of(egui::Theme::Dark).visuals.window_fill,
-        theme::OVERLAY_BG
+        theme::overlay_bg()
     );
     assert_eq!(
         ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
@@ -262,7 +262,7 @@ fn unnamed_controls(h: &Harness<'static, GalleryState>) -> Vec<String> {
 fn focus_ring_around(h: &Harness<'static, GalleryState>, r: egui::Rect) -> bool {
     h.output().shapes.iter().any(|c| match &c.shape {
         egui::Shape::Rect(s) => {
-            s.stroke.color == theme::ACCENT_INK
+            s.stroke.color == theme::accent_ink()
                 && s.stroke.width >= 1.5
                 && s.rect.expand(4.0).contains_rect(r)
                 && r.expand(4.0).contains_rect(s.rect)
@@ -360,4 +360,32 @@ fn single_line_text_fields_keep_their_compact_size() {
             rect.height()
         );
     }
+}
+
+/// Every profile draws every gallery page, egui's own widgets follow its colours, and switching
+/// back to Clean restores the original look.
+#[test]
+fn every_profile_draws_the_gallery() {
+    for profile in theme::Profile::ALL {
+        theme::set_look(theme::Look::new(profile, theme::BRIDGE_ACCENTS[1].1));
+        let mut h = harness(40);
+        for page in [Page::Overview, Page::Table, Page::Log] {
+            h.state_mut().page = page;
+            h.run_steps(2);
+        }
+        let v = h.ctx.style_of(egui::Theme::Dark).visuals.clone();
+        assert_eq!(v.window_fill, theme::panel(), "{profile:?}");
+        assert_eq!(
+            v.widgets.inactive.bg_stroke.color,
+            theme::line(),
+            "{profile:?}"
+        );
+        assert_eq!(
+            v.widgets.inactive.corner_radius,
+            theme::radius(),
+            "{profile:?}"
+        );
+    }
+    theme::set_look(theme::Look::default());
+    assert_eq!(theme::ink(), egui::Color32::from_rgb(0xf2, 0xf1, 0xee));
 }

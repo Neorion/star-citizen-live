@@ -30,7 +30,7 @@ pub fn settings_panel(ui: &mut Ui, view: &VoiceView) -> Option<VoiceAction> {
             None => {}
         }
     }
-    let muted = |s: &str| egui::RichText::new(s).small().color(theme::MUTED);
+    let muted = |s: &str| egui::RichText::new(s).small().color(theme::muted());
     ui.label(muted(INTRO));
     ui.add_space(4.0);
 
@@ -68,7 +68,7 @@ pub fn settings_panel(ui: &mut Ui, view: &VoiceView) -> Option<VoiceAction> {
             }
         });
         if let Some(note) = &me.ptt_note {
-            ui.label(egui::RichText::new(note).small().color(theme::WARNING));
+            ui.label(egui::RichText::new(note).small().color(theme::warning()));
         }
     } else {
         ui.label(muted("Sensitivity (lower opens the microphone sooner)"));
@@ -118,9 +118,9 @@ pub fn settings_panel(ui: &mut Ui, view: &VoiceView) -> Option<VoiceAction> {
 pub(crate) fn compact_slider_style(ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = 18.0;
     let w = &mut ui.visuals_mut().widgets;
-    w.inactive.bg_fill = theme::SUNKEN;
-    w.inactive.fg_stroke = Stroke::new(1.0, theme::INK);
-    ui.visuals_mut().selection.bg_fill = theme::ACCENT;
+    w.inactive.bg_fill = theme::sunken();
+    w.inactive.fg_stroke = Stroke::new(1.0, theme::ink());
+    ui.visuals_mut().selection.bg_fill = theme::accent();
 }
 
 /// The read-only bind field: the bind's label, or "Press a key…" with an
@@ -134,26 +134,30 @@ fn bind_field(ui: &mut Ui, capturing: bool, bind: &PttBind) {
     let (rect, resp) = ui.allocate_exact_size(vec2(180.0, theme::CONTROL_H), Sense::hover());
     let p = ui.painter();
     let stroke = if capturing {
-        Stroke::new(1.0, theme::ACCENT)
+        Stroke::new(1.0, theme::accent())
     } else {
-        Stroke::new(1.0, theme::LINE)
+        Stroke::new(1.0, theme::line())
     };
     p.rect(
         rect,
-        theme::RADIUS,
-        theme::SUNKEN,
+        theme::radius(),
+        theme::sunken(),
         stroke,
         StrokeKind::Inside,
     );
     if capturing {
         p.rect_stroke(
             rect.expand(2.0),
-            theme::RADIUS,
-            Stroke::new(2.0, theme::fade(theme::ACCENT, 0.18)),
+            theme::radius(),
+            Stroke::new(2.0, theme::fade(theme::accent(), 0.18)),
             StrokeKind::Outside,
         );
     }
-    let color = if capturing { theme::MUTED } else { theme::INK };
+    let color = if capturing {
+        theme::muted()
+    } else {
+        theme::ink()
+    };
     let galley = p.layout_no_wrap(
         text.clone(),
         egui::FontId::new(13.0, egui::FontFamily::Monospace),
@@ -179,11 +183,11 @@ fn level_meter(ui: &mut Ui, view: &VoiceView) {
             "Input level (test your microphone, or join voice)"
         })
         .small()
-        .color(theme::MUTED),
+        .color(theme::muted()),
     );
     let (rect, resp) = ui.allocate_exact_size(vec2(300.0, 8.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 2.0, theme::SUNKEN);
+    p.rect_filled(rect, 2.0, theme::sunken());
     let level = if live { me.input_level } else { 0.0 };
     let frac = meter_fraction(level);
     let open = if me.mode == TalkMode::Vad {
@@ -196,9 +200,9 @@ fn level_meter(ui: &mut Ui, view: &VoiceView) {
         let mut fill = rect;
         fill.set_width(rect.width() * frac);
         let c = if open && !me.muted {
-            theme::SUCCESS
+            theme::success()
         } else {
-            theme::NEUTRAL
+            theme::neutral()
         };
         p.rect_filled(fill, 2.0, c);
     }
@@ -209,7 +213,7 @@ fn level_meter(ui: &mut Ui, view: &VoiceView) {
                 egui::pos2(x, rect.top() - 3.0),
                 egui::pos2(x, rect.bottom() + 3.0),
             ],
-            Stroke::new(2.0, theme::ACCENT_INK),
+            Stroke::new(2.0, theme::accent_ink()),
         );
     }
     let value = (level / METER_FULL).clamp(0.0, 1.0) as f64;
@@ -237,7 +241,7 @@ fn device_picker(
         });
     let mut out = None;
     let label_id = ui
-        .label(egui::RichText::new(label).small().color(theme::MUTED))
+        .label(egui::RichText::new(label).small().color(theme::muted()))
         .id;
     let combo = egui::ComboBox::from_id_salt(("voice-device", label))
         .width(300.0)

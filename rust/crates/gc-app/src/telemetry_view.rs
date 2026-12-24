@@ -181,18 +181,18 @@ impl TelemetryPanel {
         widgets::section_label(ui, TITLE);
         for (head, body) in gc_telemetry::EXPLANATION {
             ui.label(RichText::new(*head).strong());
-            ui.label(RichText::new(*body).small().color(theme::DIM));
+            ui.label(RichText::new(*body).small().color(theme::dim()));
             ui.add_space(4.0);
         }
         let contact = gc_telemetry::CONTACT.map_or_else(
             || "Support and privacy contact: not named yet.".to_string(),
             |c| format!("Support and privacy contact: {c}"),
         );
-        ui.label(RichText::new(contact).small().color(theme::DIM));
+        ui.label(RichText::new(contact).small().color(theme::dim()));
         ui.label(
             RichText::new(gc_telemetry::INDEPENDENCE)
                 .small()
-                .color(theme::DIM),
+                .color(theme::dim()),
         );
         ui.add_space(8.0);
 
@@ -238,7 +238,7 @@ impl TelemetryPanel {
         ui.label(
             RichText::new("The game uses 2942 unless you changed grpc.client.server.port.")
                 .small()
-                .color(theme::DIM),
+                .color(theme::dim()),
         );
 
         // Passphrase.
@@ -248,7 +248,7 @@ impl TelemetryPanel {
             Some(false) => "No passphrase saved.",
             None => "Turn this on to check the keychain for a saved passphrase.",
         };
-        ui.label(RichText::new(saved_text).small().color(theme::DIM));
+        ui.label(RichText::new(saved_text).small().color(theme::dim()));
         ui.horizontal(|ui| {
             let l = ui.label("Passphrase");
             ui.add(
@@ -267,10 +267,10 @@ impl TelemetryPanel {
         ui.label(
             RichText::new(gc_telemetry::PASSPHRASE_HINT)
                 .small()
-                .color(theme::DIM),
+                .color(theme::dim()),
         );
         if let Some((text, bad)) = &self.note {
-            let color = if *bad { theme::WARNING } else { theme::DIM };
+            let color = if *bad { theme::warning() } else { theme::dim() };
             ui.label(RichText::new(text).small().color(color));
         }
 
@@ -278,9 +278,9 @@ impl TelemetryPanel {
         ui.add_space(6.0);
         let status = self.status();
         let color = match &status {
-            Status::Connected { .. } => theme::SUCCESS,
-            Status::Off | Status::Connecting => theme::NEUTRAL,
-            _ => theme::WARNING,
+            Status::Connected { .. } => theme::success(),
+            Status::Off | Status::Connecting => theme::neutral(),
+            _ => theme::warning(),
         };
         ui.horizontal(|ui| {
             ui.label("Status:");
@@ -312,7 +312,7 @@ impl TelemetryPanel {
                 gc_telemetry::SDK_GAME
             ))
             .small()
-            .color(theme::DIM),
+            .color(theme::dim()),
         );
         let label = if self.show_licence {
             "Hide the SDK licence and notice"
@@ -363,7 +363,7 @@ impl TelemetryPanel {
 
 fn row(ui: &mut Ui, k: &str, v: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(k).color(theme::DIM));
+        ui.label(RichText::new(k).color(theme::dim()));
         ui.label(v);
     });
 }
@@ -418,7 +418,7 @@ fn preview(ui: &mut Ui, s: &Snapshot) {
                      on in the game's options.",
                 )
                 .small()
-                .color(theme::DIM),
+                .color(theme::dim()),
             );
         }
         _ => {

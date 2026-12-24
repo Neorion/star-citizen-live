@@ -156,7 +156,7 @@ fn overview(ui: &mut Ui, s: &mut GalleryState) {
                     for st in Status::ALL {
                         widgets::badge(ui, st.label(), st);
                     }
-                    widgets::pill(ui, "42 online", theme::ACCENT_INK);
+                    widgets::pill(ui, "42 online", theme::accent_ink());
                 });
             });
             ui.add_space(8.0);
@@ -212,7 +212,7 @@ fn log(ui: &mut Ui, s: &mut GalleryState) {
             let n = s.log.len();
             s.log.extend((n..n + 100).map(sample_line));
         }
-        ui.label(RichText::new(format!("{} lines", s.log.len())).color(theme::MUTED));
+        ui.label(RichText::new(format!("{} lines", s.log.len())).color(theme::muted()));
     });
     LogView::new("gallery-log").show(ui, &mut s.log_state, &s.log);
 }

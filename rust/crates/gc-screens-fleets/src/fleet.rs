@@ -505,16 +505,16 @@ impl FleetScreen {
         let ship = &pres["presence"]["ship"];
         let settings = &pres["settings"];
         egui::Frame::new()
-            .fill(theme::SUNKEN)
+            .fill(theme::sunken())
             .stroke(theme::hairline())
-            .corner_radius(theme::RADIUS)
+            .corner_radius(theme::radius())
             .inner_margin(8.0)
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if online {
-                        pill(ui, "you · online", theme::SUCCESS);
+                        pill(ui, "you · online", theme::success());
                     } else {
-                        pill(ui, "you · offline", theme::MUTED);
+                        pill(ui, "you · offline", theme::muted());
                     }
                     match s(ship, "name").or_else(|| s(ship, "slug")) {
                         Some(name) => {
@@ -528,18 +528,18 @@ impl FleetScreen {
                                 .unwrap_or_default();
                             ui.label(
                                 RichText::new(format!("Flying {name}{kind} {how}"))
-                                    .color(theme::INK),
+                                    .color(theme::ink()),
                             );
                         }
                         None => {
-                            ui.label(RichText::new("No ship published yet").color(theme::MUTED));
+                            ui.label(RichText::new("No ship published yet").color(theme::muted()));
                         }
                     }
                     if settings["sharePresence"].as_bool() == Some(true) {
                         let to = s(settings, "presenceVisibility").unwrap_or("peers");
-                        pill(ui, &format!("sharing → {to}"), theme::ACCENT_INK);
+                        pill(ui, &format!("sharing → {to}"), theme::accent_ink());
                     } else {
-                        pill(ui, "presence private", theme::MUTED);
+                        pill(ui, "presence private", theme::muted());
                     }
                 });
                 let roster = self.presence_roster.value().map(data);
@@ -559,7 +559,7 @@ impl FleetScreen {
                              when you are in game.",
                         )
                         .small()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                     );
                 } else {
                     ui.horizontal_wrapped(|ui| {
@@ -569,7 +569,7 @@ impl FleetScreen {
                                 "mesh peer online",
                                 "mesh peers online",
                             ))
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                         );
                         for (pk, v) in others.iter().take(6) {
                             let mut label = s(v, "nickname")
@@ -582,7 +582,7 @@ impl FleetScreen {
                             if let Some(t) = s(ship, "type") {
                                 label.push_str(&format!(" · {t}"));
                             }
-                            pill(ui, &label, theme::ACCENT_INK);
+                            pill(ui, &label, theme::accent_ink());
                         }
                     });
                 }
@@ -600,10 +600,10 @@ impl FleetScreen {
                     self.presence_block(ui);
                 }
                 if let Some(e) = &self.error {
-                    ui.label(RichText::new(e).color(theme::HOSTILE));
+                    ui.label(RichText::new(e).color(theme::hostile()));
                 }
                 if let Some(n) = self.notice.clone() {
-                    ui.label(RichText::new(n).color(theme::SUCCESS));
+                    ui.label(RichText::new(n).color(theme::success()));
                     if !self.browse_groups.is_empty() {
                         let groups = self.group_rows();
                         ui.horizontal_wrapped(|ui| {
@@ -624,7 +624,7 @@ impl FleetScreen {
                                         "+{} more",
                                         self.browse_groups.len() - 3
                                     ))
-                                    .color(theme::MUTED),
+                                    .color(theme::muted()),
                                 );
                             }
                         });
@@ -679,13 +679,13 @@ impl FleetScreen {
                             "Reading {}…",
                             self.picked.as_deref().unwrap_or("the export")
                         ))
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                     );
                 }
                 let samples = self.samples.value().map(Sample::list).unwrap_or_default();
                 if !samples.is_empty() {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Samples:").small().color(theme::MUTED));
+                        ui.label(RichText::new("Samples:").small().color(theme::muted()));
                         for smp in &samples {
                             let r = ui
                                 .add_enabled_ui(!busy, |ui| ui.button(smp.label()))
@@ -707,11 +707,11 @@ impl FleetScreen {
     fn list_panel(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         panel(ui, "Your fleets", |ui| {
             if self.list.waiting() {
-                ui.label(RichText::new("Loading…").color(theme::MUTED));
+                ui.label(RichText::new("Loading…").color(theme::muted()));
                 return;
             }
             if let Some(e) = self.list.error() {
-                ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+                ui.label(RichText::new(err_text(e)).color(theme::hostile()));
                 return;
             }
             let rows = self.list_rows();
@@ -719,7 +719,7 @@ impl FleetScreen {
                 ui.label(
                     RichText::new("No fleets yet. Create one or import a Starjump JSON.")
                         .italics()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
                 return;
             }
@@ -741,14 +741,14 @@ impl FleetScreen {
                             meta.push("peer".into());
                         }
                         let text = RichText::new(format!("{}\n{}", f.name, meta.join(" · ")))
-                            .color(theme::INK);
+                            .color(theme::ink());
                         let r = ui.add(
                             egui::Button::new(text)
                                 .selected(on)
                                 .fill(if on {
-                                    theme::WASH_SELECTED
+                                    theme::wash_selected()
                                 } else {
-                                    theme::WASH
+                                    theme::wash()
                                 })
                                 .min_size(Vec2::new(ui.available_width(), theme::ROW_H)),
                         );
@@ -800,7 +800,7 @@ impl FleetScreen {
                         ui.selectable_value(&mut self.roster.owner, Some(o.clone()), o);
                     }
                 });
-            ui.label(RichText::new("Qty").small().color(theme::MUTED));
+            ui.label(RichText::new("Qty").small().color(theme::muted()));
             ui.add(
                 egui::TextEdit::singleline(&mut self.roster.min)
                     .hint_text("min")
@@ -823,25 +823,25 @@ impl FleetScreen {
 
     fn ship_row(&mut self, ui: &mut Ui, cx: &Cx<'_>, l: &ShipLine, editable: bool) {
         egui::Frame::new()
-            .fill(theme::SUNKEN)
+            .fill(theme::sunken())
             .stroke(theme::hairline())
-            .corner_radius(theme::RADIUS)
+            .corner_radius(theme::radius())
             .inner_margin(6.0)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(l.label()).strong().color(theme::INK));
+                            ui.label(RichText::new(l.label()).strong().color(theme::ink()));
                             let by_type = l.consolidated.as_deref() == Some("type");
                             if let (Some(t), false) = (l.kind.as_deref(), by_type) {
-                                pill(ui, t, theme::ACCENT_INK);
+                                pill(ui, t, theme::accent_ink());
                             }
                             if let (Some(h), true) = (l.unique_hulls, by_type) {
-                                pill(ui, &plural(h as u64, "hull", "hulls"), theme::ACCENT_INK);
+                                pill(ui, &plural(h as u64, "hull", "hulls"), theme::accent_ink());
                             }
                             if let Some(o) = &l.owner {
-                                pill(ui, o, theme::CRIMESTAT);
+                                pill(ui, o, theme::crimestat());
                             }
                         });
                         let meta = if l.consolidated.as_deref() == Some("type") {
@@ -865,20 +865,20 @@ impl FleetScreen {
                             RichText::new(meta)
                                 .small()
                                 .family(theme::mono())
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                         );
                         if !l.owners.is_empty() {
                             ui.horizontal_wrapped(|ui| {
                                 for o in &l.owners {
                                     let who = o.owner.as_deref().unwrap_or("unassigned");
-                                    pill(ui, &format!("{who} ×{}", o.count), theme::CRIMESTAT);
+                                    pill(ui, &format!("{who} ×{}", o.count), theme::crimestat());
                                 }
                             });
                         }
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if !editable {
-                            pill(ui, &format!("×{}", l.qty()), theme::ACCENT_INK);
+                            pill(ui, &format!("×{}", l.qty()), theme::accent_ink());
                             return;
                         }
                         let busy = self.busy();
@@ -914,7 +914,7 @@ impl FleetScreen {
                             if plus.on_hover_text("One more").clicked() {
                                 self.ship_op(cx, set((l.qty() + 1).min(9999)));
                             }
-                            ui.label(RichText::new(format!("×{}", l.qty())).color(theme::INK));
+                            ui.label(RichText::new(format!("×{}", l.qty())).color(theme::ink()));
                             let can_drop = l.qty() > 1;
                             let minus = ui.add_enabled(can_drop, egui::Button::new("−").small());
                             minus.widget_info(|| {
@@ -941,7 +941,7 @@ impl FleetScreen {
                 "Roster, tracked by pilot owner when known. Consolidate by ship or class to roll up quantities."
             })
             .small()
-            .color(theme::MUTED),
+            .color(theme::muted()),
         );
         self.roster_tools(ui, all);
         let mut line = if consolidated {
@@ -962,14 +962,18 @@ impl FleetScreen {
         if consolidated {
             line.push_str(" · totals are read-only (switch to By owner to edit)");
         }
-        ui.label(RichText::new(line).small().color(theme::MUTED));
+        ui.label(RichText::new(line).small().color(theme::muted()));
         if all.is_empty() {
-            ui.label(RichText::new("No ships yet").italics().color(theme::MUTED));
+            ui.label(
+                RichText::new("No ships yet")
+                    .italics()
+                    .color(theme::muted()),
+            );
         } else if rows.is_empty() {
             ui.label(
                 RichText::new("No ships match these filters")
                     .italics()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
         }
         let editable = !read_only && !consolidated;
@@ -984,7 +988,7 @@ impl FleetScreen {
             ui.label(
                 RichText::new("Owner for new ships")
                     .small()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut self.add_owner)
@@ -1000,7 +1004,7 @@ impl FleetScreen {
         ui.label(
             RichText::new(format!("Add ship{known}"))
                 .small()
-                .color(theme::MUTED),
+                .color(theme::muted()),
         );
         let r = ui.add(
             egui::TextEdit::singleline(&mut self.search.query)
@@ -1019,14 +1023,14 @@ impl FleetScreen {
             } else {
                 "No catalog matches"
             };
-            ui.label(RichText::new(t).small().color(theme::MUTED));
+            ui.label(RichText::new(t).small().color(theme::muted()));
             return;
         }
         let can_add = !self.busy() && self.selected.is_some();
         egui::Frame::new()
-            .fill(theme::SUNKEN)
+            .fill(theme::sunken())
             .stroke(theme::hairline())
-            .corner_radius(theme::RADIUS)
+            .corner_radius(theme::radius())
             .inner_margin(4.0)
             .show(ui, |ui| {
                 ScrollArea::vertical()
@@ -1056,21 +1060,21 @@ impl FleetScreen {
                 } else {
                     "Select a fleet, create a custom one, or import a Starjump export."
                 };
-                ui.label(RichText::new(t).italics().color(theme::MUTED));
+                ui.label(RichText::new(t).italics().color(theme::muted()));
                 return;
             };
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(&d.name)
                         .font(egui::FontId::new(16.0, theme::display()))
-                        .color(theme::INK),
+                        .color(theme::ink()),
                 );
-                pill(ui, d.visibility.as_str(), theme::ACCENT_INK);
+                pill(ui, d.visibility.as_str(), theme::accent_ink());
                 if d.is_custom() {
-                    pill(ui, "custom", theme::ACCENT_INK);
+                    pill(ui, "custom", theme::accent_ink());
                 }
                 if d.remote {
-                    pill(ui, "from peer", theme::CRIMESTAT);
+                    pill(ui, "from peer", theme::crimestat());
                 }
             });
             let mut meta = format!(
@@ -1090,7 +1094,7 @@ impl FleetScreen {
             if let Some(pk) = &d.owner_pubkey {
                 meta.push_str(&format!(" · {}", short_key(pk)));
             }
-            ui.label(RichText::new(meta).color(theme::MUTED));
+            ui.label(RichText::new(meta).color(theme::muted()));
             ui.separator();
             self.ship_editor(ui, cx, &d);
             ui.separator();
@@ -1099,7 +1103,7 @@ impl FleetScreen {
                     RichText::new(
                         "This fleet arrived from a peer. Create your own to edit and share.",
                     )
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
                 return;
             }
@@ -1109,7 +1113,7 @@ impl FleetScreen {
 
     fn meta_form(&mut self, ui: &mut Ui, cx: &mut Cx<'_>, fabric: bool) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Name").small().color(theme::MUTED));
+            ui.label(RichText::new("Name").small().color(theme::muted()));
             ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(240.0));
         });
         if fabric {
@@ -1128,14 +1132,14 @@ impl FleetScreen {
                         "Optional: also journal into these groups (you must be a member):"
                     })
                     .small()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
                 let groups = self.group_rows();
                 if groups.is_empty() {
                     ui.label(
                         RichText::new("No groups yet. Create one under Groups.")
                             .small()
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
                 }
                 ui.horizontal_wrapped(|ui| {
@@ -1158,7 +1162,7 @@ impl FleetScreen {
                      Fleets stay private on this machine until then.",
                 )
                 .small()
-                .color(theme::MUTED),
+                .color(theme::muted()),
             );
         }
         let busy = self.busy();
@@ -1187,7 +1191,7 @@ impl FleetScreen {
                 if self.confirm_delete {
                     ui.label(
                         RichText::new("Delete this fleet from local storage?")
-                            .color(theme::HOSTILE),
+                            .color(theme::hostile()),
                     );
                     if button(ui, "Yes, delete", ButtonKind::Secondary).clicked() {
                         self.delete(cx);

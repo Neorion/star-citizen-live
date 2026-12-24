@@ -116,7 +116,7 @@ impl LocalGroups {
             });
         });
         if let Some(e) = self.list.error() {
-            ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+            ui.label(RichText::new(err_text(e)).color(theme::hostile()));
         }
         ui.horizontal_wrapped(|ui| {
             for g in &tags {
@@ -156,7 +156,7 @@ impl LocalGroups {
                         ui.label(h);
                     }
                     if let Some(k) = opt(m, "kind") {
-                        pill(ui, k, theme::NEUTRAL);
+                        pill(ui, k, theme::neutral());
                     }
                     ui.add_enabled_ui(!busy, |ui| {
                         if ghost_button(ui, "Remove").clicked() {

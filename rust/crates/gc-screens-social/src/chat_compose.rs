@@ -146,7 +146,7 @@ impl ChatScreen {
         }
         self.file_preview(ui, &who_sees);
         if self.file.is_none() {
-            ui.label(RichText::new(&who_sees).small().color(theme::MUTED));
+            ui.label(RichText::new(&who_sees).small().color(theme::muted()));
         }
 
         let menu = self.slash_menu();
@@ -228,7 +228,7 @@ impl ChatScreen {
             ui.label(
                 RichText::new("That message is too long to send.")
                     .small()
-                    .color(theme::HOSTILE),
+                    .color(theme::hostile()),
             );
         }
     }
@@ -271,7 +271,7 @@ impl ChatScreen {
                 }
                 match fee.trim().parse::<u64>() {
                     Err(_) => {
-                        ui.label(RichText::new("Type a whole number.").color(theme::HOSTILE));
+                        ui.label(RichText::new("Type a whole number.").color(theme::hostile()));
                     }
                     Ok(0) => util::muted(ui, "Free."),
                     Ok(n) if n < files::MIN_FEE_SATS => util::muted(
@@ -307,7 +307,7 @@ impl ChatScreen {
                         "This kind of file can run code. Open it only if you trust the sender.",
                     )
                     .small()
-                    .color(theme::WARNING),
+                    .color(theme::warning()),
                 );
             }
             if !cx.gates.feature("documents") {
@@ -347,7 +347,7 @@ impl ChatScreen {
                     let text: String = plain(&files::preview(m)).chars().take(160).collect();
                     let r = ui.selectable_label(
                         false,
-                        RichText::new(format!("{who}: {text}")).color(theme::MUTED),
+                        RichText::new(format!("{who}: {text}")).color(theme::muted()),
                     );
                     if r.on_hover_text("Go to this message").clicked() {
                         self.jump = Some(s(m, "id").to_string());

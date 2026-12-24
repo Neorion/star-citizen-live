@@ -6,8 +6,8 @@
 //!   what was at risk, each value marked verified or inferred, and the
 //!   recovery checklist with ticks kept on this PC.
 //!
-//! Every colour comes from the three helpers below, so a theme change
-//! touches one place.
+//! Every colour comes from the three helpers below, which read the
+//! picked look (Settings > Appearance), so the tab follows all four.
 
 use crate::checklist::{self, clock};
 use crate::{Basis, Disconnect, SafetyHandle};
@@ -22,13 +22,13 @@ pub const SAFETY_TAB_ORDER: i32 = 19;
 pub const TAB_ID: &str = "safety";
 
 fn ink() -> Color32 {
-    theme::INK_STRONG
+    theme::ink_strong()
 }
 fn muted() -> Color32 {
-    theme::MUTED
+    theme::muted()
 }
 fn danger() -> Color32 {
-    theme::HOSTILE
+    theme::hostile()
 }
 
 fn sub(ui: &mut Ui, text: impl Into<String>) {

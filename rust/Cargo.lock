@@ -2529,6 +2529,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "image",
 ]
 
 [[package]]

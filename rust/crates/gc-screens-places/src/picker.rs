@@ -153,18 +153,18 @@ impl LocationPicker {
 
         let inner = ui.push_id(self.id, |ui| {
             if let Some(l) = props.label {
-                ui.label(RichText::new(l).small().color(theme::MUTED));
+                ui.label(RichText::new(l).small().color(theme::muted()));
             }
             if !props.compact {
                 let line = if cleared {
-                    RichText::new("None · cleared").color(theme::MUTED)
+                    RichText::new("None · cleared").color(theme::muted())
                 } else if has_manual {
                     RichText::new(format!("{} · manual", published_label.unwrap_or("?")))
-                        .color(theme::INK)
+                        .color(theme::ink())
                 } else if let Some(l) = published_label {
-                    RichText::new(format!("Autodetect · {l}")).color(theme::INK)
+                    RichText::new(format!("Autodetect · {l}")).color(theme::ink())
                 } else {
-                    RichText::new("No location yet. Search to set one.").color(theme::MUTED)
+                    RichText::new("No location yet. Search to set one.").color(theme::muted())
                 };
                 ui.label(line);
             }
@@ -238,9 +238,9 @@ impl LocationPicker {
             if self.open && !props.disabled && event.is_none() {
                 let hits = self.load.value().map(model::locations).unwrap_or_default();
                 egui::Frame::new()
-                    .fill(theme::SUNKEN)
+                    .fill(theme::sunken())
                     .stroke(theme::hairline())
-                    .corner_radius(theme::RADIUS)
+                    .corner_radius(theme::radius())
                     .inner_margin(4.0)
                     .show(ui, |ui| {
                         let searching = self.load.loading() || self.typed_at.is_some();
@@ -254,7 +254,7 @@ impl LocationPicker {
                             } else {
                                 "No catalog matches"
                             };
-                            ui.label(RichText::new(t).small().color(theme::MUTED));
+                            ui.label(RichText::new(t).small().color(theme::muted()));
                             return;
                         }
                         ScrollArea::vertical()
@@ -276,10 +276,10 @@ impl LocationPicker {
                                         .collect::<Vec<_>>()
                                         .join(" · ");
                                     let text = RichText::new(format!("{}  {tag}\n{meta}", h.label()))
-                                        .color(theme::INK);
+                                        .color(theme::ink());
                                     let b = egui::Button::new(text)
                                         .selected(on)
-                                        .fill(if on { theme::WASH_SELECTED } else { theme::WASH })
+                                        .fill(if on { theme::wash_selected() } else { theme::wash() })
                                         .min_size(Vec2::new(ui.available_width(), theme::ROW_H));
                                     let r = ui.add(b);
                                     let name = h.label().to_string();
@@ -301,7 +301,7 @@ impl LocationPicker {
                             o.label()
                         ))
                         .small()
-                        .color(theme::WARNING),
+                        .color(theme::warning()),
                     );
                 }
                 if cleared {
@@ -311,7 +311,7 @@ impl LocationPicker {
                             props.noun
                         ))
                         .small()
-                        .color(theme::WARNING),
+                        .color(theme::warning()),
                     );
                 }
             }

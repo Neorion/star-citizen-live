@@ -229,7 +229,7 @@ fn legend(ui: &mut Ui) {
         for (name, color) in LEVELS.iter().zip(LEVEL_COLORS) {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
             ui.painter().rect_filled(rect, 2.0, color);
-            ui.label(RichText::new(*name).size(12.0).color(theme::MUTED));
+            ui.label(RichText::new(*name).size(12.0).color(theme::muted()));
             ui.add_space(6.0);
         }
     });
@@ -244,7 +244,7 @@ fn busy_grid(ui: &mut Ui, rows: &[Row], now_hour: Option<i8>) {
     ui.horizontal(|ui| {
         ui.add_sized(
             [label_w, h],
-            egui::Label::new(RichText::new("You").size(12.0).color(theme::MUTED)),
+            egui::Label::new(RichText::new("You").size(12.0).color(theme::muted())),
         );
         for r in REGIONS {
             ui.add_sized(
@@ -259,9 +259,9 @@ fn busy_grid(ui: &mut Ui, rows: &[Row], now_hour: Option<i8>) {
             let you = RichText::new(quiet::hour_label(row.hour))
                 .size(12.0)
                 .color(if is_now {
-                    theme::ACCENT_INK
+                    theme::accent_ink()
                 } else {
-                    theme::MUTED
+                    theme::muted()
                 });
             ui.add_sized([label_w, h], egui::Label::new(you));
             for (cell, region) in row.cells.iter().zip(REGIONS.iter()) {
@@ -272,7 +272,7 @@ fn busy_grid(ui: &mut Ui, rows: &[Row], now_hour: Option<i8>) {
                     p.rect_stroke(
                         rect,
                         2.0,
-                        Stroke::new(2.0, theme::ACCENT),
+                        Stroke::new(2.0, theme::accent()),
                         StrokeKind::Inside,
                     );
                 }
@@ -385,7 +385,7 @@ impl Screen for QuietServersScreen {
                         .striped(true)
                         .show(ui, |ui| {
                             for head in ["Region", "Data centre", "Ahead of you", "Ping guess", "Population"] {
-                                ui.label(RichText::new(head).size(12.0).color(theme::MUTED));
+                                ui.label(RichText::new(head).size(12.0).color(theme::muted()));
                             }
                             ui.end_row();
                             for (r, p) in REGIONS.iter().zip(pings) {

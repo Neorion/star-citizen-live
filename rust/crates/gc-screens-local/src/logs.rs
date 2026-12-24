@@ -272,7 +272,7 @@ impl MyLogsPage {
                         return;
                     }
                     Some(Err(e)) => {
-                        ui.colored_label(theme::HOSTILE, e);
+                        ui.colored_label(theme::hostile(), e);
                         return;
                     }
                     Some(Ok(c)) => c,
@@ -333,9 +333,9 @@ impl MyLogsPage {
                         })
                         .colored(|f: &CorpusFile| {
                             Some(if f.synced {
-                                theme::SUCCESS
+                                theme::success()
                             } else {
-                                theme::WARNING
+                                theme::warning()
                             })
                         }),
                         Column::new("File", ColumnWidth::Fill(1.0), |f: &CorpusFile| {
@@ -408,7 +408,7 @@ impl MyLogsPage {
                         sub(ui, s);
                     }
                     Some(Err(e)) => {
-                        ui.colored_label(theme::HOSTILE, e);
+                        ui.colored_label(theme::hostile(), e);
                     }
                     None => {}
                 }
@@ -434,7 +434,7 @@ impl MyLogsPage {
                     for p in list {
                         ui.horizontal(|ui| {
                             chip(ui, if is_dir { "folder" } else { "log" }, !is_dir);
-                            ui.label(egui::RichText::new(short_path(p)).color(theme::MUTED))
+                            ui.label(egui::RichText::new(short_path(p)).color(theme::muted()))
                                 .on_hover_text(p);
                             if ui
                                 .add_enabled_ui(!busy, |ui| secondary_button(ui, "Remove"))
@@ -484,7 +484,7 @@ impl MyLogsPage {
                     return;
                 }
                 Some(Err(e)) => {
-                    ui.colored_label(theme::HOSTILE, e);
+                    ui.colored_label(theme::hostile(), e);
                     return;
                 }
                 Some(Ok(l)) => l,
@@ -507,7 +507,7 @@ impl MyLogsPage {
                     .collect();
                 for (i, part) in parts.iter().enumerate() {
                     if i > 0 {
-                        ui.label(egui::RichText::new(sep.to_string()).color(theme::FAINT));
+                        ui.label(egui::RichText::new(sep.to_string()).color(theme::faint()));
                         if !acc.ends_with(sep) {
                             acc.push(sep);
                         }
@@ -521,7 +521,7 @@ impl MyLogsPage {
                 }
             });
             if let Some(e) = &listing.error {
-                ui.colored_label(theme::WARNING, e);
+                ui.colored_label(theme::warning(), e);
             }
             ui.horizontal_wrapped(|ui| {
                 ui.add_enabled_ui(!busy, |ui| {
@@ -588,7 +588,7 @@ impl MyLogsPage {
                                 }
                             } else {
                                 chip(ui, "file", false);
-                                ui.label(egui::RichText::new(&e.name).color(theme::FAINT));
+                                ui.label(egui::RichText::new(&e.name).color(theme::faint()));
                             }
                         });
                     }

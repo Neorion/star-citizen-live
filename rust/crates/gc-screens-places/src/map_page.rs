@@ -126,7 +126,7 @@ impl MapScreen {
                 .map(model::locations)
                 .unwrap_or_default();
             if let Some(e) = self.browse.error() {
-                ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+                ui.label(RichText::new(err_text(e)).color(theme::hostile()));
             } else if !rows.is_empty() {
                 let mut hit = None;
                 ScrollArea::vertical()
@@ -148,11 +148,11 @@ impl MapScreen {
                     self.on_search_hit(&loc, cx.actions);
                 }
             } else if self.browse.loading() || self.typed_at.is_some() {
-                ui.label(RichText::new("Searching the catalog…").color(theme::MUTED));
+                ui.label(RichText::new("Searching the catalog…").color(theme::muted()));
             } else if self.browse.path().is_some_and(|p| p.contains("&q=")) {
-                ui.label(RichText::new("No catalog matches.").color(theme::MUTED));
+                ui.label(RichText::new("No catalog matches.").color(theme::muted()));
             } else {
-                ui.label(RichText::new("The location catalog is empty.").color(theme::MUTED));
+                ui.label(RichText::new("The location catalog is empty.").color(theme::muted()));
             }
         });
     }
@@ -168,14 +168,14 @@ impl MapScreen {
                 .cloned()
                 .unwrap_or_default();
             if self.reports.loading() {
-                ui.label(RichText::new("Loading reports…").color(theme::MUTED));
+                ui.label(RichText::new("Loading reports…").color(theme::muted()));
             } else if rows.is_empty() {
                 ui.label(
                     RichText::new(
                         "No location reports yet. QT in-game or share presence with peers; \
                          this node keeps a local log of who was where.",
                     )
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
             } else {
                 for r in &rows {
@@ -201,12 +201,12 @@ impl MapScreen {
 /// A full-width clickable row: bold name, muted meta.
 pub fn row(ui: &mut Ui, name: &str, meta: &str) -> egui::Response {
     let text = if meta.is_empty() {
-        RichText::new(name).strong().color(theme::INK)
+        RichText::new(name).strong().color(theme::ink())
     } else {
-        RichText::new(format!("{name}   {meta}")).color(theme::INK)
+        RichText::new(format!("{name}   {meta}")).color(theme::ink())
     };
     let b = egui::Button::new(text)
-        .fill(theme::WASH)
+        .fill(theme::wash())
         .min_size(Vec2::new(ui.available_width(), theme::ROW_H));
     let resp = ui.add(b);
     let label = name.to_string();
@@ -221,7 +221,7 @@ pub fn here_text(h: &crate::here::Here) -> String {
 }
 
 fn here_strip(ui: &mut Ui, h: &crate::here::Here) {
-    ui.label(RichText::new(here_text(h)).color(theme::MUTED));
+    ui.label(RichText::new(here_text(h)).color(theme::muted()));
     ui.add_space(6.0);
 }
 
@@ -269,7 +269,7 @@ impl Screen for MapScreen {
                 ui.label(
                     RichText::new("Map")
                         .font(egui::FontId::new(18.0, theme::display()))
-                        .color(theme::INK),
+                        .color(theme::ink()),
                 );
                 ui.label(
                     RichText::new(
@@ -277,7 +277,7 @@ impl Screen for MapScreen {
                          click a system, then a star or planet, then a POI. Zoom out to step back. \
                          Surfaces and starfields are procedural or CC0, not RSI art.",
                     )
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
                 ui.add_space(10.0);
                 let w = ui.available_width();

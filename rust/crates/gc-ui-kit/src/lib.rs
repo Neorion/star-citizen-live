@@ -12,12 +12,15 @@
 //! The design language, the token values in [`theme`], the font setup in `fonts.rs` and the toast
 //! stack in `widgets/toast.rs` are derived from ArtCraft Native (MIT OR Apache-2.0;
 //! copyright 2026 ArtCraft Team and the ArtCraft contributors). Their licence texts are in `licenses/`. Bundled fonts (Inter, Archivo, Geist
-//! Mono) are under the SIL Open Font License 1.1; see `assets/fonts/OFL-*.txt`. The remaining
+//! Mono, and for the profiles Chakra Petch, IBM Plex Sans, IBM Plex Mono, Oxanium and Exo 2) are
+//! under the SIL Open Font License 1.1; see `assets/fonts/OFL-*.txt`. The remaining
 //! widgets are new code written in that style.
 
 pub mod fonts;
 pub mod gallery;
 pub mod names;
+#[cfg(feature = "soft-render")]
+pub mod soft_render;
 pub mod theme;
 pub mod widgets;
 

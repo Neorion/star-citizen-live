@@ -33,4 +33,6 @@ The other widgets (table, log view, tabs, panel, stat tile, badge, empty state) 
 ArtCraft name and logos are trademarks of the ArtCraft Team and are not used here.
 
 Bundled fonts in `assets/fonts/` are under the SIL Open Font License 1.1, each with its licence text:
-Inter (`OFL-Inter.txt`), Archivo (`OFL-Archivo.txt`), Geist Mono (`OFL-GeistMono.txt`).
+Inter (`OFL-Inter.txt`), Archivo (`OFL-Archivo.txt`), Geist Mono (`OFL-GeistMono.txt`), and for the UI
+profiles Chakra Petch (`OFL-ChakraPetch.txt`), IBM Plex Sans (`OFL-IBMPlexSans.txt`), IBM Plex Mono
+(`OFL-IBMPlexMono.txt`), Oxanium (`OFL-Oxanium.txt`) and Exo 2 (`OFL-Exo2.txt`).

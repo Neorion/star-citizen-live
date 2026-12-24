@@ -192,6 +192,60 @@ impl AlertSettings {
     }
 }
 
+/// Settings > Appearance: which look the app wears.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AppearanceSettings {
+    /// A [`gc_ui_kit::theme::Profile`] id (`clean`, `flight-deck`, `hologram`, `bridge`).
+    pub profile: String,
+    /// Bridge's accent, by name from [`gc_ui_kit::theme::BRIDGE_ACCENTS`].
+    pub bridge_accent: String,
+    /// Nothing animates and alert lamps stay lit instead of blinking.
+    pub reduce_motion: bool,
+    /// The in-game overlay takes the profile's colours (off: the original overlay).
+    pub overlay_effects: bool,
+    /// Pause animation while GoonCitizen is not the window in front (on by default, so the
+    /// app costs the game nothing while you play).
+    pub pause_when_unfocused: bool,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        AppearanceSettings {
+            profile: gc_ui_kit::theme::Profile::Clean.id().to_owned(),
+            bridge_accent: gc_ui_kit::theme::BRIDGE_ACCENTS[0].0.to_owned(),
+            reduce_motion: false,
+            overlay_effects: false,
+            pause_when_unfocused: true,
+        }
+    }
+}
+
+impl AppearanceSettings {
+    /// The profile picked (Clean when the id is unknown).
+    pub fn profile(&self) -> gc_ui_kit::theme::Profile {
+        gc_ui_kit::theme::Profile::from_id(&self.profile)
+    }
+
+    /// Bridge's accent colour (the first one when the name is unknown).
+    pub fn accent(&self) -> egui::Color32 {
+        let accents = gc_ui_kit::theme::BRIDGE_ACCENTS;
+        accents
+            .iter()
+            .find(|(name, _)| *name == self.bridge_accent)
+            .unwrap_or(&accents[0])
+            .1
+    }
+
+    /// The look these settings describe (motion allowed; the shell pauses it when unfocused).
+    pub fn look(&self) -> gc_ui_kit::theme::Look {
+        let mut look = gc_ui_kit::theme::Look::new(self.profile(), self.accent());
+        look.reduce_motion = self.reduce_motion;
+        look.overlay_themed = self.overlay_effects;
+        look
+    }
+}
+
 /// `app-settings.json`: what only this machine needs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -224,6 +278,8 @@ pub struct AppSettings {
     pub voice: VoiceLocalSettings,
     /// Settings > Game telemetry (off by default).
     pub telemetry: TelemetrySettings,
+    /// Settings > Appearance (Clean by default).
+    pub appearance: AppearanceSettings,
     /// The Electron app's history folder the player asked to import (review
     /// finding 12). The core imports it at the next start; the outcome
     /// clears it.
@@ -250,6 +306,7 @@ impl Default for AppSettings {
             identity_auto_lock_minutes: crate::autolock::DEFAULT_MINUTES,
             voice: VoiceLocalSettings::default(),
             telemetry: TelemetrySettings::default(),
+            appearance: AppearanceSettings::default(),
             electron_import: None,
             electron_imported: false,
         }
@@ -559,5 +616,33 @@ mod tests {
         // A file from before has no voice section: no volumes.
         let old: AppSettings = serde_json::from_str(r#"{"notifications": false}"#).unwrap();
         assert!(old.voice.peer_volumes.is_empty());
+    }
+
+    #[test]
+    fn appearance_defaults_to_clean_and_round_trips() {
+        use gc_ui_kit::theme::{Profile, BRIDGE_ACCENTS};
+        // A file from before has no appearance section: Clean, motion on, pause when unfocused.
+        let old: AppSettings = serde_json::from_str(r#"{"notifications": false}"#).unwrap();
+        assert_eq!(old.appearance.profile(), Profile::Clean);
+        assert!(old.appearance.pause_when_unfocused);
+        assert!(!old.appearance.overlay_effects);
+        let mut s = AppSettings::default();
+        s.appearance.profile = Profile::Bridge.id().to_owned();
+        s.appearance.bridge_accent = BRIDGE_ACCENTS[2].0.to_owned();
+        s.appearance.reduce_motion = true;
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["appearance"]["profile"], "bridge");
+        assert_eq!(v["appearance"]["reduceMotion"], true);
+        let back: AppSettings = serde_json::from_value(v).unwrap();
+        assert_eq!(back, s);
+        let look = back.appearance.look();
+        assert_eq!(look.profile, Profile::Bridge);
+        assert_eq!(look.palette.accent, BRIDGE_ACCENTS[2].1);
+        assert!(look.reduce_motion);
+        // Unknown values fall back instead of failing.
+        s.appearance.profile = "neon".into();
+        s.appearance.bridge_accent = "Plaid".into();
+        assert_eq!(s.appearance.profile(), Profile::Clean);
+        assert_eq!(s.appearance.accent(), BRIDGE_ACCENTS[0].1);
     }
 }

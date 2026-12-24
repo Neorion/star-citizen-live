@@ -152,9 +152,9 @@ impl MessagesView {
         ui.horizontal(|ui| {
             muted(ui, &line("ts", 40));
             let (label, color) = match s(m, "direction") {
-                "in" => ("in", theme::FRIENDLY),
-                "out" => ("out", theme::ACCENT),
-                _ => ("?", theme::NEUTRAL),
+                "in" => ("in", theme::friendly()),
+                "out" => ("out", theme::accent()),
+                _ => ("?", theme::neutral()),
             };
             pill(ui, label, color);
             let t = ["appType", "friendlyType", "type"]
@@ -179,13 +179,15 @@ impl MessagesView {
             return;
         }
         egui::Frame::new()
-            .fill(theme::SUNKEN)
-            .corner_radius(theme::RADIUS)
+            .fill(theme::sunken())
+            .corner_radius(theme::radius())
             .inner_margin(8.0)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let text = |ui: &mut Ui, t: &str| {
-                    ui.add(egui::Label::new(RichText::new(t).monospace().color(theme::INK)).wrap());
+                    ui.add(
+                        egui::Label::new(RichText::new(t).monospace().color(theme::ink())).wrap(),
+                    );
                 };
                 for (k, name) in [
                     ("type", "Type"),

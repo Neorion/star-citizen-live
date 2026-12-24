@@ -30,9 +30,9 @@ pub fn tone(s: Severity) -> Tone {
 
 pub fn color(s: Severity) -> Color32 {
     match s {
-        Severity::Notice => theme::ACCENT_INK,
-        Severity::Warning => theme::WARNING,
-        Severity::Danger => theme::HOSTILE,
+        Severity::Notice => theme::accent_ink(),
+        Severity::Warning => theme::warning(),
+        Severity::Danger => theme::hostile(),
     }
 }
 
@@ -123,10 +123,15 @@ impl AlertsUi {
         let danger = active.iter().any(|k| k.severity() == Severity::Danger);
         if danger {
             let t = ctx.input(|i| i.time) as f32;
-            let pulse = 0.55 + 0.45 * (t * std::f32::consts::TAU * 1.5).sin().abs();
+            // Reduce motion (Settings > Appearance): a steady red edge instead of a pulse.
+            let pulse = if theme::reduce_motion() {
+                1.0
+            } else {
+                0.55 + 0.45 * (t * std::f32::consts::TAU * 1.5).sin().abs()
+            };
             let rect = ctx.content_rect();
             let p = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("gc-alert-edge")));
-            let c = theme::HOSTILE.gamma_multiply(pulse);
+            let c = theme::hostile().gamma_multiply(pulse);
             p.rect_stroke(
                 rect.shrink(1.0),
                 0.0,
@@ -158,9 +163,9 @@ fn card(ui: &mut Ui, a: &Alert) -> bool {
     let c = color(a.severity);
     let mut close = false;
     egui::Frame::new()
-        .fill(theme::PANEL)
+        .fill(theme::panel())
         .stroke(Stroke::new(1.5, c))
-        .corner_radius(theme::RADIUS)
+        .corner_radius(theme::radius())
         .inner_margin(egui::Margin::symmetric(14, 8))
         .show(ui, |ui| {
             ui.set_min_width(300.0);
@@ -175,7 +180,7 @@ fn card(ui: &mut Ui, a: &Alert) -> bool {
                     RichText::new(&a.text)
                         .strong()
                         .size(16.0)
-                        .color(theme::INK_STRONG),
+                        .color(theme::ink_strong()),
                 );
                 if ui
                     .small_button("Close")
@@ -201,7 +206,7 @@ pub fn settings_ui(ui: &mut Ui, settings: &mut AlertSettings, hub: &TelemetryHub
              sound: they never press anything or act in the game. Each one can be turned off.",
         )
         .small()
-        .color(theme::DIM),
+        .color(theme::dim()),
     );
     ui.horizontal(|ui| {
         changed |= ui.checkbox(&mut settings.sound, "Play a sound").changed();
@@ -229,7 +234,7 @@ pub fn settings_ui(ui: &mut Ui, settings: &mut AlertSettings, hub: &TelemetryHub
     ui.label(
         RichText::new("Desktop notifications also need Settings > General > Notifications on.")
             .small()
-            .color(theme::DIM),
+            .color(theme::dim()),
     );
     ui.add_space(4.0);
     let mut switches = false;

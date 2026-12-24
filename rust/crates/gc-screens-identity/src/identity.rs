@@ -95,13 +95,13 @@ impl Screen for IdentityChip {
                     .clone()
                     .unwrap_or_else(|| common::short_key(&id.pubkey)),
                 if pres["online"] == true {
-                    theme::SUCCESS
+                    theme::success()
                 } else {
-                    theme::FRIENDLY
+                    theme::friendly()
                 },
             ),
-            None if self.keys.exists() => ("Locked".to_string(), theme::WARNING),
-            None => ("No identity".to_string(), theme::NEUTRAL),
+            None if self.keys.exists() => ("Locked".to_string(), theme::warning()),
+            None => ("No identity".to_string(), theme::neutral()),
         };
         let r = pill(ui, &text, color).interact(egui::Sense::click());
         let r = r.on_hover_text("Identity");
@@ -268,9 +268,9 @@ impl Screen for SyncPill {
             .unwrap_or(Value::Null);
         let (label, lines) = sync_facts(&snap);
         let color = if self.poll.error().is_some() {
-            theme::WARNING
+            theme::warning()
         } else {
-            theme::FRIENDLY
+            theme::friendly()
         };
         let r = pill(ui, &label, color).interact(egui::Sense::click());
         if r.clicked() {
@@ -995,10 +995,10 @@ impl AccountPage {
                 }
                 match self.verified {
                     Some(true) => {
-                        pill(ui, "Verified", theme::SUCCESS);
+                        pill(ui, "Verified", theme::success());
                     }
                     Some(false) => {
-                        pill(ui, "Not verified", theme::WARNING);
+                        pill(ui, "Not verified", theme::warning());
                     }
                     None => {}
                 }

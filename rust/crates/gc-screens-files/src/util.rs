@@ -43,10 +43,10 @@ impl Flash {
     }
     pub fn show(&self, ui: &mut Ui) {
         if let Some(e) = &self.error {
-            ui.label(RichText::new(e).color(theme::HOSTILE));
+            ui.label(RichText::new(e).color(theme::hostile()));
         }
         if let Some(n) = &self.notice {
-            ui.label(RichText::new(n).color(theme::SUCCESS));
+            ui.label(RichText::new(n).color(theme::success()));
         }
     }
 }
@@ -97,14 +97,14 @@ impl Reopen {
 }
 
 pub fn muted(ui: &mut Ui, t: impl Into<String>) {
-    ui.label(RichText::new(t.into()).color(theme::MUTED));
+    ui.label(RichText::new(t.into()).color(theme::muted()));
 }
 
 pub fn mono(ui: &mut Ui, t: impl Into<String>) {
     ui.label(
         RichText::new(t.into())
             .font(egui::FontId::new(11.5, theme::mono()))
-            .color(theme::INK),
+            .color(theme::ink()),
     );
 }
 
@@ -112,7 +112,7 @@ pub fn heading(ui: &mut Ui, t: &str) {
     ui.label(
         RichText::new(t)
             .font(egui::FontId::new(18.0, theme::display()))
-            .color(theme::INK),
+            .color(theme::ink()),
     );
 }
 

@@ -129,9 +129,9 @@ impl ChatScreen {
         let active = row.matches(&self.channel);
         ui.horizontal(|ui| {
             let text = RichText::new(&row.label).color(if active {
-                theme::INK_STRONG
+                theme::ink_strong()
             } else {
-                theme::MUTED
+                theme::muted()
             });
             let mut r = ui.selectable_label(active, text);
             if let Some(k) = &row.peer {
@@ -141,13 +141,13 @@ impl ChatScreen {
                 *picked = Some(row.pick_key());
             }
             if row.bridged {
-                pill(ui, "bridged", theme::ACCENT_INK);
+                pill(ui, "bridged", theme::accent_ink());
             } else if row.discord_only() || row.kind == "discord-dm" {
-                pill(ui, "discord", theme::NEUTRAL);
+                pill(ui, "discord", theme::neutral());
             }
         });
         if let Some(g) = &row.guild_name {
-            ui.label(RichText::new(g).small().color(theme::FAINT));
+            ui.label(RichText::new(g).small().color(theme::faint()));
         }
     }
 
@@ -172,7 +172,7 @@ impl ChatScreen {
         let mut go = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         let mut cancel = false;
         if let Some(e) = error {
-            ui.label(RichText::new(*e).small().color(theme::HOSTILE));
+            ui.label(RichText::new(*e).small().color(theme::hostile()));
         }
         ui.horizontal_wrapped(|ui| {
             go |= ui

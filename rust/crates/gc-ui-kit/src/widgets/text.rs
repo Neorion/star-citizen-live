@@ -44,9 +44,9 @@ pub fn hud(ui: &mut Ui, text: &str, color: Color32) -> Response {
     resp
 }
 
-/// A section heading: bold mono caps in the muted ink.
+/// A section heading: bold mono caps in the profile's label colour (muted ink in Clean).
 pub fn section_label(ui: &mut Ui, text: &str) -> Response {
-    let color = theme::fade(theme::INK, 0.5);
+    let color = theme::label();
     let galley = caps(
         ui,
         text,

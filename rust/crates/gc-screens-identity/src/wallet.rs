@@ -281,9 +281,9 @@ impl WalletTab {
                     ui,
                     if online { "Hub online" } else { "Hub offline" },
                     if online {
-                        theme::SUCCESS
+                        theme::success()
                     } else {
-                        theme::WARNING
+                        theme::warning()
                     },
                 );
                 if !network.is_empty() {
@@ -321,7 +321,7 @@ impl WalletTab {
                         .unwrap_or_else(|| "—".into()),
                 )
                 .size(22.0)
-                .color(theme::INK_STRONG),
+                .color(theme::ink_strong()),
             );
             ui.add_space(6.0);
             ui.label(RichText::new("Receive").strong());
@@ -400,8 +400,8 @@ impl WalletTab {
                 memo,
             } => {
                 gc_ui_kit::widgets::panel_frame().inner_margin(10.0).show(ui, |ui| {
-                    ui.label(RichText::new("Confirm this payment").strong().color(theme::WARNING));
-                    ui.label(RichText::new(sats(amount_sats)).size(18.0).color(theme::INK_STRONG));
+                    ui.label(RichText::new("Confirm this payment").strong().color(theme::warning()));
+                    ui.label(RichText::new(sats(amount_sats)).size(18.0).color(theme::ink_strong()));
                     muted(ui, "to");
                     common::mono(ui, &to);
                     if !memo.is_empty() {
@@ -458,7 +458,7 @@ impl WalletTab {
                 for e in esc {
                     ui.horizontal(|ui| {
                         ui.label(s(e, "title"));
-                        pill(ui, s(&e["escrow"], "status"), theme::NEUTRAL);
+                        pill(ui, s(&e["escrow"], "status"), theme::neutral());
                         if let Some(a) = e["escrow"]["amountSats"].as_i64() {
                             ui.label(sats(a));
                         }
@@ -521,7 +521,7 @@ impl WalletTab {
                     );
                     if let Some(Ok(gw)) = gw {
                         if !s(gw, "mode").is_empty() {
-                            pill(ui, s(gw, "mode"), theme::SUCCESS);
+                            pill(ui, s(gw, "mode"), theme::success());
                         }
                         if bitcoin_on {
                             if let Some(b) = gw["balanceSats"].as_i64() {

@@ -13,9 +13,9 @@ pub fn empty_state(ui: &mut Ui, title: &str, body: &str, action: Option<&str>) -
         ui.label(
             RichText::new(title)
                 .font(egui::FontId::new(16.0, theme::display()))
-                .color(theme::INK),
+                .color(theme::ink()),
         );
-        ui.label(RichText::new(body).color(theme::MUTED));
+        ui.label(RichText::new(body).color(theme::muted()));
         ui.add_space(8.0);
         let resp = action.map(|a| secondary_button(ui, a));
         ui.add_space(24.0);

@@ -181,7 +181,7 @@ impl DeathsScreen {
             .enumerate()
             {
                 let w = if i == 2 { summary_w } else { W[i] };
-                col(ui, w, RichText::new(*h).size(11.0).color(theme::FAINT));
+                col(ui, w, RichText::new(*h).size(11.0).color(theme::faint()));
             }
         });
         ui.separator();
@@ -199,7 +199,7 @@ impl DeathsScreen {
                                 egui::Label::new(
                                     RichText::new(&r.summary)
                                         .size(12.0)
-                                        .color(theme::ACCENT_INK),
+                                        .color(theme::accent_ink()),
                                 )
                                 .truncate()
                                 .sense(Sense::click()),
@@ -268,7 +268,7 @@ impl DeathsScreen {
             ui.label(
                 RichText::new(&r.summary)
                     .size(16.0)
-                    .color(theme::INK_STRONG),
+                    .color(theme::ink_strong()),
             );
         });
         sub(
@@ -292,7 +292,7 @@ impl DeathsScreen {
                             ui.label(
                                 RichText::new(local_clock(&t.at))
                                     .monospace()
-                                    .color(theme::MUTED),
+                                    .color(theme::muted()),
                             );
                             ui.label(RichText::new(&t.kind).strong());
                             ui.label(&t.label);
@@ -328,7 +328,7 @@ impl DeathsScreen {
                                     format!("{} ({})", g.label, g.count)
                                 };
                                 ui.label(RichText::new(head).strong());
-                                ui.label(RichText::new(names).color(theme::MUTED));
+                                ui.label(RichText::new(names).color(theme::muted()));
                             });
                         }
                     },
@@ -410,7 +410,7 @@ fn status_badge(ui: &mut Ui, status: &str) {
 
 fn row(ui: &mut Ui, k: &str, v: Option<String>) {
     if let Some(v) = v.filter(|v| !v.is_empty()) {
-        ui.label(RichText::new(k).size(12.0).color(theme::FAINT));
+        ui.label(RichText::new(k).size(12.0).color(theme::faint()));
         ui.label(v);
         ui.end_row();
     }
@@ -465,7 +465,7 @@ fn where_when(ui: &mut Ui, r: &Report) {
                 }),
             );
             if let Some(p) = r.pos {
-                ui.label(RichText::new("Position").size(12.0).color(theme::FAINT));
+                ui.label(RichText::new("Position").size(12.0).color(theme::faint()));
                 ui.horizontal(|ui| {
                     let text = format!("x {:.2} \u{b7} y {:.2} \u{b7} z {:.2}", p.x, p.y, p.z);
                     ui.label(&text);

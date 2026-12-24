@@ -405,7 +405,7 @@ impl Screen for LibraryScreen {
                 return;
             }
             Some(Err(e)) => {
-                ui.colored_label(theme::HOSTILE, format!("Could not load snapshots: {e}"));
+                ui.colored_label(theme::hostile(), format!("Could not load snapshots: {e}"));
                 return;
             }
             Some(Ok((e, _))) if e.is_empty() => {
@@ -466,7 +466,7 @@ impl Screen for LibraryScreen {
                                 THUMB_W,
                             );
                             let p = ui.painter();
-                            p.rect_filled(rect, theme::RADIUS, theme::SUNKEN);
+                            p.rect_filled(rect, theme::radius(), theme::sunken());
                             match tex {
                                 Some(t) => {
                                     let ts = t.resolution_vec2();
@@ -490,7 +490,7 @@ impl Screen for LibraryScreen {
                                         egui::Align2::CENTER_CENTER,
                                         "\u{2026}",
                                         egui::FontId::proportional(14.0),
-                                        theme::FAINT,
+                                        theme::faint(),
                                     );
                                 }
                             }
@@ -500,13 +500,13 @@ impl Screen for LibraryScreen {
                                 egui::Align2::LEFT_CENTER,
                                 time,
                                 egui::FontId::monospace(11.0),
-                                theme::MUTED,
+                                theme::muted(),
                             );
                             if resp.hovered() {
                                 p.rect_stroke(
                                     rect,
-                                    theme::RADIUS,
-                                    egui::Stroke::new(1.0, theme::LINE_STRONG),
+                                    theme::radius(),
+                                    egui::Stroke::new(1.0, theme::line_strong()),
                                     egui::StrokeKind::Inside,
                                 );
                             }

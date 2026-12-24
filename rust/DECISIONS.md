@@ -2370,6 +2370,37 @@ Newest first. "Open" items wait for Neo.
 - Received files: name cleaned, never overwritten, never opened, marked as
   coming from the internet.
 
+## UI profiles (2026-12-22, Neo: "All four")
+
+- Four looks, picked in Settings > Appearance: Clean (default, today's look),
+  Flight Deck, Hologram and Bridge (Bridge has four accent colours). The pick
+  is saved as `appearance.profile` (`clean`, `flight-deck`, `hologram`,
+  `bridge`); an unknown name falls back to Clean.
+- Colours are no longer constants. `theme::ink()` and the rest read a
+  per-thread `Look` (palette, effects, motion). egui draws on one thread, so a
+  thread-local is enough and needs no lock. Sizes (`CONTROL_H`, `ROW_H` and
+  the rest) stay constants: every profile keeps the same layout, so a switch
+  never moves a button.
+- Clean is pinned to the old values by `clean_keeps_the_original_tokens`,
+  with one change on purpose: `FAINT` went from about 3.5 to 1 contrast to
+  about 4.5 to 1 (alpha 102 to 126), the readability fix left open in round 5.
+- Shapes and glow come from `widgets::fx` (chamfered corners, glow, corner
+  brackets, segmented meters). Screens call the same widgets as before; only
+  `panel`, `stat`, `section_label`, buttons and the Cockpit meter changed.
+- Motion (sweep line, star field, start-up sequence, blinking lamps) repaints
+  about 30 times a second only while a moving profile is on screen and the
+  window is in front. "Reduce motion" stops all of it; "Pause animation when
+  GoonCitizen isn't the active window" is on by default.
+- The in-game overlay keeps the Clean colours unless "Use the profile's
+  colours in the in-game overlay" is ticked, because it sits over the game.
+- New fonts, all SIL Open Font License, licence files beside them:
+  Chakra Petch, IBM Plex Sans, IBM Plex Mono, Oxanium, Exo 2. Inter stays
+  loaded as the last fallback in every profile.
+- `gc-ui-kit` feature `soft-render`: a small CPU renderer for kittest so
+  pictures can be made on a machine with no graphics card
+  (`tests/soft_pictures.rs`, ignored by default). Test-only; the app does not
+  use it.
+
 ## Disconnect safety net (2026-12-24, Neo: "Disconnect safety net")
 
 - A record is made only from a live server-channel disconnect line that is

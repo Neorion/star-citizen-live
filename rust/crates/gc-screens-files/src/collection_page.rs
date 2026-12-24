@@ -44,7 +44,7 @@ impl CollectionPage {
         let Some(d) = self.detail.clone() else {
             match &self.error {
                 Some(e) => {
-                    ui.label(RichText::new(e).color(theme::HOSTILE));
+                    ui.label(RichText::new(e).color(theme::hostile()));
                 }
                 None => muted(ui, "Loading…"),
             }
@@ -58,7 +58,7 @@ impl CollectionPage {
                     .or_else(|| model::text(&d, "id"))
                     .unwrap_or_else(|| "Record".into());
                 heading(ui, &title);
-                pill(ui, kind_label(&kind), theme::ACCENT);
+                pill(ui, kind_label(&kind), theme::accent());
             });
             let sub = model::text(&d, "subtitle")
                 .or_else(|| model::text(&d, "href"))
@@ -120,7 +120,7 @@ impl CollectionPage {
                     ui.label(
                         RichText::new(pretty)
                             .font(egui::FontId::new(11.0, theme::mono()))
-                            .color(theme::INK),
+                            .color(theme::ink()),
                     );
                 });
         });

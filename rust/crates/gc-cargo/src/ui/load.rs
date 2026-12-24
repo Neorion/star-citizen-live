@@ -231,9 +231,9 @@ impl CargoScreen {
                 ui.label(RichText::new(&ship.name).strong());
                 ui.label(RichText::new(from.label()).size(12.0).color(
                     if from == LayoutFrom::You {
-                        theme::MUTED
+                        theme::muted()
                     } else {
-                        theme::WARNING
+                        theme::warning()
                     },
                 ))
                 .on_hover_text(&layout.note);
@@ -415,7 +415,7 @@ impl CargoScreen {
                     "Everything fits: {placed} SCU in {} boxes.",
                     p.boxes.len()
                 ))
-                .color(theme::SUCCESS),
+                .color(theme::success()),
             );
         } else {
             let short: u32 = p.short.iter().map(|s| s.1).sum();
@@ -438,7 +438,7 @@ impl CargoScreen {
                     "! Does not fit: {short} SCU has no room. Leave {} for a second trip.",
                     leave.join(" and ")
                 ))
-                .color(theme::WARNING),
+                .color(theme::warning()),
             );
         }
         if !self.load.unknown.is_empty() {
@@ -484,7 +484,7 @@ impl CargoScreen {
                     let at = self
                         .cargo_where(&it.mission_id, Some(&it.drop_key))
                         .unwrap_or_else(|| "no room".into());
-                    ui.label(RichText::new(at).color(theme::MUTED));
+                    ui.label(RichText::new(at).color(theme::muted()));
                     let mut t = tight_all || self.load.saved.tight.contains(&it.mission_id);
                     let r = ui.add_enabled(
                         !tight_all,

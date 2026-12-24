@@ -112,7 +112,11 @@ fn places(ui: &mut Ui, title: &str, rows: &[(String, usize)]) {
         }
         for (p, n) in rows {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(n.to_string()).monospace().color(theme::MUTED));
+                ui.label(
+                    RichText::new(n.to_string())
+                        .monospace()
+                        .color(theme::muted()),
+                );
                 ui.label(p);
             });
         }
@@ -246,7 +250,7 @@ impl Screen for ShardsScreen {
                                 "Endpoints",
                                 "Last seen",
                             ] {
-                                ui.label(RichText::new(h).size(11.0).color(theme::FAINT));
+                                ui.label(RichText::new(h).size(11.0).color(theme::faint()));
                             }
                             ui.end_row();
                             for s in self.summary.shards.iter().take(500) {

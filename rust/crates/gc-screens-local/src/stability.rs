@@ -71,7 +71,7 @@ impl StabilityScreen {
         ui.label(
             RichText::new("Stability")
                 .size(20.0)
-                .color(theme::INK_STRONG),
+                .color(theme::ink_strong()),
         );
         sub(
             ui,
@@ -88,7 +88,7 @@ impl StabilityScreen {
                 sub(ui, "Reading your saved logs\u{2026}");
             }
             if let Some(e) = &self.snap.error {
-                ui.colored_label(theme::HOSTILE, e);
+                ui.colored_label(theme::hostile(), e);
             }
         });
         ui.add_space(8.0);
@@ -103,13 +103,13 @@ impl StabilityScreen {
                 ui,
                 &t.crashes_verified.to_string(),
                 "Crashes, verified",
-                (t.crashes_verified > 0).then_some(theme::HOSTILE),
+                (t.crashes_verified > 0).then_some(theme::hostile()),
             );
             stat_tile(
                 ui,
                 &t.crashes_inferred.to_string(),
                 "Crashes, inferred",
-                (t.crashes_inferred > 0).then_some(theme::WARNING),
+                (t.crashes_inferred > 0).then_some(theme::warning()),
             );
             stat_tile(ui, &t.disconnects.to_string(), "Disconnects", None);
         });
@@ -134,7 +134,7 @@ impl StabilityScreen {
                         "Avg session (inferred)",
                         "By category",
                     ] {
-                        ui.label(RichText::new(h).size(11.0).color(theme::FAINT));
+                        ui.label(RichText::new(h).size(11.0).color(theme::faint()));
                     }
                     ui.end_row();
                     for b in &s.builds {
@@ -154,7 +154,7 @@ impl StabilityScreen {
                 .spacing([18.0, 6.0])
                 .show(ui, |ui| {
                     for h in ["When (UTC)", "Build", "Up for", "Signal"] {
-                        ui.label(RichText::new(h).size(11.0).color(theme::FAINT));
+                        ui.label(RichText::new(h).size(11.0).color(theme::faint()));
                     }
                     ui.end_row();
                     for c in &s.crashes {
@@ -206,11 +206,11 @@ impl StabilityScreen {
                 .spacing([18.0, 6.0])
                 .show(ui, |ui| {
                     for h in ["Ship", "Hours (inferred)", "Sessions", "Last flown (UTC)"] {
-                        ui.label(RichText::new(h).size(11.0).color(theme::FAINT));
+                        ui.label(RichText::new(h).size(11.0).color(theme::faint()));
                     }
                     ui.end_row();
                     for r in &s.ships {
-                        ui.label(RichText::new(&r.ship).color(theme::INK_STRONG));
+                        ui.label(RichText::new(&r.ship).color(theme::ink_strong()));
                         ui.label(r.hours.to_string());
                         ui.label(r.sessions.to_string());
                         ui.label(
@@ -245,11 +245,11 @@ impl StabilityScreen {
         {
             ui.horizontal_wrapped(|ui| {
                 let c = match l.basis {
-                    Basis::Verified => theme::SUCCESS,
-                    Basis::Inferred => theme::WARNING,
+                    Basis::Verified => theme::success(),
+                    Basis::Inferred => theme::warning(),
                 };
                 ui.label(RichText::new(l.basis.as_str()).size(11.0).color(c));
-                ui.label(RichText::new(l.note).size(11.0).color(theme::FAINT));
+                ui.label(RichText::new(l.note).size(11.0).color(theme::faint()));
             });
         }
     }
@@ -278,7 +278,7 @@ fn server_view(ui: &mut Ui, h: &ServerHealth) {
             ui,
             &num(last.server_fps),
             "Server frames/s",
-            slow.then_some(theme::WARNING),
+            slow.then_some(theme::warning()),
         );
         stat_tile(ui, &num(last.ping_ms), "Ping, ms", None);
         stat_tile(ui, &num(last.loss_percent), "Packet loss, %", None);
@@ -318,13 +318,13 @@ fn server_view(ui: &mut Ui, h: &ServerHealth) {
                     "Ping, ms",
                     "Last played (UTC)",
                 ] {
-                    ui.label(RichText::new(t).size(11.0).color(theme::FAINT));
+                    ui.label(RichText::new(t).size(11.0).color(theme::faint()));
                 }
                 ui.end_row();
                 for r in &h.servers {
                     ui.label(
                         RichText::new(r.shard.as_deref().unwrap_or("not named"))
-                            .color(theme::INK_STRONG),
+                            .color(theme::ink_strong()),
                     );
                     ui.label(r.minutes.to_string());
                     ui.label(num(r.server_fps));
@@ -362,9 +362,9 @@ fn chart(ui: &mut Ui, h: &ServerHealth) {
             ),
             1.0,
             if f < 15.0 {
-                theme::WARNING
+                theme::warning()
             } else {
-                theme::ACCENT
+                theme::accent()
             },
         );
     }
@@ -390,11 +390,12 @@ fn chart(ui: &mut Ui, h: &ServerHealth) {
 }
 
 fn build_row(ui: &mut Ui, b: &BuildRow) {
-    ui.label(RichText::new(&b.build).color(theme::INK_STRONG));
+    ui.label(RichText::new(&b.build).color(theme::ink_strong()));
     ui.label(b.sessions.to_string());
-    let crash = |n: u32, c| RichText::new(n.to_string()).color(if n > 0 { c } else { theme::INK });
-    ui.label(crash(b.crashes_verified, theme::HOSTILE));
-    ui.label(crash(b.crashes_inferred, theme::WARNING));
+    let crash =
+        |n: u32, c| RichText::new(n.to_string()).color(if n > 0 { c } else { theme::ink() });
+    ui.label(crash(b.crashes_verified, theme::hostile()));
+    ui.label(crash(b.crashes_inferred, theme::warning()));
     ui.label(b.disconnects.to_string());
     ui.label(
         b.avg_session_minutes
@@ -413,7 +414,7 @@ fn build_row(ui: &mut Ui, b: &BuildRow) {
             cats.join(" \u{b7} ")
         })
         .size(12.0)
-        .color(theme::MUTED),
+        .color(theme::muted()),
     );
 }
 

@@ -97,7 +97,7 @@ impl DiscordPeople {
                     .or_else(|| opt(linked, "discordUserId"))
                     .unwrap_or("linked");
                 ui.horizontal(|ui| {
-                    pill(ui, "linked", theme::SUCCESS);
+                    pill(ui, "linked", theme::success());
                     ui.label(name);
                     ui.add_enabled_ui(!self.busy.is_busy(), |ui| {
                         if ghost_button(ui, "Unlink").clicked() {
@@ -187,10 +187,10 @@ impl DiscordPeople {
                             util::muted(ui, format!("@{}", s(m, "username")));
                         }
                         if m["bot"] == true {
-                            pill(ui, "bot", theme::NEUTRAL);
+                            pill(ui, "bot", theme::neutral());
                         }
                         if let Some(st) = opt(m, "status").filter(|x| *x != "offline") {
-                            pill(ui, st, theme::SUCCESS);
+                            pill(ui, st, theme::success());
                         }
                     });
                 }

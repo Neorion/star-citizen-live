@@ -676,7 +676,7 @@ impl CargoScreen {
                          under More to start again."
                     ))
                     .size(12.0)
-                    .color(theme::WARNING),
+                    .color(theme::warning()),
                 );
             }
             return;
@@ -1011,7 +1011,7 @@ impl CargoScreen {
                                 d.fits.len()
                             ))
                             .size(12.0)
-                            .color(theme::SHOT),
+                            .color(theme::shot()),
                         );
                     }
                     if matches!(d.picture, DraftPicture::NoPanel) {
@@ -1241,7 +1241,7 @@ impl CargoScreen {
         let whole = self.whole.as_ref().map(|w| &w.state);
         let zoom = &mut self.zoom;
         let modal = egui::Modal::new(egui::Id::unique("gc-cargo-picture")).show(ctx, |ui| {
-            ui.label(RichText::new(title).strong().color(theme::INK_STRONG));
+            ui.label(RichText::new(title).strong().color(theme::ink_strong()));
             ui.add_space(6.0);
             // Most of the window, less room for the frame, the title, the
             // zoom row and the button row.
@@ -1529,7 +1529,7 @@ impl CargoScreen {
             } else {
                 format!("No lines from Game.log since the app started ({mins} min), and {} contract(s) are open.", h.open)
             };
-            ui.label(RichText::new(what).color(theme::WARNING));
+            ui.label(RichText::new(what).color(theme::warning()));
             sub(
                 ui,
                 "Is the game running? Settings > Game log shows which file is followed. If you \
@@ -1733,7 +1733,7 @@ impl CargoScreen {
                         ui.add_space(6.0);
                     }
                     let ink = if h.carried_over {
-                        theme::MUTED
+                        theme::muted()
                     } else {
                         ui.visuals().strong_text_color()
                     };
@@ -1771,7 +1771,7 @@ impl CargoScreen {
                 } else {
                     "SCU to move"
                 },
-                Some(theme::ACCENT),
+                Some(theme::accent()),
             );
         });
         ui.add_space(8.0);
@@ -1849,7 +1849,7 @@ impl CargoScreen {
                 ui,
                 &drop.to_string(),
                 "SCU to drop off",
-                Some(theme::ACCENT),
+                Some(theme::accent()),
             );
             stat_tile(ui, &unknown.to_string(), "Stops with no amount", None);
         });
@@ -1894,9 +1894,9 @@ fn place_panel(
             .size(16.0)
             .strong();
         title = if p.open() {
-            title.color(theme::INK_STRONG)
+            title.color(theme::ink_strong())
         } else {
-            title.color(theme::MUTED)
+            title.color(theme::muted())
         };
         ui.label(title).on_hover_text(p.source.label());
         // A place the log has not named can be named by hand, and so can a
@@ -1919,7 +1919,7 @@ fn place_panel(
             NameSource::Delivery => {}
             NameSource::Hand => sub(ui, "named by you"),
             NameSource::Shot => {
-                card::tag(ui, "name from your contract screenshot", theme::SHOT);
+                card::tag(ui, "name from your contract screenshot", theme::shot());
             }
             NameSource::Title => sub(ui, "name from a contract title (inferred)"),
             NameSource::Unnamed => sub(ui, "no name in the log for this place yet"),
@@ -1974,16 +1974,16 @@ fn place_row(ui: &mut Ui, r: &Row, edit: &mut Option<ScuEdit>) -> Option<Click> 
     let muted = r.done || r.carried_over;
     let mut words = RichText::new(words);
     if muted {
-        words = words.color(theme::MUTED);
+        words = words.color(theme::muted());
     }
     let mut bits = Vec::new();
     if r.tracked {
-        bits.push(Bit::Tag("tracked in game".into(), theme::SUCCESS));
+        bits.push(Bit::Tag("tracked in game".into(), theme::success()));
     }
     if r.cargo_shot {
-        bits.push(Bit::Tag("cargo from screenshot".into(), theme::SHOT));
+        bits.push(Bit::Tag("cargo from screenshot".into(), theme::shot()));
     }
-    let ink = if muted { theme::MUTED } else { theme::INK };
+    let ink = if muted { theme::muted() } else { theme::ink() };
     match r.scu {
         Some(s) => {
             bits.push(Bit::Amount(format!("{s} SCU"), ink));
@@ -2004,7 +2004,7 @@ fn place_row(ui: &mut Ui, r: &Row, edit: &mut Option<ScuEdit>) -> Option<Click> 
                 ));
             }
         }
-        None if r.done => bits.push(Bit::Tag("SCU not in the log".into(), theme::MUTED)),
+        None if r.done => bits.push(Bit::Tag("SCU not in the log".into(), theme::muted())),
         // A drop-off with no amount at all is for the player to fill in.
         None => bits.push(Bit::Needs(
             "SCU not in the log".into(),
@@ -2038,7 +2038,7 @@ fn shot_note(ui: &mut Ui, scu: u32, mission: &str, key: &str) -> Option<Click> {
         card::needs_you(ui, &format!("Screenshot shows {scu} SCU")).on_hover_text(
             "Your typed-in amount is kept. Your contract screenshot shows a different one;              check the contract manager.",
         );
-        let b = card::small_button(ui, "Use screenshot amount", theme::SHOT, false)
+        let b = card::small_button(ui, "Use screenshot amount", theme::shot(), false)
             .on_hover_text("Use the screenshot's amount for this stop. Undo takes it back.");
         b.clicked()
             .then(|| Click::UseShot(mission.to_string(), key.to_string()))
@@ -2050,11 +2050,12 @@ fn shot_note(ui: &mut Ui, scu: u32, mission: &str, key: &str) -> Option<Click> {
 fn shot_legend(ui: &mut Ui) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-        ui.painter().circle_filled(rect.center(), 4.0, theme::SHOT);
+        ui.painter()
+            .circle_filled(rect.center(), 4.0, theme::shot());
         ui.label(
             RichText::new("Violet: filled from your contract screenshots")
                 .size(12.0)
-                .color(theme::MUTED),
+                .color(theme::muted()),
         );
     });
     ui.add_space(4.0);
@@ -2087,7 +2088,7 @@ fn route_job(lead: &str, r: &card::RouteLine, size: f32, ink: Color32) -> egui::
     let font = egui::FontId::proportional(size);
     let mut job = egui::text::LayoutJob::default();
     let mut add = |text: &str, shot: bool| {
-        let color = if shot { theme::SHOT } else { ink };
+        let color = if shot { theme::shot() } else { ink };
         job.append(text, 0.0, egui::TextFormat::simple(font.clone(), color));
     };
     add(lead, false);
@@ -2301,7 +2302,7 @@ fn scu_control(
 }
 
 fn sub(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text.into()).size(12.0).color(theme::MUTED));
+    ui.label(RichText::new(text.into()).size(12.0).color(theme::muted()));
 }
 
 fn place(name: Option<&str>, body: Option<&str>, missing: &str) -> String {
@@ -2324,7 +2325,7 @@ fn hub_job(title: &str, font: egui::FontId, ink: Color32) -> egui::text::LayoutJ
     match title.find(NOTE) {
         Some(at) => {
             add(&title[..at], ink);
-            add(NOTE, theme::SHOT);
+            add(NOTE, theme::shot());
             add(&title[at + NOTE.len()..], ink);
         }
         None => add(title, ink),
@@ -2356,9 +2357,9 @@ fn leg_row(ui: &mut Ui, n: usize, l: &Leg) {
     // The sentence a screen reader hears; the row shows the amount and
     // its source at the right instead, as the Plan cards do.
     let ink = if l.carried_over {
-        theme::MUTED
+        theme::muted()
     } else {
-        theme::INK
+        theme::ink()
     };
     let mut bits = Vec::new();
     let (text, words) = match (l.scu, &l.commodity) {
@@ -2387,7 +2388,7 @@ fn leg_row(ui: &mut Ui, n: usize, l: &Leg) {
     // The words in body text, then the contract in small grey text.
     let body = egui::TextStyle::Body.resolve(ui.style());
     let words_ink = if l.carried_over {
-        theme::MUTED
+        theme::muted()
     } else {
         ui.visuals().text_color()
     };
@@ -2396,7 +2397,7 @@ fn leg_row(ui: &mut Ui, n: usize, l: &Leg) {
     job.append(
         &tail,
         8.0,
-        egui::TextFormat::simple(egui::FontId::proportional(12.0), theme::MUTED),
+        egui::TextFormat::simple(egui::FontId::proportional(12.0), theme::muted()),
     );
     let full = format!("{text} \u{b7} {tail}");
     list_row(
@@ -2454,12 +2455,12 @@ fn next_card(
             (false, StopKind::Dropoff) => "Next: drop off",
         };
         ui.horizontal(|ui| {
-            ui.label(RichText::new(head).size(12.0).color(theme::ACCENT));
+            ui.label(RichText::new(head).size(12.0).color(theme::accent()));
             if s.tracked {
                 ui.label(
                     RichText::new("tracked in game")
                         .size(12.0)
-                        .color(theme::SUCCESS),
+                        .color(theme::success()),
                 );
             }
         });
@@ -2467,10 +2468,10 @@ fn next_card(
             RichText::new(place(Some(&s.place), s.body.as_deref(), ""))
                 .size(22.0)
                 .strong()
-                .color(theme::INK_STRONG),
+                .color(theme::ink_strong()),
         );
         if s.shot {
-            card::tag(ui, "name from your contract screenshot", theme::SHOT);
+            card::tag(ui, "name from your contract screenshot", theme::shot());
         }
         let verb = match s.kind {
             StopKind::Pickup => "Pick up",
@@ -2507,7 +2508,7 @@ fn next_card(
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &full));
         // Where the load plan put what comes off here.
         for u in unload {
-            ui.label(RichText::new(u).color(theme::INK_STRONG));
+            ui.label(RichText::new(u).color(theme::ink_strong()));
         }
         let left = total.saturating_sub(i + 1);
         sub(
@@ -2556,9 +2557,9 @@ fn hold_bar(ui: &mut Ui, carrying: u32, hold: u32) {
         }
         let frac = carrying as f32 / hold as f32;
         let color = if carrying > hold {
-            theme::WARNING
+            theme::warning()
         } else {
-            theme::ACCENT
+            theme::accent()
         };
         ui.label(format!("Hold: about {carrying} / {hold} SCU"));
         ui.add(
@@ -2661,7 +2662,7 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
     let mut toggle = false;
     let mut frame = panel_frame().inner_margin(Margin::symmetric(10, 6));
     if look.candidate {
-        frame = frame.stroke(Stroke::new(2.0, theme::SHOT));
+        frame = frame.stroke(Stroke::new(2.0, theme::shot()));
     }
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -2675,7 +2676,7 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                         click = Some(Click::ViewDraft(id));
                     }
                 }
-                card::tag(ui, "Could be this one", theme::SHOT);
+                card::tag(ui, "Could be this one", theme::shot());
                 let b = primary_button(ui, "Use for this contract").on_hover_text(
                     "Fill this contract in from the screenshot. Undo takes it back.",
                 );
@@ -2701,7 +2702,7 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                     click = Some(k);
                 }
                 if done {
-                    card::tag(ui, &outcome_text(c), theme::MUTED);
+                    card::tag(ui, &outcome_text(c), theme::muted());
                 } else if v.total > 0 {
                     if let Some(note) = v.note() {
                         card::tag(ui, note, card::source_color(v.shot));
@@ -2709,12 +2710,12 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                     ui.label(
                         RichText::new(format!("{} / {} SCU delivered", v.delivered, v.total))
                             .size(13.0)
-                            .color(theme::INK),
+                            .color(theme::ink()),
                     );
                 } else if c.details_known {
                     card::needs_you(ui, "SCU not in the log");
                 } else {
-                    card::tag(ui, "details not in the log yet", theme::MUTED);
+                    card::tag(ui, "details not in the log yet", theme::muted());
                 }
                 // Shown on a closed card only, so a click opens it. An open
                 // contract has it on its second line, where there is room.
@@ -2729,7 +2730,7 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                         let size = egui::TextStyle::Body.resolve(ui.style()).size;
                         let lead = format!("{} \u{b7} ", c.contract_type);
                         ui.add(
-                            egui::Label::new(route_job(&lead, &r, size, theme::MUTED))
+                            egui::Label::new(route_job(&lead, &r, size, theme::muted()))
                                 .truncate()
                                 .show_tooltip_when_elided(false),
                         )
@@ -2739,7 +2740,7 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                             egui::Label::new(
                                 RichText::new(&c.contract_type)
                                     .strong()
-                                    .color(theme::INK_STRONG),
+                                    .color(theme::ink_strong()),
                             )
                             .truncate(),
                         );
@@ -2777,7 +2778,7 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                         let b = card::small_button(
                             ui,
                             &format!("Add amounts ({})", v.missing),
-                            theme::WARNING,
+                            theme::warning(),
                             true,
                         )
                         .on_hover_text(
@@ -2791,7 +2792,7 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                         ui.label(
                             RichText::new(format!("{} of {} stops", c.stops_done, c.stops_total))
                                 .size(12.0)
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                         );
                         card::step_meter(
                             ui,
@@ -2813,7 +2814,7 @@ fn contract_card(ui: &mut Ui, c: &Card, look: Look, cx: &mut CardCx<'_>) -> Opti
                         ui.add_space(18.0);
                         let r = card::route_parts(c, cx.labels, cx.shot);
                         ui.add(
-                            egui::Label::new(route_job("", &r, 12.0, theme::MUTED))
+                            egui::Label::new(route_job("", &r, 12.0, theme::muted()))
                                 .truncate()
                                 .show_tooltip_when_elided(false),
                         )
@@ -3122,7 +3123,7 @@ fn draft_picture_note(ui: &mut Ui, pic: &DraftPicture, cutting: bool) {
             ui.label(
                 RichText::new("No picture yet")
                     .size(12.0)
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             )
             .on_hover_text(format!(
                 "Pictures are kept for {DRAFT_PICTURES} contracts from screenshots at a time, \
@@ -3147,9 +3148,9 @@ fn picture_button(ui: &mut Ui, t: &egui::TextureHandle, label: &str, hover: &str
         egui::Color32::WHITE,
     );
     let line = if resp.hovered() {
-        theme::LINE_STRONG
+        theme::line_strong()
     } else {
-        theme::LINE
+        theme::line()
     };
     p.rect_stroke(rect, 1.0, Stroke::new(1.0, line), egui::StrokeKind::Inside);
     if resp.has_focus() {
@@ -3270,7 +3271,7 @@ fn card_details(ui: &mut Ui, c: &Card, cx: &mut CardCx<'_>) -> Option<Click> {
         if card::pickup_from_shot(c) {
             ui.horizontal_wrapped(|ui| {
                 sub(ui, format!("From {from}"));
-                card::tag(ui, "from screenshot", theme::SHOT);
+                card::tag(ui, "from screenshot", theme::shot());
             });
         } else {
             sub(ui, format!("From {from}"));
@@ -3280,7 +3281,7 @@ fn card_details(ui: &mut Ui, c: &Card, cx: &mut CardCx<'_>) -> Option<Click> {
         if shot {
             ui.horizontal_wrapped(|ui| {
                 sub(ui, format!("To {d}"));
-                card::tag(ui, "name from your contract screenshot", theme::SHOT);
+                card::tag(ui, "name from your contract screenshot", theme::shot());
             });
         } else {
             sub(ui, format!("To {d}"));
@@ -3290,7 +3291,7 @@ fn card_details(ui: &mut Ui, c: &Card, cx: &mut CardCx<'_>) -> Option<Click> {
         if c.cargo_shot {
             ui.horizontal_wrapped(|ui| {
                 sub(ui, format!("Cargo: {cargo}"));
-                card::tag(ui, "from screenshot", theme::SHOT);
+                card::tag(ui, "from screenshot", theme::shot());
             });
         } else {
             sub(ui, format!("Cargo: {cargo}"));
@@ -3332,7 +3333,7 @@ fn card_details(ui: &mut Ui, c: &Card, cx: &mut CardCx<'_>) -> Option<Click> {
                  and it is placed):",
             )
             .size(12.0)
-            .color(theme::SHOT),
+            .color(theme::shot()),
         );
         for l in &c.loose {
             sub(ui, format!("  {l}"));
@@ -3390,12 +3391,12 @@ fn stop_amount_row(
         Some((scu, from)) => (
             format!("{name}: {scu} SCU, {}", from.note()),
             if from == AmountFrom::Shot {
-                theme::SHOT
+                theme::shot()
             } else {
-                theme::MUTED
+                theme::muted()
             },
         ),
-        None => (format!("{name}: SCU not in the log"), theme::WARNING),
+        None => (format!("{name}: SCU not in the log"), theme::warning()),
     };
     let typed = s.amount.map(|a| a.0);
     let this = edit
@@ -3456,7 +3457,7 @@ impl Screen for CargoScreen {
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         self.refresh(ui, cx);
         self.shots_tick(ui, cx);
-        ui.label(RichText::new("Cargo").size(20.0).color(theme::INK_STRONG));
+        ui.label(RichText::new("Cargo").size(20.0).color(theme::ink_strong()));
         sub(
             ui,
             "Hauling contracts from this game launch's log. Fly shows the next stop; Plan shows \
@@ -3472,7 +3473,7 @@ impl Screen for CargoScreen {
             sub(ui, m.clone());
         }
         if let Some(e) = self.h.last_error() {
-            ui.label(RichText::new(format!("Storage: {e}")).color(theme::WARNING));
+            ui.label(RichText::new(format!("Storage: {e}")).color(theme::warning()));
         }
         self.banner(ui, cx);
         // The toolbar can change the board this frame.

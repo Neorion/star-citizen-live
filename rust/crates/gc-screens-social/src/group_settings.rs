@@ -237,7 +237,7 @@ impl GroupSettings {
             ui.label(
                 RichText::new("A change to this is waiting for signatures under Proposals.")
                     .small()
-                    .color(theme::WARNING),
+                    .color(theme::warning()),
             );
         }
     }
@@ -349,7 +349,7 @@ impl GroupSettings {
         }
         match clean(&text) {
             Err(e) => {
-                ui.label(RichText::new(e).small().color(theme::HOSTILE));
+                ui.label(RichText::new(e).small().color(theme::hostile()));
             }
             Ok(Some(w)) if field == "slug" && w != text => {
                 util::muted(ui, format!("Will be saved as {w}."));
@@ -380,7 +380,7 @@ impl GroupSettings {
         match &self.org_found {
             None => {}
             Some((tag, Err(e))) => {
-                ui.label(RichText::new(format!("{tag}: {e}")).color(theme::HOSTILE));
+                ui.label(RichText::new(format!("{tag}: {e}")).color(theme::hostile()));
             }
             Some((tag, Ok(org))) => {
                 let mut t = format!("{} [{tag}]", opt(org, "name").unwrap_or(tag));
@@ -444,7 +444,7 @@ impl GroupSettings {
                 util::muted(ui, "Reading the Discord channels…");
             }
             (None, Some(Err(e))) => {
-                ui.label(RichText::new(e).color(theme::HOSTILE));
+                ui.label(RichText::new(e).color(theme::hostile()));
             }
             (None, Some(Ok(cat))) if discord_channels(cat).is_empty() => {
                 util::muted(
@@ -461,7 +461,7 @@ impl GroupSettings {
                      writes here is also posted in that channel when their app runs the Discord \
                      bot, so people outside the group can read it.",
                 )
-                .color(theme::WARNING),
+                .color(theme::warning()),
             );
         }
         ui.horizontal(|ui| {

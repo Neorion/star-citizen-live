@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 /// A labelled one-line text field. The label is the field's accessible name.
 pub(crate) fn field(ui: &mut Ui, label: &str, value: &mut String, password: bool) -> Response {
-    let l = ui.label(RichText::new(label).color(theme::MUTED).size(12.0));
+    let l = ui.label(RichText::new(label).color(theme::muted()).size(12.0));
     let r = ui.add(
         egui::TextEdit::singleline(value)
             .password(password)
@@ -22,7 +22,7 @@ pub(crate) fn field(ui: &mut Ui, label: &str, value: &mut String, password: bool
 
 /// A labelled multi-line text field (seed phrases, bios).
 pub(crate) fn area(ui: &mut Ui, label: &str, value: &mut String) -> Response {
-    let l = ui.label(RichText::new(label).color(theme::MUTED).size(12.0));
+    let l = ui.label(RichText::new(label).color(theme::muted()).size(12.0));
     let r = ui.add(
         egui::TextEdit::multiline(value)
             .desired_rows(3)
@@ -52,28 +52,28 @@ pub(crate) fn ghost(ui: &mut Ui, text: &str, enabled: bool) -> bool {
 }
 
 pub(crate) fn error(ui: &mut Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).color(theme::HOSTILE)).wrap());
+    ui.add(egui::Label::new(RichText::new(text).color(theme::hostile())).wrap());
 }
 
 /// A wrapped warning line (a service is down, not a mistake of the user's).
 pub(crate) fn warning(ui: &mut Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).color(theme::WARNING)).wrap());
+    ui.add(egui::Label::new(RichText::new(text).color(theme::warning())).wrap());
 }
 
 pub(crate) fn notice(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::SUCCESS));
+    ui.label(RichText::new(text).color(theme::success()));
 }
 
 pub(crate) fn warn(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::WARNING));
+    ui.label(RichText::new(text).color(theme::warning()));
 }
 
 pub(crate) fn muted(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::MUTED));
+    ui.label(RichText::new(text).color(theme::muted()));
 }
 
 pub(crate) fn mono(ui: &mut Ui, text: &str) -> Response {
-    ui.label(RichText::new(text).monospace().color(theme::INK))
+    ui.label(RichText::new(text).monospace().color(theme::ink()))
 }
 
 /// `02df008d…8574`.

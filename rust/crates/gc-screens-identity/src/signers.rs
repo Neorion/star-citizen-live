@@ -262,7 +262,7 @@ impl LinkedSigners {
                         RichText::new(s(pairing, "sas"))
                             .monospace()
                             .size(28.0)
-                            .color(theme::INK_STRONG),
+                            .color(theme::ink_strong()),
                     );
                     muted(
                         ui,
@@ -309,7 +309,7 @@ impl LinkedSigners {
                         RichText::new(s(pairing, "sas"))
                             .monospace()
                             .size(28.0)
-                            .color(theme::INK_STRONG),
+                            .color(theme::ink_strong()),
                     );
                     muted(ui, &format!("Waiting for {peer} to confirm the code too."));
                     cancel = ghost(ui, "Cancel", !busy);
@@ -430,7 +430,7 @@ impl LinkedSigners {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(name).strong());
                     if sg["sameIdentity"] == true {
-                        pill(ui, "Same player", theme::SUCCESS);
+                        pill(ui, "Same player", theme::success());
                     }
                     if live && ghost(ui, &format!("Unlink {name}"), !busy) {
                         self.post(
@@ -468,7 +468,7 @@ impl LinkedSigners {
                     let revoked = g["revoked"] == true;
                     ui.horizontal(|ui| {
                         if revoked {
-                            ui.label(RichText::new(text).strikethrough().color(theme::MUTED));
+                            ui.label(RichText::new(text).strikethrough().color(theme::muted()));
                         } else {
                             ui.label(text);
                         }

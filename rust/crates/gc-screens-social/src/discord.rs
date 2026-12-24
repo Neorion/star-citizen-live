@@ -129,11 +129,11 @@ impl DiscordSettings {
         panel(ui, "Discord bot", |ui| {
             ui.horizontal(|ui| {
                 if on("botReady") {
-                    pill(ui, "connected", theme::SUCCESS);
+                    pill(ui, "connected", theme::success());
                 } else if on("enable") {
-                    pill(ui, "not connected", theme::WARNING);
+                    pill(ui, "not connected", theme::warning());
                 } else {
-                    pill(ui, "off", theme::DIM);
+                    pill(ui, "off", theme::dim());
                 }
                 if let Some(u) = opt(&rt, "botUser") {
                     ui.label(u);
@@ -283,7 +283,7 @@ impl Screen for DiscordSettings {
         self.flash.show(ui);
         self.show_bot(ui, cx);
         if let Some(e) = self.catalog.error() {
-            ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+            ui.label(RichText::new(err_text(e)).color(theme::hostile()));
             return;
         }
         let Some(cat) = self.catalog.value().map(gc_screen::data).cloned() else {
@@ -337,12 +337,12 @@ impl Screen for DiscordSettings {
                     ui.horizontal(|ui| {
                         ui.label(format!("#{}", s(ch, "name")));
                         if listen {
-                            pill(ui, "listen-only", theme::WARNING);
+                            pill(ui, "listen-only", theme::warning());
                         } else {
-                            pill(ui, "bi-directional", theme::FRIENDLY);
+                            pill(ui, "bi-directional", theme::friendly());
                         }
                         if announce == cid {
-                            pill(ui, "announce", theme::ACCENT_INK);
+                            pill(ui, "announce", theme::accent_ink());
                         }
                         ui.add_enabled_ui(!busy, |ui| {
                             let label = if listen {
@@ -368,7 +368,7 @@ impl Screen for DiscordSettings {
                             ui.label(
                                 RichText::new(format!("The bot may not {}.", missing.join(", ")))
                                     .small()
-                                    .color(theme::WARNING),
+                                    .color(theme::warning()),
                             );
                             DiscordPeople::show_invite(
                                 ui,

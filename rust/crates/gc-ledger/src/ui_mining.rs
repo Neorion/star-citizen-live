@@ -259,7 +259,7 @@ impl MiningScreen {
                             .align(egui::Align2::LEFT_CENTER),
                     )
                     .labelled_by(l.id);
-                    ui.label(RichText::new(unit).color(theme::MUTED));
+                    ui.label(RichText::new(unit).color(theme::muted()));
                     ui.end_row();
                 }
             });
@@ -338,7 +338,7 @@ impl MiningScreen {
         for (i, m) in self.state.mounts.iter_mut().enumerate() {
             egui::Frame::new()
                 .stroke(theme::hairline())
-                .corner_radius(theme::RADIUS)
+                .corner_radius(theme::radius())
                 .inner_margin(8)
                 .show(ui, |ui| {
                     let title = if many {
@@ -348,7 +348,7 @@ impl MiningScreen {
                     };
                     ui.horizontal(|ui| {
                         let title_label = ui.label(RichText::new(&title).strong());
-                        ui.label(RichText::new(format!("S{size}")).color(theme::MUTED));
+                        ui.label(RichText::new(format!("S{size}")).color(theme::muted()));
                         let cur = r.laser(&m.head).map_or(m.head.as_str(), |h| short(&h.name));
                         egui::ComboBox::from_id_salt(("mining-head", i))
                             .selected_text(cur)
@@ -385,7 +385,7 @@ impl MiningScreen {
                             if head.module_slots == 1 { "" } else { "s" }
                         ))
                         .size(11.5)
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                     ).wrap());
                     for (k, slot) in m.modules.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
@@ -498,16 +498,16 @@ impl MiningScreen {
             ui.label(
                 RichText::new("Enter the rock's mass and resistance.")
                     .italics()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
             return;
         };
         let margin = self.state.margin;
         let (title, color) = match o.verdict {
-            Verdict::Ok => ("Crackable", theme::SUCCESS),
-            Verdict::Marginal => ("Crackable \u{2014} barely", theme::WARNING),
-            Verdict::Short => ("Not with this loadout", theme::HOSTILE),
-            Verdict::Unbreakable => ("Unbreakable", theme::HOSTILE),
+            Verdict::Ok => ("Crackable", theme::success()),
+            Verdict::Marginal => ("Crackable \u{2014} barely", theme::warning()),
+            Verdict::Short => ("Not with this loadout", theme::hostile()),
+            Verdict::Unbreakable => ("Unbreakable", theme::hostile()),
         };
         let why = match o.verdict {
             Verdict::Ok => {
@@ -531,7 +531,7 @@ impl MiningScreen {
         };
         egui::Frame::new()
             .stroke(egui::Stroke::new(1.0, color))
-            .corner_radius(theme::RADIUS)
+            .corner_radius(theme::radius())
             .inner_margin(10)
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
@@ -548,20 +548,20 @@ impl MiningScreen {
                         o.combine.as_str()
                     ))
                     .size(11.0)
-                    .color(theme::FAINT),
+                    .color(theme::faint()),
                 );
             });
         ui.add_space(6.0);
         let rock_res = num(&self.state.rock.resistance);
         let (res_note, res_color) = if o.r_eff <= rock_res {
-            ("after your modifiers", theme::INK_STRONG)
+            ("after your modifiers", theme::ink_strong())
         } else {
-            ("your kit raises it", theme::WARNING)
+            ("your kit raises it", theme::warning())
         };
         let ic = match o.i_band {
-            "high" => theme::HOSTILE,
-            "mid" => theme::WARNING,
-            _ => theme::SUCCESS,
+            "high" => theme::hostile(),
+            "mid" => theme::warning(),
+            _ => theme::success(),
         };
         kpi_tiles(
             ui,
@@ -569,13 +569,13 @@ impl MiningScreen {
                 Kpi::new(
                     "Power needed",
                     &fmt_num(o.p_need, 0),
-                    theme::INK_STRONG,
+                    theme::ink_strong(),
                     Some("MW at the cracking point"),
                 ),
                 Kpi::new(
                     "Power available",
                     &fmt_num(o.p_available, 0),
-                    theme::INK_STRONG,
+                    theme::ink_strong(),
                     Some("MW \u{b7} all heads, modules counted"),
                 ),
                 Kpi::new(
@@ -587,7 +587,7 @@ impl MiningScreen {
                 Kpi::new(
                     "Max mass at this resistance",
                     &o.mass_max.map_or("\u{2014}".into(), |m| fmt_num(m, 0)),
-                    theme::INK_STRONG,
+                    theme::ink_strong(),
                     Some("kg \u{b7} full throttle, no margin"),
                 ),
                 Kpi::new(
@@ -612,7 +612,7 @@ impl MiningScreen {
                                 l.resistance_factor
                             ))
                             .size(11.0)
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                         );
                     });
                     let t = if l.throttle.is_finite() {
@@ -621,11 +621,11 @@ impl MiningScreen {
                         100.0
                     };
                     let c = if !l.throttle.is_finite() || l.throttle > 100.0 {
-                        theme::HOSTILE
+                        theme::hostile()
                     } else if l.throttle > limit {
-                        theme::WARNING
+                        theme::warning()
                     } else {
-                        theme::SUCCESS
+                        theme::success()
                     };
                     let text = if l.throttle.is_finite() {
                         format!("{} %", fmt_num(l.throttle, 1))

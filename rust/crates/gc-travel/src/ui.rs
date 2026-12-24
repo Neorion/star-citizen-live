@@ -128,7 +128,7 @@ impl Screen for TravelPage {
                  they include spool and lining up. The middle time of your trips is shown, so one \
                  slow start does not move it. Nothing leaves this PC.",
             )
-            .color(theme::MUTED),
+            .color(theme::muted()),
         );
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
@@ -145,13 +145,13 @@ impl Screen for TravelPage {
                 (true, None) => "Reading saved logs…".to_string(),
                 _ => format!("{trips} trips, {} start-and-destination pairs.", self.pairs.len()),
             };
-            ui.label(RichText::new(status).color(theme::MUTED));
+            ui.label(RichText::new(status).color(theme::muted()));
         });
         if let Some(s) = last.as_ref().filter(|_| !replaying) {
-            ui.label(RichText::new(scan_note(s)).small().color(theme::DIM));
+            ui.label(RichText::new(scan_note(s)).small().color(theme::dim()));
         }
         if let Some(e) = error {
-            ui.label(RichText::new(e).color(theme::WARNING));
+            ui.label(RichText::new(e).color(theme::warning()));
         }
         ui.add_space(8.0);
 
@@ -182,15 +182,15 @@ impl Screen for TravelPage {
                                 ui.label(&p.origin);
                                 let to = if p.name.unnamed() {
                                     RichText::new(format!("{} (unnamed)", p.name.text))
-                                        .color(theme::MUTED)
+                                        .color(theme::muted())
                                 } else {
                                     RichText::new(&p.name.text)
                                 };
                                 ui.label(to).on_hover_text(sure_hover(p.name.sure, &p.dest));
                                 ui.label(p.trips.to_string());
                                 ui.label(fmt_secs(p.median));
-                                ui.label(RichText::new(fmt_secs(p.fastest)).color(theme::MUTED));
-                                ui.label(RichText::new("yours").color(theme::SUCCESS))
+                                ui.label(RichText::new(fmt_secs(p.fastest)).color(theme::muted()));
+                                ui.label(RichText::new("yours").color(theme::success()))
                                     .on_hover_text(format!(
                                         "Your own trips; newest arrived {}.",
                                         p.last_at
@@ -211,7 +211,7 @@ impl Screen for TravelPage {
                 self.seed
             )
         };
-        ui.label(RichText::new(est).small().color(theme::DIM));
+        ui.label(RichText::new(est).small().color(theme::dim()));
     }
 }
 

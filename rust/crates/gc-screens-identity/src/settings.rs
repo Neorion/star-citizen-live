@@ -276,7 +276,7 @@ impl SettingsSection {
         match &cx.gates.identity {
             Some(id) => {
                 ui.horizontal(|ui| {
-                    pill(ui, "unlocked", theme::SUCCESS);
+                    pill(ui, "unlocked", theme::success());
                     if let Some(n) = &id.nickname {
                         ui.label(RichText::new(n).strong());
                     }
@@ -332,7 +332,11 @@ impl SettingsSection {
                 pill(
                     ui,
                     if on { yes } else { no },
-                    if on { theme::WARNING } else { theme::SUCCESS },
+                    if on {
+                        theme::warning()
+                    } else {
+                        theme::success()
+                    },
                 );
             };
             chip(
@@ -362,9 +366,9 @@ impl SettingsSection {
                     "group chat cleartext at relays"
                 },
                 if sealed {
-                    theme::SUCCESS
+                    theme::success()
                 } else {
-                    theme::WARNING
+                    theme::warning()
                 },
             );
         });
