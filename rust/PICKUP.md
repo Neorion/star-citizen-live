@@ -1068,18 +1068,23 @@ Built on branch `u2/telemetry`, merged to `rust-rebuild`. What exists:
 
 **Not done or not checked (inferred unless tested):**
 
-- Never run against the real game. Neo's first try is the real test: turn
-  on Game Telemetry in the game, paste the passphrase in Settings > Game
-  telemetry, and read the status line.
+- Connected to the real game on 2026-12-24 (build `bc16443`, Windows):
+  a steady link to 127.0.0.1:2942, 0.4 to 0.5 % of one core while
+  connected. So the SDK's connect step works with Game Telemetry Actions in
+  the game's default state. What the frames held was not read by an agent;
+  the status line and preview were seen by Neo only.
+- The keychain can refuse: on Neo's PC, Windows Credential Manager failed
+  every write with error 8 until old Xbox sign-in tokens were removed (see
+  HANDOFF, 2026-12-24). Settings shows the error; there is no fallback.
 - No "telemetry on" speed-test run yet; the design keeps the thread asleep
   while off and wakes it twice a second while connected.
 - "Schema newer than this app" is not shown: the stream's protocol ignores
   fields it doesn't know, so the app can't tell. The SDK release the app
   was built with is shown instead.
 - The SDK's own connect step lists the game's triggerable actions (a read,
-  inside the SDK). Our code never reads that list. If the game refuses the
-  list when Game Telemetry Actions is off, the connection would fail; not
-  checked against the real game yet.
+  inside the SDK). Our code never reads that list. The connection worked
+  on the real game (2026-12-24); whether Actions was on or off there was
+  not checked.
 - The Linux kernel keyring forgets the passphrase at sign-out (inferred);
   Windows and macOS keep it.
 - macOS not compiled or tested (no Mac machine; Mac work is off).

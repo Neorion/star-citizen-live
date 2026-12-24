@@ -33,6 +33,25 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
 
 ## 3. State as of 2026-12-24
 
+- **Telemetry reader on the live game (2026-12-24): connected.** Neo turned on
+  Settings > Game telemetry in the test app (build `bc16443`, which has the
+  U2 reader but not U3's Cockpit, ship and health features) while playing.
+  Verified from outside the app: a steady TCP link from the app to the game
+  on 127.0.0.1:2942, held over several checks without reconnecting; the
+  setting saved as on, port 2942; the passphrase in Windows Credential
+  Manager. The app used 0.4 to 0.5 % of one core and 281 MB while
+  connected. Neo said it "seems to have worked"; **what the stream carries
+  was not read by an agent**, so PICKUP's "Not verified" lists for U2 and U3
+  still stand, apart from "never connected". Next: put a U3 build in the
+  test app and look at Cockpit with the game running.
+- **Saving the passphrase failed at first** with "Platform secure storage
+  failure: Windows error code 8". Windows Credential Manager refused every
+  new entry, not only ours (a plain test write failed the same way). It held
+  about 290 entries, 248 of them Xbox sign-in tokens. With Neo's yes, all
+  but the 10 newest Xbox tokens were removed, and saving worked. Likely
+  cause (inferred): the store was full. Other players can hit this; the
+  Settings text could say so, and a "this session only" fallback would let
+  the reader work anyway (not built).
 - **UI profiles (Neo: "All four"): built.** Clean (default), Flight Deck,
   Hologram and Bridge, switched live in Settings > Appearance, with Reduce
   motion and a pause while the window is not in front. Tests and clippy pass
