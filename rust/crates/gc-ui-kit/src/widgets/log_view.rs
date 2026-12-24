@@ -21,10 +21,10 @@ pub enum LogLevel {
 impl LogLevel {
     fn color(self) -> Color32 {
         match self {
-            LogLevel::Debug => theme::DIM,
-            LogLevel::Info => theme::INK,
-            LogLevel::Warn => theme::WARNING,
-            LogLevel::Error => theme::HOSTILE,
+            LogLevel::Debug => theme::dim(),
+            LogLevel::Info => theme::ink(),
+            LogLevel::Warn => theme::warning(),
+            LogLevel::Error => theme::hostile(),
         }
     }
 }
@@ -99,8 +99,8 @@ impl LogView {
         let mut inner = ui.new_child(UiBuilder::new().max_rect(outer));
         inner.painter().rect(
             outer,
-            theme::RADIUS,
-            theme::SUNKEN,
+            theme::radius(),
+            theme::sunken(),
             theme::hairline(),
             egui::StrokeKind::Inside,
         );

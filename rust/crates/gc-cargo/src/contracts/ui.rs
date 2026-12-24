@@ -279,7 +279,7 @@ impl ContractsScreen {
             } else {
                 format!("No lines from Game.log since the app started ({mins} min), and {open} contract(s) are open.")
             };
-            ui.label(RichText::new(what).color(theme::WARNING));
+            ui.label(RichText::new(what).color(theme::warning()));
             sub(
                 ui,
                 "Is the game running? Settings > Game log shows which file is followed. If you \
@@ -405,11 +405,11 @@ impl ContractsScreen {
 }
 
 fn section(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).strong().color(theme::INK_STRONG));
+    ui.label(RichText::new(text).strong().color(theme::ink_strong()));
 }
 
 fn sub(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text.into()).size(12.0).color(theme::MUTED));
+    ui.label(RichText::new(text.into()).size(12.0).color(theme::muted()));
 }
 
 /// What the cards share while they are drawn.
@@ -518,20 +518,20 @@ fn contract_card(ui: &mut Ui, c: &Contract, cx: &mut CardCx<'_>) -> Option<Click
                     }
                     if done {
                         if let Some(m) = c.minutes(None) {
-                            card::tag(ui, &minutes_text(m), theme::MUTED);
+                            card::tag(ui, &minutes_text(m), theme::muted());
                         }
-                        card::tag(ui, &outcome_text(c), theme::MUTED);
+                        card::tag(ui, &outcome_text(c), theme::muted());
                     } else {
                         if p.total > 0 {
                             ui.label(
                                 RichText::new(format!("{} of {} objectives", p.done, p.total))
                                     .size(13.0)
-                                    .color(theme::INK),
+                                    .color(theme::ink()),
                             );
                         } else {
-                            card::tag(ui, "objectives not in the log yet", theme::MUTED);
+                            card::tag(ui, "objectives not in the log yet", theme::muted());
                         }
-                        let tag = card::tag(ui, &family, theme::ACCENT_INK);
+                        let tag = card::tag(ui, &family, theme::accent_ink());
                         if inferred {
                             tag.on_hover_text("Read from the contract name (inferred)");
                         }
@@ -543,14 +543,14 @@ fn contract_card(ui: &mut Ui, c: &Contract, cx: &mut CardCx<'_>) -> Option<Click
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(format!("{title} \u{b7} {family}"))
-                                        .color(theme::MUTED),
+                                        .color(theme::muted()),
                                 )
                                 .truncate(),
                             );
                         } else {
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(&title).strong().color(theme::INK_STRONG),
+                                    RichText::new(&title).strong().color(theme::ink_strong()),
                                 )
                                 .truncate(),
                             );
@@ -577,17 +577,17 @@ fn contract_card(ui: &mut Ui, c: &Contract, cx: &mut CardCx<'_>) -> Option<Click
                     Layout::right_to_left(Align::Center),
                     |ui| {
                         if let Some(r) = &c.rep {
-                            card::tag(ui, &format!("{r} offered"), theme::MUTED).on_hover_text(
+                            card::tag(ui, &format!("{r} offered"), theme::muted()).on_hover_text(
                                 "The reputation the contract offers, from its title. What you \
                                  earned is not in the game log.",
                             );
                         }
                         if c.bp {
-                            card::tag(ui, "BP offered", theme::MUTED)
+                            card::tag(ui, "BP offered", theme::muted())
                                 .on_hover_text("The contract title has a [BP] tag.");
                         }
                         if on_cargo {
-                            card::tag(ui, "On the Cargo board", theme::MUTED)
+                            card::tag(ui, "On the Cargo board", theme::muted())
                                 .on_hover_text("Its cargo detail is on the Cargo tab.");
                         }
                         if cx.board.carried_over(c) {
@@ -608,7 +608,7 @@ fn contract_card(ui: &mut Ui, c: &Contract, cx: &mut CardCx<'_>) -> Option<Click
                             let text = second_line(c);
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(&text).size(12.0).color(theme::MUTED),
+                                    RichText::new(&text).size(12.0).color(theme::muted()),
                                 )
                                 .truncate(),
                             );
@@ -630,9 +630,9 @@ fn contract_card(ui: &mut Ui, c: &Contract, cx: &mut CardCx<'_>) -> Option<Click
 /// The colour of an objective's state word.
 fn state_color(s: ObjState) -> egui::Color32 {
     match s {
-        ObjState::Completed => theme::SUCCESS,
-        ObjState::InProgress => theme::ACCENT_INK,
-        _ => theme::MUTED,
+        ObjState::Completed => theme::success(),
+        ObjState::InProgress => theme::accent_ink(),
+        _ => theme::muted(),
     }
 }
 
@@ -649,7 +649,7 @@ fn objective_row(ui: &mut Ui, o: &Objective, offset: i32) {
             egui::Label::new(
                 RichText::new(format!("{text}{when}"))
                     .size(12.0)
-                    .color(theme::INK),
+                    .color(theme::ink()),
             )
             .wrap(),
         );
@@ -736,7 +736,7 @@ fn details(ui: &mut Ui, c: &Contract, cx: &CardCx<'_>, on_cargo: bool) {
         sub(ui, "The title has a [BP] tag");
     }
     if on_cargo {
-        card::tag(ui, "On the Cargo board", theme::MUTED);
+        card::tag(ui, "On the Cargo board", theme::muted());
         sub(ui, "Its cargo detail is on the Cargo tab.");
     }
     if cx.board.carried_over(c) {
@@ -744,7 +744,7 @@ fn details(ui: &mut Ui, c: &Contract, cx: &CardCx<'_>, on_cargo: bool) {
     }
     sub(ui, "Payout is not in the game log.");
     if let Some(name) = &c.contract {
-        ui.label(RichText::new(name).size(11.0).color(theme::MUTED));
+        ui.label(RichText::new(name).size(11.0).color(theme::muted()));
     }
 }
 
@@ -788,7 +788,7 @@ impl Screen for ContractsScreen {
 
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
         self.refresh(ui, cx);
-        ui.label(RichText::new(TITLE).size(20.0).color(theme::INK_STRONG));
+        ui.label(RichText::new(TITLE).size(20.0).color(theme::ink_strong()));
         sub(
             ui,
             "Every contract from this game launch's log: bounty, salvage, delivery, mining, \
@@ -813,7 +813,7 @@ impl Screen for ContractsScreen {
             sub(ui, m.clone());
         }
         if let Some(e) = self.h.last_error() {
-            ui.label(RichText::new(format!("Storage: {e}")).color(theme::WARNING));
+            ui.label(RichText::new(format!("Storage: {e}")).color(theme::warning()));
         }
         ui.add_space(4.0);
         self.chips(ui, cx);

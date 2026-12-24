@@ -6,10 +6,11 @@ use std::collections::BTreeSet;
 
 /// A toggle chip (the SPA's `.chip` / `.chip.on`).
 pub fn chip(ui: &mut Ui, label: &str, on: bool) -> Response {
-    let text =
-        RichText::new(label)
-            .size(12.0)
-            .color(if on { theme::INK_STRONG } else { theme::MUTED });
+    let text = RichText::new(label).size(12.0).color(if on {
+        theme::ink_strong()
+    } else {
+        theme::muted()
+    });
     ui.add(egui::Button::selectable(on, text).corner_radius(9.0))
 }
 
@@ -27,7 +28,7 @@ pub fn chip_row(
     ui.horizontal_wrapped(|ui| {
         ui.add_sized(
             [64.0, 20.0],
-            egui::Label::new(RichText::new(label).size(11.0).color(theme::FAINT)),
+            egui::Label::new(RichText::new(label).size(11.0).color(theme::faint())),
         );
         if chip(ui, "All", all).clicked() {
             out = Some(String::new());
@@ -88,7 +89,7 @@ pub fn short_path(p: &str) -> String {
 
 /// Muted helper text.
 pub fn sub(ui: &mut Ui, text: impl Into<String>) -> Response {
-    ui.label(RichText::new(text.into()).size(12.0).color(theme::MUTED))
+    ui.label(RichText::new(text.into()).size(12.0).color(theme::muted()))
 }
 
 #[cfg(test)]

@@ -43,9 +43,9 @@ fn hold_chip(ui: &mut Ui, load: u32, unknown: usize, hold: u32, leg: Option<Opti
                 RichText::new(format!("\u{2192} {}", leg_words(t)))
                     .size(11.0)
                     .color(if t.is_some() {
-                        theme::ACCENT
+                        theme::accent()
                     } else {
-                        theme::MUTED
+                        theme::muted()
                     }),
             );
         }
@@ -56,30 +56,34 @@ fn hold_chip(ui: &mut Ui, load: u32, unknown: usize, hold: u32, leg: Option<Opti
         };
         let over = hold > 0 && load > hold;
         ui.label(RichText::new(text).size(11.0).color(if over {
-            theme::WARNING
+            theme::warning()
         } else {
-            theme::MUTED
+            theme::muted()
         }));
         if hold > 0 {
             ui.add(
                 egui::ProgressBar::new((load as f32 / hold as f32).min(1.0))
                     .desired_width(64.0)
                     .desired_height(6.0)
-                    .fill(if over { theme::WARNING } else { theme::ACCENT }),
+                    .fill(if over {
+                        theme::warning()
+                    } else {
+                        theme::accent()
+                    }),
             );
         }
         if unknown > 0 {
             ui.label(
                 RichText::new(format!("+{unknown} unknown"))
                     .size(10.0)
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
         }
         if over {
             ui.label(
                 RichText::new("over the hold")
                     .size(10.0)
-                    .color(theme::WARNING),
+                    .color(theme::warning()),
             );
         }
     });
@@ -108,12 +112,12 @@ fn stop_card(
 ) -> Option<(usize, usize)> {
     let mut mv = None;
     Frame::new()
-        .fill(theme::WASH)
+        .fill(theme::wash())
         .stroke(Stroke::new(
             1.0,
-            if here { theme::ACCENT } else { theme::LINE },
+            if here { theme::accent() } else { theme::line() },
         ))
-        .corner_radius(theme::RADIUS)
+        .corner_radius(theme::radius())
         .inner_margin(Margin::same(6))
         .show(ui, |ui| {
             ui.set_width(CARD_W);
@@ -121,7 +125,7 @@ fn stop_card(
                 ui.label(
                     RichText::new("You are here")
                         .size(11.0)
-                        .color(theme::ACCENT),
+                        .color(theme::accent()),
                 );
             }
             let id = egui::Id::unique(("cargo-strip-stop", n));
@@ -130,7 +134,7 @@ fn stop_card(
                 ui.label(
                     RichText::new(format!("{}. {}", n + 1, s.label))
                         .strong()
-                        .color(theme::INK_STRONG),
+                        .color(theme::ink_strong()),
                 );
                 for m in &s.pickups {
                     ui.label(RichText::new(move_line(m, "Pick up")).size(12.0));
@@ -142,7 +146,7 @@ fn stop_card(
                     ui.label(
                         RichText::new(format!("! Drops {c} before its pickup"))
                             .size(12.0)
-                            .color(theme::WARNING),
+                            .color(theme::warning()),
                     );
                 }
             });
@@ -334,7 +338,7 @@ impl CargoScreen {
                          holds.",
                         s.peak()
                     ))
-                    .color(theme::WARNING),
+                    .color(theme::warning()),
                 );
             }
             egui::ScrollArea::horizontal()
@@ -342,7 +346,7 @@ impl CargoScreen {
                 .show(ui, |ui| {
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("Aboard").size(11.0).color(theme::MUTED));
+                            ui.label(RichText::new("Aboard").size(11.0).color(theme::muted()));
                             hold_chip(ui, s.start_load, s.start_unknown, hold, None);
                         });
                         let last = s.stops.len() - 1;
@@ -356,7 +360,7 @@ impl CargoScreen {
                             // One area: a faint frame with its name.
                             Frame::new()
                                 .stroke(Stroke::new(1.0, Color32::from_white_alpha(24)))
-                                .corner_radius(theme::RADIUS)
+                                .corner_radius(theme::radius())
                                 .inner_margin(Margin::same(4))
                                 .show(ui, |ui| {
                                     ui.vertical(|ui| {
@@ -365,7 +369,7 @@ impl CargoScreen {
                                                 body.as_deref().unwrap_or("Area not known"),
                                             )
                                             .size(11.0)
-                                            .color(theme::MUTED),
+                                            .color(theme::muted()),
                                         );
                                         ui.horizontal_top(|ui| {
                                             for k in i..j {

@@ -1,14 +1,15 @@
 //! Stat tile: a big number over a small label.
 
-use egui::{vec2, Color32, FontId, Response, Sense, Stroke, StrokeKind, Ui};
+use egui::{vec2, Color32, FontId, Response, Sense, Stroke, Ui};
 
 use crate::theme;
+use crate::widgets::fx;
 use crate::widgets::text::caps;
 
 /// A tile with `value` in the display face and `label` in mono caps beneath. `accent` tints the
 /// value (for example a status colour); `None` uses the normal ink.
 pub fn stat_tile(ui: &mut Ui, value: &str, label: &str, accent: Option<Color32>) -> Response {
-    let value_color = accent.unwrap_or(theme::INK_STRONG);
+    let value_color = accent.unwrap_or(theme::ink_strong());
     let v = ui.painter().layout_no_wrap(
         value.to_owned(),
         FontId::new(28.0, theme::display()),
@@ -20,7 +21,7 @@ pub fn stat_tile(ui: &mut Ui, value: &str, label: &str, accent: Option<Color32>)
         theme::HUD_SIZE,
         theme::mono(),
         theme::LABEL_SPACING,
-        theme::MUTED,
+        theme::muted(),
     );
     let size = vec2(
         (v.size().x.max(l.size().x) + 28.0).max(110.0),
@@ -28,15 +29,10 @@ pub fn stat_tile(ui: &mut Ui, value: &str, label: &str, accent: Option<Color32>)
     );
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
-    p.rect(
-        rect,
-        theme::RADIUS,
-        theme::CONTROLS,
-        Stroke::new(1.0, theme::LINE),
-        StrokeKind::Inside,
-    );
-    p.galley(rect.min + vec2(14.0, 10.0), v.clone(), value_color);
-    p.galley(rect.min + vec2(14.0, 14.0 + v.size().y), l, theme::MUTED);
+    fx::surface(p, rect, theme::controls(), Stroke::new(1.0, theme::line()));
+    fx::brackets(p, rect);
+    fx::glowing_text(p, rect.min + vec2(14.0, 10.0), v.clone(), value_color);
+    p.galley(rect.min + vec2(14.0, 14.0 + v.size().y), l, theme::muted());
     resp.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{label}: {value}"))
     });

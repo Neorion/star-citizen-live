@@ -632,7 +632,7 @@ impl FilesScreen {
             .spacing([12.0, 6.0])
             .show(ui, |ui| {
                 for h in ["Name", "Type", "From", "Price", ""] {
-                    ui.label(RichText::new(h).color(theme::MUTED).strong());
+                    ui.label(RichText::new(h).color(theme::muted()).strong());
                 }
                 ui.end_row();
                 for d in rows {
@@ -641,11 +641,11 @@ impl FilesScreen {
                     ui.horizontal(|ui| {
                         ui.label(model::text(d, "name").unwrap_or_else(|| "—".into()));
                         if peer {
-                            pill(ui, "peer", theme::ACCENT);
+                            pill(ui, "peer", theme::accent());
                         } else if truthy(d, "published") {
-                            pill(ui, "pub", theme::SUCCESS);
+                            pill(ui, "pub", theme::success());
                         } else {
-                            pill(ui, "local", theme::NEUTRAL);
+                            pill(ui, "local", theme::neutral());
                         }
                         if !peer && truthy(d, "clusterSync") {
                             let t = if truthy(d, "clusterPending") {
@@ -653,11 +653,11 @@ impl FilesScreen {
                             } else {
                                 "sync"
                             };
-                            pill(ui, t, theme::ACCENT);
+                            pill(ui, t, theme::accent());
                         }
                     });
                     let tk = type_key(d);
-                    pill(ui, type_label(tk), theme::NEUTRAL).on_hover_text(
+                    pill(ui, type_label(tk), theme::neutral()).on_hover_text(
                         model::text(d, "mime").unwrap_or_else(|| "application/octet-stream".into()),
                     );
                     ui.label(source_label(d));
@@ -748,12 +748,16 @@ impl FilesScreen {
                         .strong(),
                 );
                 if published {
-                    pill(ui, "published", theme::SUCCESS);
+                    pill(ui, "published", theme::success());
                 } else {
-                    pill(ui, "local", theme::NEUTRAL);
+                    pill(ui, "local", theme::neutral());
                 }
                 if price > 0 {
-                    pill(ui, &format!("{} sats", thousands(price)), theme::CRIMESTAT);
+                    pill(
+                        ui,
+                        &format!("{} sats", thousands(price)),
+                        theme::crimestat(),
+                    );
                 }
             });
             mono(ui, &id);
@@ -853,16 +857,16 @@ fn sealed_tree(ui: &mut Ui, r: &sealed::SealedRecord, offers: &[Value], enabled:
         pill(
             ui,
             if r.sealed { "sealed" } else { "plain" },
-            theme::NEUTRAL,
+            theme::neutral(),
         );
         let n = r.blob_total;
         pill(
             ui,
             &format!("{n} blob{}", if n == 1 { "" } else { "s" }),
-            theme::NEUTRAL,
+            theme::neutral(),
         );
         if let Some(s) = r.size {
-            pill(ui, &format!("{s} bytes"), theme::NEUTRAL);
+            pill(ui, &format!("{s} bytes"), theme::neutral());
         }
         if let Some(pk) = &r.publisher {
             muted(ui, "publisher");
@@ -877,7 +881,7 @@ fn sealed_tree(ui: &mut Ui, r: &sealed::SealedRecord, offers: &[Value], enabled:
         .num_columns(4)
         .show(ui, |ui| {
             for h in ["#", "blob hash", "payment hash", "providers"] {
-                ui.label(RichText::new(h).color(theme::MUTED));
+                ui.label(RichText::new(h).color(theme::muted()));
             }
             ui.end_row();
             for b in &r.blobs {
@@ -908,7 +912,7 @@ fn hash_label(ui: &mut Ui, full: &str) {
     ui.label(
         RichText::new(sealed::short_hex(full))
             .font(egui::FontId::new(11.5, theme::mono()))
-            .color(theme::MUTED),
+            .color(theme::muted()),
     )
     .on_hover_text(full);
 }
@@ -927,12 +931,12 @@ fn offers(ui: &mut Ui, rows: &[Value]) {
         .num_columns(3)
         .show(ui, |ui| {
             for h in ["Peer", "Price", ""] {
-                ui.label(RichText::new(h).color(theme::MUTED));
+                ui.label(RichText::new(h).color(theme::muted()));
             }
             ui.end_row();
             for (i, o) in rows.iter().enumerate() {
                 if truthy(o, "local") {
-                    pill(ui, "this node", theme::NEUTRAL);
+                    pill(ui, "this node", theme::neutral());
                 } else {
                     let who = model::text(o, "peerAlias").unwrap_or_else(|| {
                         short_id(
@@ -941,11 +945,11 @@ fn offers(ui: &mut Ui, rows: &[Value]) {
                                 .unwrap_or_else(|| "peer".into()),
                         )
                     });
-                    pill(ui, &who, theme::ACCENT);
+                    pill(ui, &who, theme::accent());
                 }
                 let price = RichText::new(price_label(o));
                 ui.label(if i == 0 {
-                    price.color(theme::SUCCESS)
+                    price.color(theme::success())
                 } else {
                     price
                 });

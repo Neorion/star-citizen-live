@@ -242,7 +242,7 @@ impl GroupWallet {
     ) {
         panel(ui, "Wallet", |ui| {
             if let Some(e) = opt(w, "error") {
-                ui.label(RichText::new(e).color(theme::HOSTILE));
+                ui.label(RichText::new(e).color(theme::hostile()));
                 return;
             }
             let bitcoin_on = w.get("bitcoinEnable").and_then(Value::as_bool) == Some(true);
@@ -258,7 +258,7 @@ impl GroupWallet {
                 ui.label(RichText::new(opt(w, "mode").unwrap_or("—")).strong());
                 if let (Some(t), Some(n)) = (threshold, keys) {
                     util::muted(ui, "signers");
-                    pill(ui, &format!("{t}-of-{n}"), theme::ACCENT_INK);
+                    pill(ui, &format!("{t}-of-{n}"), theme::accent_ink());
                 }
                 if let Some(f) = opt(w, "federationId") {
                     util::muted(ui, "federation");
@@ -278,7 +278,7 @@ impl GroupWallet {
                         .size(18.0),
                 );
                 if let Some(e) = opt(w, "balanceError") {
-                    ui.label(RichText::new(e).small().color(theme::HOSTILE));
+                    ui.label(RichText::new(e).small().color(theme::hostile()));
                 }
             }
 
@@ -344,7 +344,7 @@ impl GroupWallet {
                         .num_columns(3)
                         .show(ui, |ui| {
                             for h in ["UTXO / receive", "Amount", "Height"] {
-                                ui.label(RichText::new(h).color(theme::MUTED));
+                                ui.label(RichText::new(h).color(theme::muted()));
                             }
                             ui.end_row();
                             for row in history.iter().take(MAX_ROWS) {
@@ -480,7 +480,7 @@ impl GroupWallet {
             .num_columns(4)
             .show(ui, |ui| {
                 for h in ["Amount", "To", "Signatures", "Status"] {
-                    ui.label(RichText::new(h).color(theme::MUTED));
+                    ui.label(RichText::new(h).color(theme::muted()));
                 }
                 ui.end_row();
                 for wd in rows.iter().take(MAX_ROWS) {
@@ -502,7 +502,7 @@ impl GroupWallet {
                             ui.monospace(short_tx(t)).on_hover_text(t);
                         }
                         if let Some(e) = opt(wd, "error") {
-                            ui.label(RichText::new(e).small().color(theme::HOSTILE));
+                            ui.label(RichText::new(e).small().color(theme::hostile()));
                         }
                         if can_sign(w, wd) {
                             ui.add_enabled_ui(!busy, |ui| {

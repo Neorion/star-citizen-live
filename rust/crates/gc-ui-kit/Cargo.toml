@@ -10,9 +10,13 @@ publish.workspace = true
 [features]
 # Screenshot snapshot tests (need a wgpu adapter; off by default so `cargo test` is headless-safe).
 snapshots = ["egui_kittest/wgpu", "egui_kittest/snapshot"]
+# A CPU renderer for egui_kittest, to look at screens where there is no GPU.
+soft-render = ["dep:egui_kittest", "egui_kittest/snapshot", "dep:image"]
 
 [dependencies]
 egui = { version = "0.38", features = ["default_fonts", "experimental", "monochrome_emoji_fonts"] }
+egui_kittest = { version = "0.38", optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
 [dev-dependencies]
 egui_kittest = "0.38"

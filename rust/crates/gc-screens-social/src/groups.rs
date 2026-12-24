@@ -422,7 +422,7 @@ impl Screen for GroupsScreen {
                     }
                 });
                 if let Some(e) = self.list.error() {
-                    ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+                    ui.label(RichText::new(err_text(e)).color(theme::hostile()));
                 }
                 ScrollArea::vertical()
                     .id_salt("groups-scroll")
@@ -445,10 +445,10 @@ impl Screen for GroupsScreen {
                                     pick = Some(id.to_string());
                                 }
                                 if primary.as_deref() == Some(id) {
-                                    pill(ui, "primary", theme::ACCENT_INK);
+                                    pill(ui, "primary", theme::accent_ink());
                                 }
                                 if row.pinned {
-                                    pill(ui, "pinned", theme::NEUTRAL);
+                                    pill(ui, "pinned", theme::neutral());
                                 }
                             });
                             ui.horizontal(|ui| {
@@ -461,7 +461,7 @@ impl Screen for GroupsScreen {
                                         opt(g, "visibility").unwrap_or("private")
                                     ))
                                     .small()
-                                    .color(theme::FAINT),
+                                    .color(theme::faint()),
                                 );
                             });
                         }

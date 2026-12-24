@@ -239,7 +239,7 @@ pub(super) fn show(
     );
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &words));
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, gc_ui_kit::theme::SUNKEN);
+    painter.rect_filled(rect, 4.0, gc_ui_kit::theme::sunken());
     let ext = loadplan::extent(layout);
     let proj = Proj::fit(*cam, ext, rect);
     let light = [0.35f32, 0.85, -0.4];
@@ -374,7 +374,7 @@ pub(super) fn show(
     let ink = Color32::from_rgb(0xe8, 0xed, 0xf5);
     for (face, out, words) in load_marks(layout) {
         let (a, b) = (proj.at(out), proj.at(face));
-        painter.arrow(a, b - a, Stroke::new(2.0, gc_ui_kit::theme::ACCENT));
+        painter.arrow(a, b - a, Stroke::new(2.0, gc_ui_kit::theme::accent()));
         let short = words.split(" loads").next().unwrap_or("").to_string();
         let galley =
             painter.layout_no_wrap(format!("LOAD {short}"), FontId::proportional(11.0), ink);

@@ -120,7 +120,7 @@ impl Inspector {
             match &self.found {
                 None => {}
                 Some(Err(e)) => {
-                    ui.label(RichText::new(e).color(theme::HOSTILE));
+                    ui.label(RichText::new(e).color(theme::hostile()));
                     if self.view == View::Journal && s(g, "visibility") != "public" {
                         util::muted(
                             ui,

@@ -165,7 +165,7 @@ impl AppSearch {
                         } else if self.hits.is_empty() && self.loading() {
                             muted(ui, "Searching local data…");
                         } else if let Some(e) = &self.error {
-                            ui.label(RichText::new(e).color(theme::HOSTILE));
+                            ui.label(RichText::new(e).color(theme::hostile()));
                         } else if self.hits.is_empty() {
                             muted(ui, HINT_NONE);
                         } else {
@@ -180,7 +180,7 @@ impl AppSearch {
                                             .unwrap_or_default();
                                         let title = model::text(hit, "title").unwrap_or_default();
                                         ui.horizontal(|ui| {
-                                            pill(ui, &label, theme::NEUTRAL);
+                                            pill(ui, &label, theme::neutral());
                                             let r = ui.selectable_label(i == self.active, &title);
                                             if r.hovered() {
                                                 self.active = i;

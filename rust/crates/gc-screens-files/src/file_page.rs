@@ -115,7 +115,7 @@ impl FilePage {
         let Some(d) = self.detail.clone() else {
             match &self.load_error {
                 Some(e) => {
-                    ui.label(RichText::new(e).color(theme::HOSTILE));
+                    ui.label(RichText::new(e).color(theme::hostile()));
                 }
                 None => muted(ui, "Loading file…"),
             }
@@ -150,10 +150,10 @@ impl FilePage {
                     .unwrap_or_else(|| "File".into());
                 heading(ui, &title);
                 if truthy(&rec, "published") {
-                    pill(ui, "published", theme::SUCCESS);
+                    pill(ui, "published", theme::success());
                 }
                 if pinned {
-                    pill(ui, "on profile", theme::CRIMESTAT);
+                    pill(ui, "on profile", theme::crimestat());
                 }
                 if cluster {
                     let t = if truthy(&rec, "clusterPending") {
@@ -161,10 +161,10 @@ impl FilePage {
                     } else {
                         "signer sync"
                     };
-                    pill(ui, t, theme::ACCENT);
+                    pill(ui, t, theme::accent());
                 }
                 if d.get("local") == Some(&Value::Bool(false)) {
-                    pill(ui, "peer listing", theme::ACCENT);
+                    pill(ui, "peer listing", theme::accent());
                 }
             });
             mono(ui, &id);
@@ -276,7 +276,7 @@ impl FilePage {
 
 fn kv(ui: &mut Ui, key: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(key).color(theme::MUTED).small());
+        ui.label(RichText::new(key).color(theme::muted()).small());
         mono(ui, value);
     });
 }

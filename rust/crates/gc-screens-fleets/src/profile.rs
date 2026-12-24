@@ -236,20 +236,20 @@ impl ProfilePage {
 
     fn kv(ui: &mut Ui, key: &str, add: impl FnOnce(&mut Ui)) {
         egui::Frame::new()
-            .fill(theme::SUNKEN)
+            .fill(theme::sunken())
             .stroke(theme::hairline())
-            .corner_radius(theme::RADIUS)
+            .corner_radius(theme::radius())
             .inner_margin(8.0)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new(key).small().strong().color(theme::MUTED));
+                ui.label(RichText::new(key).small().strong().color(theme::muted()));
                 add(ui);
             });
         ui.add_space(6.0);
     }
 
     fn hint(ui: &mut Ui, t: &str) {
-        ui.label(RichText::new(t).small().color(theme::MUTED));
+        ui.label(RichText::new(t).small().color(theme::muted()));
     }
 
     fn rsi_block(&self, ui: &mut Ui, cx: &mut Cx<'_>, handle: Option<&str>) {
@@ -272,18 +272,18 @@ impl ProfilePage {
                     if let Some(b) = s(c, "badge") {
                         line.push_str(&format!(" · {b}"));
                     }
-                    ui.label(RichText::new(line).color(theme::INK));
+                    ui.label(RichText::new(line).color(theme::ink()));
                     if verified {
-                        pill(ui, "verified", theme::SUCCESS)
+                        pill(ui, "verified", theme::success())
                             .on_hover_text("RSI bio contains the g00n claim for this Fabric key");
                     }
                 });
                 if let Some(e) = s(c, "enlisted") {
-                    ui.label(RichText::new(format!("enlisted {e}")).color(theme::INK));
+                    ui.label(RichText::new(format!("enlisted {e}")).color(theme::ink()));
                 }
                 if let Some(sid) = s(c, "mainOrgSid") {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("org").color(theme::INK));
+                        ui.label(RichText::new("org").color(theme::ink()));
                         let name = s(c, "mainOrgName").unwrap_or(sid);
                         if ui.link(name).clicked() {
                             cx.actions.push(Action::OpenUrl(format!(
@@ -382,7 +382,7 @@ impl ProfilePage {
                         }
                     }
                     None => {
-                        ui.label(RichText::new(name).strong().color(theme::INK));
+                        ui.label(RichText::new(name).strong().color(theme::ink()));
                     }
                 }
                 let meta = [
@@ -398,7 +398,7 @@ impl ProfilePage {
                     RichText::new(meta)
                         .small()
                         .family(theme::mono())
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
             });
         }
@@ -427,7 +427,7 @@ impl ProfilePage {
             ui.label(
                 RichText::new("Desktop applications")
                     .strong()
-                    .color(theme::INK),
+                    .color(theme::ink()),
             );
             Self::hint(
                 ui,
@@ -440,7 +440,7 @@ impl ProfilePage {
             Self::file_rows(ui, cx, &apps);
         }
         if !other.is_empty() {
-            ui.label(RichText::new("Pinned files").strong().color(theme::INK));
+            ui.label(RichText::new("Pinned files").strong().color(theme::ink()));
             Self::file_rows(ui, cx, &other);
         }
         if me {
@@ -465,19 +465,19 @@ impl ProfilePage {
             }
             return;
         }
-        ui.label(RichText::new("Public notes").strong().color(theme::INK));
+        ui.label(RichText::new("Public notes").strong().color(theme::ink()));
         if !me {
             Self::hint(ui, "Warnings, notes and comments pinned to this profile.");
         }
         for n in notes {
             egui::Frame::new()
-                .fill(theme::SUNKEN)
+                .fill(theme::sunken())
                 .stroke(theme::hairline())
-                .corner_radius(theme::RADIUS)
+                .corner_radius(theme::radius())
                 .inner_margin(8.0)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new(s(n, "body").unwrap_or("")).color(theme::INK));
+                    ui.label(RichText::new(s(n, "body").unwrap_or("")).color(theme::ink()));
                     if me {
                         let meta = [
                             s(n, "subjectHandle").map(str::to_string),
@@ -580,7 +580,7 @@ impl ProfilePage {
             if let Some(t) = s(pres, "statusText") {
                 line.push_str(&format!(" · {t}"));
             }
-            ui.label(RichText::new(line).color(theme::INK));
+            ui.label(RichText::new(line).color(theme::ink()));
             let ship = &pres["ship"];
             if let Some(n) = s(ship, "name").or_else(|| s(ship, "slug")) {
                 let mut l = format!("ship {n}");
@@ -590,7 +590,7 @@ impl ProfilePage {
                 if s(ship, "source") == Some("override") {
                     l.push_str(" (manual)");
                 }
-                ui.label(RichText::new(l).color(theme::INK));
+                ui.label(RichText::new(l).color(theme::ink()));
             }
             let loc = &pres["location"];
             if let Some(n) = s(loc, "name").or_else(|| s(loc, "slug")) {
@@ -598,11 +598,11 @@ impl ProfilePage {
                 if let Some(sys) = s(loc, "system") {
                     l.push_str(&format!(" · {sys}"));
                 }
-                ui.label(RichText::new(l).color(theme::INK));
+                ui.label(RichText::new(l).color(theme::ink()));
             }
             let dest = &pres["destination"];
             if let Some(n) = s(dest, "name").or_else(|| s(dest, "slug")) {
-                ui.label(RichText::new(format!("destination {n}")).color(theme::INK));
+                ui.label(RichText::new(format!("destination {n}")).color(theme::ink()));
             }
         });
     }
@@ -794,12 +794,12 @@ impl Screen for ProfilePage {
                     self.load.reset();
                 }
             } else {
-                ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+                ui.label(RichText::new(err_text(e)).color(theme::hostile()));
             }
             return;
         }
         let Some(d) = self.load.value().cloned() else {
-            ui.label(RichText::new("Loading profile…").color(theme::MUTED));
+            ui.label(RichText::new("Loading profile…").color(theme::muted()));
             return;
         };
         let me = d["self"].as_bool() == Some(true)
@@ -835,27 +835,27 @@ impl Screen for ProfilePage {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if let Some(e) = &self.error {
-                    ui.label(RichText::new(e).color(theme::HOSTILE));
+                    ui.label(RichText::new(e).color(theme::hostile()));
                 }
                 // Hero.
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(&name)
                             .font(egui::FontId::new(20.0, theme::display()))
-                            .color(theme::INK),
+                            .color(theme::ink()),
                     );
                     if me {
-                        pill(ui, "you", theme::ACCENT_INK);
+                        pill(ui, "you", theme::accent_ink());
                     }
                     if discord.is_object() && !fabric_plat {
-                        pill(ui, "discord", theme::MUTED);
+                        pill(ui, "discord", theme::muted());
                     }
                     let pres = &d["presence"];
                     if pres.is_object() {
                         if pres["online"].as_bool() == Some(true) {
-                            pill(ui, "online", theme::SUCCESS);
+                            pill(ui, "online", theme::success());
                         } else {
-                            pill(ui, "offline", theme::MUTED);
+                            pill(ui, "offline", theme::muted());
                         }
                     }
                 });
@@ -863,7 +863,7 @@ impl Screen for ProfilePage {
                     RichText::new(&identity_key)
                         .small()
                         .family(theme::mono())
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
                 // The Chat tab opens this conversation (`chat.open`, read by
                 // gc-screens-social); nothing is sent.
@@ -880,19 +880,19 @@ impl Screen for ProfilePage {
                         .unwrap_or("—")
                         .to_string();
                     Self::kv(ui, "nickname", |ui| {
-                        ui.label(RichText::new(nick).color(theme::INK));
+                        ui.label(RichText::new(nick).color(theme::ink()));
                     });
                     if has_fabric {
                         Self::kv(ui, "Star Citizen handle", |ui| match &handle {
                             Some(h) => {
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(h).color(theme::INK));
+                                    ui.label(RichText::new(h).color(theme::ink()));
                                     let checked = self
                                         .rsi
                                         .raw()
                                         .is_some_and(|r| r["ownership"]["verified"] == true);
                                     if !checked {
-                                        pill(ui, "claimed", theme::WARNING).on_hover_text(
+                                        pill(ui, "claimed", theme::warning()).on_hover_text(
                                             "This person says the handle is theirs. Their RSI \
                                              page has not confirmed it.",
                                         );
@@ -906,7 +906,7 @@ impl Screen for ProfilePage {
                                 });
                             }
                             None => {
-                                ui.label(RichText::new("—").color(theme::INK));
+                                ui.label(RichText::new("—").color(theme::ink()));
                             }
                         });
                     }
@@ -916,7 +916,7 @@ impl Screen for ProfilePage {
                     }
                     if let Some(stats) = Self::shared_stats(&d) {
                         Self::kv(ui, "shared", |ui| {
-                            ui.label(RichText::new(stats).color(theme::INK));
+                            ui.label(RichText::new(stats).color(theme::ink()));
                         });
                     }
                     let peering = s(&d["peering"], "string").map(str::to_string);
@@ -932,7 +932,7 @@ impl Screen for ProfilePage {
                                     RichText::new(&ps)
                                         .small()
                                         .family(theme::mono())
-                                        .color(theme::INK),
+                                        .color(theme::ink()),
                                 );
                                 let label = if copied { "Copied" } else { "Copy peering string" };
                                 clicked = ui
@@ -965,7 +965,7 @@ impl Screen for ProfilePage {
                     match s(profile, "bio") {
                         Some(bio) => {
                             Self::hint(ui, "Bio");
-                            ui.label(RichText::new(bio).color(theme::INK));
+                            ui.label(RichText::new(bio).color(theme::ink()));
                         }
                         None if has_fabric => Self::hint(ui, "No bio published yet."),
                         None => {}

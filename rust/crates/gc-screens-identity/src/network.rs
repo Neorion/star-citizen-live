@@ -103,9 +103,9 @@ impl PeersView {
                     let host = origin.split("://").last().unwrap_or("").to_string();
                     ui.label(RichText::new(host).strong());
                     if h["ok"] == true {
-                        pill(ui, "reachable", theme::SUCCESS);
+                        pill(ui, "reachable", theme::success());
                     } else {
-                        pill(ui, "unreachable", theme::HOSTILE);
+                        pill(ui, "unreachable", theme::hostile());
                         muted(ui, &text(h, "error"));
                     }
                     if let Some(n) = h["p2pConnections"].as_u64() {
@@ -185,7 +185,7 @@ impl Screen for PeersView {
             panel(ui, "This node", |ui| {
                 ui.horizontal(|ui| {
                     let ready = rt["fabricReady"] == true;
-                    pill(ui, if ready { "Fabric ready" } else { "Fabric idle" }, if ready { theme::SUCCESS } else { theme::NEUTRAL });
+                    pill(ui, if ready { "Fabric ready" } else { "Fabric idle" }, if ready { theme::success() } else { theme::neutral() });
                     muted(ui, &format!("{} connected", rt["fabricConnected"].as_u64().unwrap_or(0)));
                     if let Some(port) = rt["fabricListenPort"].as_u64() {
                         muted(ui, &format!("port {port}"));
@@ -259,25 +259,25 @@ impl Screen for PeersView {
                         ui.label(RichText::new(name).strong());
                         common::mono(ui, s(pr, "address"));
                         let (state, color) = match s(pr, "status") {
-                            "connected" => ("connected", theme::SUCCESS),
-                            "disabled" => ("disabled", theme::MUTED),
-                            _ if pr["connected"] == true => ("connected", theme::SUCCESS),
-                            _ if pr["enabled"] == false => ("disabled", theme::MUTED),
-                            _ => ("offline", theme::NEUTRAL),
+                            "connected" => ("connected", theme::success()),
+                            "disabled" => ("disabled", theme::muted()),
+                            _ if pr["connected"] == true => ("connected", theme::success()),
+                            _ if pr["enabled"] == false => ("disabled", theme::muted()),
+                            _ => ("offline", theme::neutral()),
                         };
                         pill(ui, state, color);
                         if pr["primary"] == true {
-                            pill(ui, "hub", theme::FRIENDLY)
+                            pill(ui, "hub", theme::friendly())
                                 .on_hover_text("One of the network's own hubs");
                         }
                         if pr["discovered"] == true {
-                            pill(ui, "discovered", theme::MUTED)
+                            pill(ui, "discovered", theme::muted())
                                 .on_hover_text("Found through the network, not added by you");
                         }
                         if !s(pr, "lastError").is_empty() {
-                            pill(ui, "error", theme::HOSTILE).on_hover_text(s(pr, "lastError"));
+                            pill(ui, "error", theme::hostile()).on_hover_text(s(pr, "lastError"));
                         } else if !s(pr, "lastSeen").is_empty() {
-                            pill(ui, "seen", theme::SUCCESS).on_hover_text(s(pr, "lastSeen"));
+                            pill(ui, "seen", theme::success()).on_hover_text(s(pr, "lastSeen"));
                         }
                         let mut en = pr["enabled"] != false;
                         if ui.add_enabled(!busy, egui::Checkbox::new(&mut en, format!("Enabled {name}"))).changed() {

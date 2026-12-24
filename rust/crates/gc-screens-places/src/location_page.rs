@@ -92,10 +92,10 @@ impl LocationPage {
                     }
                 }
                 None => {
-                    ui.label(RichText::new(label).strong().color(theme::INK));
+                    ui.label(RichText::new(label).strong().color(theme::ink()));
                 }
             }
-            ui.label(RichText::new(meta).small().color(theme::MUTED));
+            ui.label(RichText::new(meta).small().color(theme::muted()));
         });
     }
 }
@@ -142,16 +142,16 @@ impl Screen for LocationPage {
                     self.load.reset();
                 }
             } else {
-                ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+                ui.label(RichText::new(err_text(e)).color(theme::hostile()));
             }
             return;
         }
         let Some(detail) = self.load.value().cloned() else {
-            ui.label(RichText::new("Loading location…").color(theme::MUTED));
+            ui.label(RichText::new("Loading location…").color(theme::muted()));
             return;
         };
         let Ok(loc) = serde_json::from_value::<Location>(detail["location"].clone()) else {
-            ui.label(RichText::new("Location not found").color(theme::HOSTILE));
+            ui.label(RichText::new("Location not found").color(theme::hostile()));
             return;
         };
         let reports = &detail["reports"];
@@ -171,7 +171,7 @@ impl Screen for LocationPage {
                 ui.label(
                     RichText::new(loc.label())
                         .font(egui::FontId::new(20.0, theme::display()))
-                        .color(theme::INK),
+                        .color(theme::ink()),
                 );
                 let sub = [
                     loc.system.as_deref(),
@@ -184,16 +184,16 @@ impl Screen for LocationPage {
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join(" · ");
-                ui.label(RichText::new(sub).color(theme::MUTED));
+                ui.label(RichText::new(sub).color(theme::muted()));
                 ui.horizontal_wrapped(|ui| {
                     if loc.quantum {
-                        pill(ui, "Quantum", theme::ACCENT_INK);
+                        pill(ui, "Quantum", theme::accent_ink());
                     }
                     if loc.hotspot {
-                        pill(ui, "Hotspot", theme::WARNING);
+                        pill(ui, "Hotspot", theme::warning());
                     }
                     if let Some(t) = loc.tag.as_deref().filter(|t| !t.is_empty()) {
-                        pill(ui, t, theme::ACCENT_INK);
+                        pill(ui, t, theme::accent_ink());
                     }
                 });
                 ui.add_space(6.0);
@@ -239,7 +239,7 @@ impl Screen for LocationPage {
                             RichText::new(
                                 "Nobody on this node's presence roster is here right now.",
                             )
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                         );
                     }
                     for r in &online {
@@ -254,7 +254,7 @@ impl Screen for LocationPage {
                                 "No local reports yet. Quantum travel here, or wait for peers \
                                  who share presence; this node keeps a compact log as data arrives.",
                             )
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                         );
                     }
                     for r in &recent {

@@ -195,6 +195,7 @@ enum TabKey {
 /// Local settings sections (ids), shown before the registry's.
 const LOCAL_SECTIONS: &[(&str, &str)] = &[
     ("app/general", "General"),
+    ("app/appearance", "Appearance"),
     ("app/log", "Game log"),
     ("app/snapshots", "Snapshots"),
     ("app/overlay", "Overlay"),
@@ -307,6 +308,8 @@ pub struct Shell {
     /// Settings > Data folder shows the import's explanation and its yes.
     electron_confirm: bool,
     themed: bool,
+    /// When Bridge was switched on, for its start-up sequence; `None` once it has played.
+    boot_at: Option<Instant>,
 
     counts: Counts,
     log_path: Option<String>,
@@ -426,6 +429,7 @@ impl Shell {
             electron_user_data: gc_screens_identity::keyfile::electron_user_data_dirs(),
             electron_confirm: false,
             themed: false,
+            boot_at: None,
             counts: Counts::default(),
             log_path: None,
             log_open: false,
@@ -1312,6 +1316,7 @@ impl Shell {
         let ctx = ui.ctx().clone();
         if !self.themed {
             // Fonts take effect on the next frame; draw nothing until then.
+            theme::set_look(self.settings.appearance.look());
             theme::apply(&ctx);
             self.themed = true;
             ctx.request_repaint();
@@ -1322,6 +1327,13 @@ impl Shell {
             return;
         }
         let now = Instant::now();
+        // Profile animation runs only while the window is in front (unless the player turned
+        // that off), so the app costs the game nothing while they play.
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        theme::set_motion(focused || !self.settings.appearance.pause_when_unfocused);
+        let screen = ctx.content_rect();
+        let time = ctx.input(|i| i.time);
+        widgets::fx::backdrop(ui.painter(), screen, time);
         self.drain_events();
         self.note_activity(&ctx, now);
         self.st.gates = self.compute_gates();
@@ -1360,6 +1372,7 @@ impl Shell {
             self.alerts.draw(&ctx, &t.hub(), now);
         }
         self.toasts.show(&ctx);
+        self.profile_effects(&ctx, screen, time);
         self.handle_overlay(&ctx);
         self.process_actions(&ctx);
         self.close_for_update(&ctx);
@@ -1367,6 +1380,93 @@ impl Shell {
             let _ = self
                 .host
                 .send(HostCmd::SavePrefs(self.st.prefs.map().clone()));
+        }
+    }
+
+    /// Scan lines, the light sweep and Bridge's start-up, over everything else; then asks for
+    /// the next frame only while something moves.
+    fn profile_effects(&mut self, ctx: &egui::Context, screen: egui::Rect, time: f64) {
+        let fg = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("gc-profile-effects"),
+        ));
+        widgets::fx::screen_effects(&fg, screen, time);
+        if let Some(t0) = self.boot_at {
+            if widgets::fx::boot(&fg, screen, t0.elapsed().as_secs_f32()) {
+                ctx.request_repaint();
+            } else {
+                self.boot_at = None;
+            }
+        }
+        if let Some(every) = widgets::fx::repaint_interval() {
+            ctx.request_repaint_after(every);
+        }
+    }
+
+    /// Settings > Appearance: the profile picker and its switches. Changes apply at once.
+    fn appearance_settings(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        use gc_ui_kit::theme::{Profile, BRIDGE_ACCENTS};
+        widgets::section_label(ui, "Appearance");
+        ui.label(
+            "Pick a look. The data and layout stay the same; only the skin and motion change.",
+        );
+        let before = self.settings.appearance.clone();
+        let current = self.settings.appearance.profile();
+        for profile in Profile::ALL {
+            ui.add_space(4.0);
+            let picked = profile == current;
+            if ui.radio(picked, profile.label()).clicked() && !picked {
+                self.settings.appearance.profile = profile.id().to_owned();
+            }
+            ui.label(RichText::new(profile.blurb()).small().color(theme::dim()));
+        }
+        if self.settings.appearance.profile() == Profile::Bridge {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Bridge accent");
+                for (name, color) in BRIDGE_ACCENTS {
+                    let on = self.settings.appearance.bridge_accent == name;
+                    let text = RichText::new(format!("\u{25cf} {name}")).color(color);
+                    if ui.selectable_label(on, text).clicked() {
+                        self.settings.appearance.bridge_accent = name.to_owned();
+                    }
+                }
+            });
+        }
+        ui.add_space(8.0);
+        ui.checkbox(&mut self.settings.appearance.reduce_motion, "Reduce motion");
+        ui.label(
+            RichText::new("Nothing moves, and alert lamps stay lit instead of blinking.")
+                .small()
+                .color(theme::dim()),
+        );
+        ui.checkbox(
+            &mut self.settings.appearance.pause_when_unfocused,
+            "Pause animation when GoonCitizen isn't the active window",
+        );
+        ui.label(
+            RichText::new("On by default, so the app costs the game nothing while you play.")
+                .small()
+                .color(theme::dim()),
+        );
+        ui.checkbox(
+            &mut self.settings.appearance.overlay_effects,
+            "Use the profile's colours in the in-game overlay",
+        );
+        ui.label(
+            RichText::new("Off by default: the overlay keeps its plain, light-on-game look.")
+                .small()
+                .color(theme::dim()),
+        );
+        if self.settings.appearance != before {
+            let switched_on = self.settings.appearance.profile() != before.profile();
+            let look = self.settings.appearance.look();
+            theme::set_look_and_apply(ctx, look);
+            if switched_on && look.effects.boot {
+                self.boot_at = Some(Instant::now());
+            }
+            self.save_settings();
+            ctx.request_repaint();
         }
     }
 
@@ -1385,14 +1485,14 @@ impl Shell {
             ui.label(
                 RichText::new("Nothing is sent or joined until you confirm on the next page.")
                     .small()
-                    .color(theme::DIM),
+                    .color(theme::dim()),
             );
             let short: String = link.chars().take(48).collect();
             ui.label(RichText::new(format!("{short}…")).monospace().small());
             if !ready {
                 ui.label(
                     RichText::new("Unlock your identity and turn Offline Mode off to use it.")
-                        .color(theme::WARNING),
+                        .color(theme::warning()),
                 );
             }
             ui.horizontal_wrapped(|ui| {
@@ -1479,30 +1579,30 @@ impl Shell {
                     (counts.deaths, "deaths"),
                     (counts.players, "players"),
                 ] {
-                    widgets::pill(ui, &format!("{n} {label}"), theme::NEUTRAL);
+                    widgets::pill(ui, &format!("{n} {label}"), theme::neutral());
                 }
                 let (text, color) = match (&self.log_path, self.log_open) {
-                    (Some(_), true) => ("Log: live".to_string(), theme::SUCCESS),
-                    (Some(_), false) => ("Log: waiting".to_string(), theme::WARNING),
-                    (None, _) => ("Log: not found".to_string(), theme::WARNING),
+                    (Some(_), true) => ("Log: live".to_string(), theme::success()),
+                    (Some(_), false) => ("Log: waiting".to_string(), theme::warning()),
+                    (None, _) => ("Log: not found".to_string(), theme::warning()),
                 };
                 let r = widgets::pill(ui, &text, color);
                 if let Some(p) = &self.log_path {
                     r.on_hover_text(p);
                 }
                 if let Some((d, t)) = self.archive {
-                    widgets::pill(ui, &format!("Archive {d}/{t}"), theme::NEUTRAL);
+                    widgets::pill(ui, &format!("Archive {d}/{t}"), theme::neutral());
                 }
                 let (text, color, tip) = match &self.sidecar {
                     SidecarPhase::Running if self.healthy => {
-                        ("Fabric: on", theme::SUCCESS, String::new())
+                        ("Fabric: on", theme::success(), String::new())
                     }
                     SidecarPhase::Running => {
-                        ("Fabric: not answering", theme::WARNING, String::new())
+                        ("Fabric: not answering", theme::warning(), String::new())
                     }
-                    SidecarPhase::Starting => ("Fabric: starting", theme::WARNING, String::new()),
-                    SidecarPhase::Disabled(why) => ("Fabric: off", theme::NEUTRAL, why.clone()),
-                    SidecarPhase::Down(why) => ("Fabric: down", theme::HOSTILE, why.clone()),
+                    SidecarPhase::Starting => ("Fabric: starting", theme::warning(), String::new()),
+                    SidecarPhase::Disabled(why) => ("Fabric: off", theme::neutral(), why.clone()),
+                    SidecarPhase::Down(why) => ("Fabric: down", theme::hostile(), why.clone()),
                 };
                 let r = widgets::pill(ui, text, color);
                 if !tip.is_empty() {
@@ -1591,7 +1691,7 @@ impl Shell {
                     labels.iter().map(|(k, l)| (*k, l.as_str())).collect();
                 changed = widgets::tab_bar(ui, cur, &items);
             } else {
-                ui.label(RichText::new("No screens yet").color(theme::DIM));
+                ui.label(RichText::new("No screens yet").color(theme::dim()));
             }
         });
         if let (true, Some(k)) = (changed, current) {
@@ -1652,7 +1752,7 @@ impl Shell {
                         // By the group's id, even on a page opened by slug.
                         let group = v.button_group_for(&key, page.record_id().as_deref());
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Group voice").color(theme::DIM));
+                            ui.label(RichText::new("Group voice").color(theme::dim()));
                             voice_action = gc_screens_voice::join_button(ui, view, &group);
                         });
                         ui.add_space(4.0);
@@ -1769,7 +1869,7 @@ impl Shell {
         widgets::section_label(ui, "Voice");
         let view = v.view();
         if let Some(e) = &view.error {
-            ui.label(RichText::new(e).color(theme::WARNING));
+            ui.label(RichText::new(e).color(theme::warning()));
         }
         if let Some(a) = gc_screens_voice::settings_panel(ui, &view) {
             self.voice_apply(a);
@@ -1898,6 +1998,7 @@ impl Shell {
             "app/log" => self.log_settings(ui),
             "app/snapshots" => self.snapshot_settings(ui),
             "app/overlay" => self.overlay_settings(ui, ctx),
+            "app/appearance" => self.appearance_settings(ui, ctx),
             "app/updates" => self.update_settings(ui),
             VOICE_SECTION => self.voice_settings(ui),
             crate::telemetry_view::SECTION => {
@@ -1941,10 +2042,10 @@ impl Shell {
         ui.label(
             RichText::new("Shows files, the activity tree, parser rules and raw lines.")
                 .small()
-                .color(theme::DIM),
+                .color(theme::dim()),
         );
         if let Some(hint) = files_hint(self.gates()) {
-            ui.label(RichText::new(hint).small().color(theme::WARNING));
+            ui.label(RichText::new(hint).small().color(theme::warning()));
         }
         let mut off = self.st.prefs.bool("offlineMode");
         if ui.checkbox(&mut off, "Offline Mode").changed() {
@@ -1961,7 +2062,7 @@ impl Shell {
                  game data downloads keep working.",
             )
             .small()
-            .color(theme::DIM),
+            .color(theme::dim()),
         );
         changed |= ui
             .checkbox(&mut self.settings.start_with_windows, "Start with Windows")
@@ -1969,7 +2070,7 @@ impl Shell {
         ui.label(
             RichText::new("Off by default: starting at sign-in slows the PC's boot.")
                 .small()
-                .color(theme::DIM),
+                .color(theme::dim()),
         );
         if cfg!(windows) {
             changed |= ui
@@ -1984,7 +2085,7 @@ impl Shell {
                      GoonCitizen app takes these links back each time it starts.",
                 )
                 .small()
-                .color(theme::DIM),
+                .color(theme::dim()),
             );
         }
         if self.tray.is_some() {
@@ -2000,7 +2101,7 @@ impl Shell {
                      overlay, presence and chat keep running. Quit from the tray menu.",
                 )
                 .small()
-                .color(theme::DIM),
+                .color(theme::dim()),
             );
         }
         if changed {
@@ -2027,7 +2128,7 @@ impl Shell {
                  input for this long, then asks for the password again.",
             )
             .small()
-            .color(theme::DIM),
+            .color(theme::dim()),
         );
         if next != cur {
             self.settings.identity_auto_lock_minutes = next;
@@ -2055,7 +2156,7 @@ impl Shell {
                  click Restart to install.",
             )
             .small()
-            .color(theme::DIM),
+            .color(theme::dim()),
         );
         ui.add_space(6.0);
         let feed_label = ui.label("Release feed");
@@ -2086,22 +2187,22 @@ impl Shell {
         });
         ui.add_space(6.0);
         let (text, color) = match &self.update_status {
-            Status::Off => ("Automatic checks are off.".to_string(), theme::DIM),
-            Status::Idle => ("Waiting for the next check.".to_string(), theme::DIM),
-            Status::Checking => ("Checking...".to_string(), theme::DIM),
+            Status::Off => ("Automatic checks are off.".to_string(), theme::dim()),
+            Status::Idle => ("Waiting for the next check.".to_string(), theme::dim()),
+            Status::Checking => ("Checking...".to_string(), theme::dim()),
             Status::Downloading { version } => {
-                (format!("Downloading version {version}..."), theme::DIM)
+                (format!("Downloading version {version}..."), theme::dim())
             }
             Status::UpToDate { version } => (
                 format!("Up to date (latest release {version})."),
-                theme::SUCCESS,
+                theme::success(),
             ),
             Status::Ready { version } => (
                 format!("Version {version} is downloaded and verified."),
-                theme::SUCCESS,
+                theme::success(),
             ),
-            Status::Failed(e) => (e.clone(), theme::WARNING),
-            Status::Refused(e) => (format!("Not installed: {e}."), theme::HOSTILE),
+            Status::Failed(e) => (e.clone(), theme::warning()),
+            Status::Refused(e) => (format!("Not installed: {e}."), theme::hostile()),
         };
         ui.label(RichText::new(text).color(color));
         let busy = matches!(
@@ -2131,7 +2232,7 @@ impl Shell {
                 ui.label(
                     RichText::new(format!("Installs version {v}, then closes the app."))
                         .small()
-                        .color(theme::DIM),
+                        .color(theme::dim()),
                 );
             }
         });
@@ -2164,7 +2265,7 @@ impl Shell {
             // live would touch history saving, so the change waits for a
             // restart, and says so until then.
             ui.horizontal(|ui| {
-                ui.label(RichText::new(LOG_PATH_RESTART).color(theme::WARNING));
+                ui.label(RichText::new(LOG_PATH_RESTART).color(theme::warning()));
                 if widgets::primary_button(ui, "Restart now").clicked() {
                     let ctx = ui.ctx().clone();
                     self.restart_app(&ctx);
@@ -2256,7 +2357,7 @@ impl Shell {
             )
             .small()
             .monospace()
-            .color(theme::DIM),
+            .color(theme::dim()),
         );
         if changed {
             self.save_settings();
@@ -2296,7 +2397,7 @@ impl Shell {
                  location; pick the group in the Groups tab.",
             )
             .small()
-            .color(theme::DIM),
+            .color(theme::dim()),
         );
         // The slider's own text names both the slider and its number box
         // for screen readers.
@@ -2321,7 +2422,7 @@ impl Shell {
         ui.label(
             RichText::new("Works over borderless windowed games, not exclusive fullscreen.")
                 .small()
-                .color(theme::DIM),
+                .color(theme::dim()),
         );
         if changed {
             if !self.settings.overlay.enabled && self.overlay_interactive {

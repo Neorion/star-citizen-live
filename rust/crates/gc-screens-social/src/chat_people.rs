@@ -406,7 +406,7 @@ impl PeoplePanel {
             ui.label(
                 RichText::new(format!("Could not load who is online: {}", err_text(e)))
                     .small()
-                    .color(theme::HOSTILE),
+                    .color(theme::hostile()),
             );
         }
         if let Some(k) = self.selected.clone() {
@@ -457,9 +457,9 @@ impl PeoplePanel {
         ui.horizontal(|ui| {
             dot(ui, m.online);
             let color = if same_key(&m.key, me) {
-                theme::ACCENT_INK
+                theme::accent_ink()
             } else {
-                theme::INK
+                theme::ink()
             };
             if ui
                 .selectable_label(open, RichText::new(m.label()).color(color))
@@ -469,16 +469,16 @@ impl PeoplePanel {
                 self.select(&m.key);
             }
             if let Some(r) = m.role.filter(|r| *r != "member") {
-                pill(ui, r, theme::NEUTRAL);
+                pill(ui, r, theme::neutral());
             }
             if m.bot {
-                pill(ui, "bot", theme::NEUTRAL);
+                pill(ui, "bot", theme::neutral());
             } else if !m.fabric() {
-                pill(ui, "discord", theme::NEUTRAL);
+                pill(ui, "discord", theme::neutral());
             }
         });
         if let Some(ship) = &m.ship {
-            ui.label(RichText::new(ship).small().color(theme::FAINT));
+            ui.label(RichText::new(ship).small().color(theme::faint()));
         }
     }
 
@@ -516,12 +516,12 @@ impl PeoplePanel {
                 ui.label(
                     RichText::new(name.clone().unwrap_or_else(|| m.label()))
                         .strong()
-                        .color(theme::INK),
+                        .color(theme::ink()),
                 );
                 ui.label(
                     RichText::new(if m.online { "online" } else { "offline" })
                         .small()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
             });
             let key = m.discord_id.as_deref().filter(|_| !m.fabric());
@@ -530,13 +530,13 @@ impl PeoplePanel {
                 egui::Label::new(
                     RichText::new(key)
                         .font(egui::FontId::new(10.5, theme::mono()))
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 )
                 .wrap_mode(egui::TextWrapMode::Wrap),
             );
             let mut line = |label: &str, v: &Option<String>| {
                 if let Some(v) = v {
-                    ui.label(RichText::new(format!("{label}: {v}")).color(theme::MUTED));
+                    ui.label(RichText::new(format!("{label}: {v}")).color(theme::muted()));
                 }
             };
             line("Star Citizen handle", &handle);
@@ -555,13 +555,13 @@ impl PeoplePanel {
                 line("Discord", &Some("linked".into()));
             }
             if let Some(b) = &bio {
-                ui.label(RichText::new(b).color(theme::INK));
+                ui.label(RichText::new(b).color(theme::ink()));
             }
             if let Some(e) = &failed {
                 ui.label(
                     RichText::new(format!("Could not load the profile: {e}"))
                         .small()
-                        .color(theme::HOSTILE),
+                        .color(theme::hostile()),
                 );
             }
             ui.horizontal_wrapped(|ui| {
@@ -616,7 +616,7 @@ impl PeoplePanel {
                 ui.label(
                     RichText::new(format!("Discord servers: {}", m.guilds.join(", ")))
                         .small()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
             }
         });
@@ -630,7 +630,11 @@ impl PeoplePanel {
 
 fn dot(ui: &mut Ui, online: bool) {
     let (rect, r) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
-    let color = if online { theme::SUCCESS } else { theme::FAINT };
+    let color = if online {
+        theme::success()
+    } else {
+        theme::faint()
+    };
     ui.painter().circle_filled(rect.center(), 3.5, color);
     r.on_hover_text(if online { "Online" } else { "Offline" });
 }

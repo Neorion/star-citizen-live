@@ -14,10 +14,10 @@ use std::f32::consts::{PI, TAU};
 /// Colour of an outcome (`OC[o].c`).
 pub fn outcome_color(o: &str) -> Color32 {
     match o {
-        "Complete" => theme::SUCCESS,
-        "Abandon" => theme::WARNING,
-        "Fail" => theme::HOSTILE,
-        _ => theme::NEUTRAL,
+        "Complete" => theme::success(),
+        "Abandon" => theme::warning(),
+        "Fail" => theme::hostile(),
+        _ => theme::neutral(),
     }
 }
 
@@ -79,7 +79,7 @@ pub fn outcomes_donut(
     let counts = outcome_counts(missions);
     let total: usize = counts.iter().map(|c| c.1).sum();
     if total == 0 {
-        ui.label(egui::RichText::new("no ended missions in range yet").color(theme::MUTED));
+        ui.label(egui::RichText::new("no ended missions in range yet").color(theme::muted()));
         return None;
     }
     let mut clicked = None;
@@ -100,20 +100,20 @@ pub fn outcomes_donut(
             spans.push((*o, a, a1));
             a = a1;
         }
-        p.circle_filled(c, r * 0.6, theme::CONTROLS);
+        p.circle_filled(c, r * 0.6, theme::controls());
         p.text(
             c - vec2(0.0, 6.0),
             Align2::CENTER_CENTER,
             total.to_string(),
             FontId::new(21.0, theme::display()),
-            theme::INK_STRONG,
+            theme::ink_strong(),
         );
         p.text(
             c + vec2(0.0, 12.0),
             Align2::CENTER_CENTER,
             "ended",
             FontId::proportional(10.0),
-            theme::MUTED,
+            theme::muted(),
         );
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(
@@ -144,7 +144,7 @@ pub fn outcomes_donut(
                 let label = format!("{}: {n}", outcome_label(o));
                 let (rect, resp) = ui.allocate_exact_size(vec2(170.0, 22.0), Sense::click());
                 let p = ui.painter();
-                let ink = if on { theme::INK } else { theme::FAINT };
+                let ink = if on { theme::ink() } else { theme::faint() };
                 p.rect_filled(
                     Rect::from_center_size(
                         pos2(rect.left() + 6.0, rect.center().y),
@@ -165,7 +165,11 @@ pub fn outcomes_donut(
                     Align2::RIGHT_CENTER,
                     n.to_string(),
                     FontId::proportional(12.0),
-                    if on { theme::INK_STRONG } else { theme::FAINT },
+                    if on {
+                        theme::ink_strong()
+                    } else {
+                        theme::faint()
+                    },
                 );
                 resp.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone())
@@ -213,7 +217,7 @@ pub fn outcome_bars(
         e.1 += 1;
     }
     if order.is_empty() {
-        ui.label(egui::RichText::new("no missions in range yet").color(theme::MUTED));
+        ui.label(egui::RichText::new("no missions in range yet").color(theme::muted()));
         return None;
     }
     if sort_by_total {
@@ -230,9 +234,9 @@ pub fn outcome_bars(
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
         let p = ui.painter();
         if resp.hovered() {
-            p.rect_filled(rect, 2.0, theme::WASH);
+            p.rect_filled(rect, 2.0, theme::wash());
         }
-        let ink = if on { theme::MUTED } else { theme::FAINT };
+        let ink = if on { theme::muted() } else { theme::faint() };
         let galley = p.layout(k.clone(), FontId::proportional(11.0), ink, label_w - 8.0);
         p.galley(
             pos2(rect.left() + 4.0, rect.center().y - galley.size().y / 2.0),
@@ -261,10 +265,10 @@ pub fn outcome_bars(
             p.rect(
                 Rect::from_min_size(pos2(x, rect.center().y - 6.5), vec2(bw, 13.0)),
                 0.0,
-                theme::fade(theme::NEUTRAL, if on { 0.18 } else { 0.08 }),
+                theme::fade(theme::neutral(), if on { 0.18 } else { 0.08 }),
                 Stroke::new(
                     1.0,
-                    theme::fade(theme::NEUTRAL, if on { 0.6 } else { 0.25 }),
+                    theme::fade(theme::neutral(), if on { 0.6 } else { 0.25 }),
                 ),
                 StrokeKind::Inside,
             );
@@ -274,7 +278,11 @@ pub fn outcome_bars(
             Align2::LEFT_CENTER,
             tot.to_string(),
             FontId::proportional(11.0),
-            if on { theme::INK_STRONG } else { theme::FAINT },
+            if on {
+                theme::ink_strong()
+            } else {
+                theme::faint()
+            },
         );
         let label = format!("{id} {k}: {tot}");
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
@@ -318,7 +326,7 @@ pub fn heat_opacity(v: f64, mx: f64) -> f32 {
 pub fn activity_heatmap(ui: &mut Ui, cells: &[HeatCell]) -> Response {
     let (g, mx) = heat_grid(cells);
     if mx <= 0.0 {
-        return ui.label(egui::RichText::new("no activity in range yet").color(theme::MUTED));
+        return ui.label(egui::RichText::new("no activity in range yet").color(theme::muted()));
     }
     let lw = 34.0;
     let top = 16.0;
@@ -334,7 +342,7 @@ pub fn activity_heatmap(ui: &mut Ui, cells: &[HeatCell]) -> Response {
             Align2::LEFT_CENTER,
             format!("{h}:00"),
             FontId::proportional(10.0),
-            theme::FAINT,
+            theme::faint(),
         );
     }
     let mut hovered: Option<(usize, usize)> = None;
@@ -346,7 +354,7 @@ pub fn activity_heatmap(ui: &mut Ui, cells: &[HeatCell]) -> Response {
             Align2::LEFT_CENTER,
             DAYS[d],
             FontId::proportional(10.5),
-            theme::MUTED,
+            theme::muted(),
         );
         for (h, v) in row.iter().enumerate() {
             let cell = Rect::from_min_size(
@@ -357,8 +365,8 @@ pub fn activity_heatmap(ui: &mut Ui, cells: &[HeatCell]) -> Response {
             p.rect(
                 cell,
                 2.0,
-                theme::fade(theme::ACCENT, op),
-                Stroke::new(0.5, theme::LINE),
+                theme::fade(theme::accent(), op),
+                Stroke::new(0.5, theme::line()),
                 StrokeKind::Inside,
             );
             if pointer.is_some_and(|pp| cell.contains(pp)) {
@@ -418,8 +426,8 @@ mod tests {
         let lum = |c: Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
         let cell = |v| {
             theme::blend(
-                theme::PANEL,
-                theme::fade(theme::ACCENT, heat_opacity(v, 4.0)),
+                theme::panel(),
+                theme::fade(theme::accent(), heat_opacity(v, 4.0)),
             )
         };
         assert!(lum(cell(4.0)) > lum(cell(1.0)));

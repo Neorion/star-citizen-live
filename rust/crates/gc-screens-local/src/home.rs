@@ -457,7 +457,11 @@ impl HomeScreen {
             ui.horizontal_wrapped(|ui| {
                 ui.add_sized(
                     [64.0, 20.0],
-                    egui::Label::new(egui::RichText::new("period").size(11.0).color(theme::FAINT)),
+                    egui::Label::new(
+                        egui::RichText::new("period")
+                            .size(11.0)
+                            .color(theme::faint()),
+                    ),
                 );
                 if chip(ui, "All", self.filters.months.is_none()).clicked() {
                     self.filters.months = None;
@@ -525,7 +529,7 @@ impl HomeScreen {
                 ui.horizontal_wrapped(|ui| {
                     ui.add_sized(
                         [64.0, 20.0],
-                        egui::Label::new(egui::RichText::new(y).size(11.0).color(theme::FAINT)),
+                        egui::Label::new(egui::RichText::new(y).size(11.0).color(theme::faint())),
                     );
                     for m in d.months.iter().filter(|m| m.starts_with(y)) {
                         let mi: usize = m.get(5..7).and_then(|s| s.parse().ok()).unwrap_or(1);
@@ -612,7 +616,7 @@ impl HomeScreen {
                 ui.vertical(|ui| {
                     stat_tile(ui, &k.value, k.label, None);
                     if let Some(d) = &k.delta {
-                        ui.label(egui::RichText::new(d).size(11.0).color(theme::FAINT));
+                        ui.label(egui::RichText::new(d).size(11.0).color(theme::faint()));
                     }
                 });
             }
@@ -653,7 +657,7 @@ impl HomeScreen {
                          (hollow tail). The donut above counts ended missions only."
                     ))
                     .size(11.0)
-                    .color(theme::FAINT),
+                    .color(theme::faint()),
                 );
             }
         });
@@ -784,14 +788,14 @@ impl HomeScreen {
                             ui.label(
                                 egui::RichText::new(format!("{}% completion", r.rate))
                                     .size(18.0)
-                                    .color(theme::INK_STRONG),
+                                    .color(theme::ink_strong()),
                             );
                             let (rect, _) = ui
                                 .allocate_exact_size(egui::vec2(150.0, 6.0), egui::Sense::hover());
-                            ui.painter().rect_filled(rect, 3.0, theme::WASH);
+                            ui.painter().rect_filled(rect, 3.0, theme::wash());
                             let mut fill = rect;
                             fill.set_width(rect.width() * r.rate as f32 / 100.0);
-                            ui.painter().rect_filled(fill, 3.0, theme::SUCCESS);
+                            ui.painter().rect_filled(fill, 3.0, theme::success());
                             sub(
                                 ui,
                                 format!("{} missions \u{b7} {} sessions", r.total, r.sessions),
@@ -861,7 +865,7 @@ impl HomeScreen {
                 sub(ui, "loading\u{2026}");
             }
             Some(Err(e)) => {
-                ui.colored_label(theme::HOSTILE, e);
+                ui.colored_label(theme::hostile(), e);
             }
             Some(Ok(k)) if k.is_empty() => {
                 sub(
@@ -885,9 +889,9 @@ impl HomeScreen {
                     })
                     .colored(|r: &Kill| {
                         Some(match r.involves.as_str() {
-                            "kill" => theme::SUCCESS,
-                            "death" => theme::HOSTILE,
-                            _ => theme::WARNING,
+                            "kill" => theme::success(),
+                            "death" => theme::hostile(),
+                            _ => theme::warning(),
                         })
                     }),
                     Column::new(
@@ -974,7 +978,7 @@ impl HomeScreen {
                         sub(ui, "Building tree preview\u{2026}");
                     }
                     Some(Err(e)) => {
-                        ui.colored_label(theme::HOSTILE, e);
+                        ui.colored_label(theme::hostile(), e);
                     }
                     Some(Ok(t)) => {
                         ui.horizontal_wrapped(|ui| {
@@ -1148,9 +1152,9 @@ impl HomeScreen {
             })
             .colored(|r: &R| {
                 Some(if r.on {
-                    theme::ACCENT_INK
+                    theme::accent_ink()
                 } else {
-                    theme::FAINT
+                    theme::faint()
                 })
             }),
             Column::new("Event", ColumnWidth::Fill(1.0), |r: &R| r.kind.clone())
@@ -1161,9 +1165,9 @@ impl HomeScreen {
             })
             .colored(|r: &R| {
                 Some(if r.verified {
-                    theme::SUCCESS
+                    theme::success()
                 } else {
-                    theme::WARNING
+                    theme::warning()
                 })
             }),
         ];
@@ -1234,7 +1238,7 @@ impl HomeScreen {
                     sub(ui, "locating\u{2026}");
                 }
                 Some(Err(e)) => {
-                    ui.colored_label(theme::HOSTILE, e);
+                    ui.colored_label(theme::hostile(), e);
                 }
                 Some(Ok(i)) if i.exists => {
                     sub(
@@ -1249,7 +1253,7 @@ impl HomeScreen {
                 }
                 Some(Ok(_)) => {
                     ui.colored_label(
-                        theme::WARNING,
+                        theme::warning(),
                         "The configured Game.log is not visible \u{2014} check the path in Settings, or that the game has started at least once.",
                     );
                 }
@@ -1284,7 +1288,7 @@ impl HomeScreen {
         let mut nav: Option<Option<u64>> = None;
         match &self.slice {
             Some(Err(e)) => {
-                ui.colored_label(theme::HOSTILE, e);
+                ui.colored_label(theme::hostile(), e);
             }
             Some(Ok(s)) => {
                 ui.horizontal_wrapped(|ui| {
@@ -1501,7 +1505,7 @@ impl Screen for HomeScreen {
                 if let Some(here) = &self.here {
                     ui.label(
                         egui::RichText::new(gc_travel::here::text(&here.get()))
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
                     ui.add_space(6.0);
                 }
@@ -1529,7 +1533,7 @@ impl Screen for HomeScreen {
                 tab_bar(ui, &mut self.view, &views);
                 ui.add_space(8.0);
                 if let Some(e) = &self.error {
-                    ui.colored_label(theme::HOSTILE, format!("Could not load history: {e}"));
+                    ui.colored_label(theme::hostile(), format!("Could not load history: {e}"));
                 }
                 let model = self.model.clone();
                 match self.view {

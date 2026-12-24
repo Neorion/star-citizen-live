@@ -14,9 +14,9 @@ pub fn tab_bar<T: PartialEq + Copy>(ui: &mut Ui, selected: &mut T, tabs: &[(T, &
         for (value, label) in tabs {
             let is_selected = *selected == *value;
             let color = if is_selected {
-                theme::INK_STRONG
+                theme::ink_strong()
             } else {
-                theme::DIM
+                theme::dim()
             };
             let galley = caps(
                 ui,
@@ -31,10 +31,10 @@ pub fn tab_bar<T: PartialEq + Copy>(ui: &mut Ui, selected: &mut T, tabs: &[(T, &
             let hovered = resp.hovered();
             let p = ui.painter();
             if hovered && !is_selected {
-                p.rect_filled(rect, theme::RADIUS, theme::WASH);
+                p.rect_filled(rect, theme::radius(), theme::wash());
             }
             let ink = if hovered && !is_selected {
-                theme::INK
+                theme::ink()
             } else {
                 color
             };
@@ -43,7 +43,7 @@ pub fn tab_bar<T: PartialEq + Copy>(ui: &mut Ui, selected: &mut T, tabs: &[(T, &
                 p.hline(
                     rect.x_range(),
                     rect.bottom() - 1.0,
-                    Stroke::new(2.0, theme::INK_STRONG),
+                    Stroke::new(2.0, theme::ink_strong()),
                 );
             }
             if resp.has_focus() {

@@ -118,7 +118,7 @@ fn not_connected(ui: &mut Ui, status: &Status) -> bool {
     };
     let r = widgets::empty_state(ui, title, body, Some("Open Game telemetry settings"));
     ui.vertical_centered(|ui| {
-        ui.label(RichText::new(status.line()).small().color(theme::DIM));
+        ui.label(RichText::new(status.line()).small().color(theme::dim()));
     });
     r.is_some_and(|r| r.clicked())
 }
@@ -143,7 +143,7 @@ fn cockpit(ui: &mut Ui, s: &Snapshot, active: &[gc_telemetry::AlertKind]) {
         (None, true) => {
             ui.label(
                 RichText::new("In a ship, but the game sends no instruments for this seat.")
-                    .color(theme::DIM),
+                    .color(theme::dim()),
             );
         }
         (None, false) => {}
@@ -151,7 +151,7 @@ fn cockpit(ui: &mut Ui, s: &Snapshot, active: &[gc_telemetry::AlertKind]) {
     if let Some(q) = &s.quantum {
         widgets::panel(ui, "Quantum travel", |ui| {
             ui.horizontal_wrapped(|ui| {
-                widgets::stat_tile(ui, q.state, "state", Some(theme::ACCENT_INK));
+                widgets::stat_tile(ui, q.state, "state", Some(theme::accent_ink()));
                 if let Some(d) = &q.destination {
                     widgets::stat_tile(ui, d, "to", None);
                 }
@@ -186,19 +186,19 @@ fn header(ui: &mut Ui, s: &Snapshot) {
         ui.label(
             RichText::new(title)
                 .font(egui::FontId::new(22.0, theme::display()))
-                .color(theme::INK_STRONG),
+                .color(theme::ink_strong()),
         );
         if let Some(v) = &s.vehicle {
             if !v.manufacturer.is_empty() {
-                ui.label(RichText::new(&v.manufacturer).color(theme::MUTED));
+                ui.label(RichText::new(&v.manufacturer).color(theme::muted()));
             }
         }
         if let Some(ship) = &s.ship {
             if let Some(m) = ship.master_mode {
                 let c = if m == "NAV" {
-                    theme::ACCENT_INK
+                    theme::accent_ink()
                 } else {
-                    theme::FRIENDLY
+                    theme::friendly()
                 };
                 let text = if ship.master_spooled {
                     m.to_string()
@@ -208,17 +208,21 @@ fn header(ui: &mut Ui, s: &Snapshot) {
                 widgets::pill(ui, &text, c);
             }
             if ship.landed {
-                widgets::pill(ui, "Landed", theme::NEUTRAL);
+                widgets::pill(ui, "Landed", theme::neutral());
             }
         }
         if let Some(r) = s.crew_role {
-            widgets::pill(ui, r, theme::NEUTRAL);
+            widgets::pill(ui, r, theme::neutral());
         }
         if s.armistice {
-            widgets::pill(ui, "Armistice zone", theme::SUCCESS);
+            widgets::pill(ui, "Armistice zone", theme::success());
         }
         if s.crime_stat > 0 {
-            widgets::pill(ui, &format!("CrimeStat {}", s.crime_stat), theme::CRIMESTAT);
+            widgets::pill(
+                ui,
+                &format!("CrimeStat {}", s.crime_stat),
+                theme::crimestat(),
+            );
         }
     });
     let mut place = s.place_line().unwrap_or_default();
@@ -229,7 +233,7 @@ fn header(ui: &mut Ui, s: &Snapshot) {
         place.push_str(j);
     }
     if !place.is_empty() {
-        ui.label(RichText::new(place).color(theme::MUTED));
+        ui.label(RichText::new(place).color(theme::muted()));
     }
     ui.add_space(8.0);
 }
@@ -263,12 +267,12 @@ fn ship_view(ui: &mut Ui, ship: &ShipPanel) {
                 .g_peak
                 .map(|p| format!(" (peak {p:.1})"))
                 .unwrap_or_default();
-            let c = (g.abs() >= 7.0).then_some(theme::WARNING);
+            let c = (g.abs() >= 7.0).then_some(theme::warning());
             widgets::stat_tile(ui, &format!("{g:.1} G{peak}"), "g-force", c);
         }
         if let Some(a) = ship.radar_altitude {
             let c = (a < 150.0 && ship.vertical_speed.is_some_and(|v| v < -25.0))
-                .then_some(theme::HOSTILE);
+                .then_some(theme::hostile());
             widgets::stat_tile(ui, &distance_m(a), "above ground", c);
         }
         if let Some(a) = ship.altitude {
@@ -302,7 +306,11 @@ fn ship_view(ui: &mut Ui, ship: &ShipPanel) {
         widgets::panel(ui, "Power", |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (on, name) in power.iter().zip(POWER_NAMES) {
-                    let c = if *on { theme::SUCCESS } else { theme::FAINT };
+                    let c = if *on {
+                        theme::success()
+                    } else {
+                        theme::faint()
+                    };
                     let text = if *on {
                         name.to_string()
                     } else {
@@ -325,11 +333,11 @@ fn weapons_view(ui: &mut Ui, w: &WeaponsPanel) {
         if w.decoys.is_some() || w.noise.is_some() {
             ui.horizontal(|ui| {
                 if let Some(d) = w.decoys {
-                    let c = (d == 0).then_some(theme::WARNING);
+                    let c = (d == 0).then_some(theme::warning());
                     widgets::stat_tile(ui, &d.to_string(), "decoys", c);
                 }
                 if let Some(n) = w.noise {
-                    let c = (n == 0).then_some(theme::WARNING);
+                    let c = (n == 0).then_some(theme::warning());
                     widgets::stat_tile(ui, &n.to_string(), "noise", c);
                 }
             });
@@ -337,28 +345,28 @@ fn weapons_view(ui: &mut Ui, w: &WeaponsPanel) {
         for weapon in &w.weapons {
             ui.horizontal(|ui| {
                 let (word, c) = match (weapon.powered, weapon.ready) {
-                    (false, _) => ("off", theme::FAINT),
-                    (true, true) => ("ready", theme::SUCCESS),
-                    (true, false) => ("not ready", theme::WARNING),
+                    (false, _) => ("off", theme::faint()),
+                    (true, true) => ("ready", theme::success()),
+                    (true, false) => ("not ready", theme::warning()),
                 };
                 widgets::pill(ui, word, c);
                 let name = RichText::new(&weapon.name);
                 ui.label(if weapon.in_preset {
                     name.strong()
                 } else {
-                    name.color(theme::MUTED)
+                    name.color(theme::muted())
                 });
                 if !weapon.in_preset {
                     ui.label(
                         RichText::new("not in this preset")
                             .small()
-                            .color(theme::DIM),
+                            .color(theme::dim()),
                     );
                 }
             });
         }
         if w.weapons.is_empty() {
-            ui.label(RichText::new("No weapons reported for this seat.").color(theme::DIM));
+            ui.label(RichText::new("No weapons reported for this seat.").color(theme::dim()));
         }
     });
     ui.add_space(6.0);
@@ -388,15 +396,15 @@ fn vitals_view(ui: &mut Ui, v: &Vitals, on_foot: bool) {
                 }
                 match v.breathable {
                     Some(true) => {
-                        widgets::stat_tile(ui, "yes", "breathable air", Some(theme::SUCCESS));
+                        widgets::stat_tile(ui, "yes", "breathable air", Some(theme::success()));
                     }
                     Some(false) => {
-                        widgets::stat_tile(ui, "no", "breathable air", Some(theme::WARNING));
+                        widgets::stat_tile(ui, "no", "breathable air", Some(theme::warning()));
                     }
                     None => {}
                 }
                 if let Some(r) = v.radiation.filter(|r| *r > 0.0) {
-                    widgets::stat_tile(ui, &format!("{r:.1}"), "radiation", Some(theme::WARNING));
+                    widgets::stat_tile(ui, &format!("{r:.1}"), "radiation", Some(theme::warning()));
                 }
                 if on_foot {
                     widgets::stat_tile(ui, &format!("{:.2} G", v.gravity), "gravity", None);
@@ -412,20 +420,17 @@ fn bar(ui: &mut Ui, label: &str, value: Option<f32>, warn: f32, danger: f32) {
     ui.horizontal(|ui| {
         ui.add_sized(
             vec2(110.0, 18.0),
-            egui::Label::new(RichText::new(label).color(theme::MUTED)),
+            egui::Label::new(RichText::new(label).color(theme::muted())),
         );
         let Some(v) = value else {
-            ui.label(RichText::new("not reported").small().color(theme::DIM));
+            ui.label(RichText::new("not reported").small().color(theme::dim()));
             return;
         };
         let v = v.clamp(0.0, 1.0);
         let c = level_color(v, warn, danger);
         let (rect, resp) = ui.allocate_exact_size(vec2(150.0, 10.0), Sense::hover());
-        let p = ui.painter();
-        p.rect_filled(rect, 3.0, theme::SUNKEN);
-        let mut fill = rect;
-        fill.set_width(rect.width() * v);
-        p.rect_filled(fill, 3.0, c);
+        // One bar, or segments in profiles that draw segmented gauges.
+        widgets::fx::meter(ui.painter(), rect, v, c);
         let pct = format!("{:.0} %", v * 100.0);
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(
@@ -440,11 +445,11 @@ fn bar(ui: &mut Ui, label: &str, value: Option<f32>, warn: f32, danger: f32) {
 
 fn level_color(v: f32, warn: f32, danger: f32) -> Color32 {
     if v < danger {
-        theme::HOSTILE
+        theme::hostile()
     } else if v < warn {
-        theme::WARNING
+        theme::warning()
     } else {
-        theme::SUCCESS
+        theme::success()
     }
 }
 
@@ -456,20 +461,20 @@ fn shield_drawing(ui: &mut Ui, faces: &[f32], level: Option<f32>) {
     let p = ui.painter();
     let c = rect.center();
     let r = size * 0.38;
-    p.circle_filled(c, 7.0, theme::LINE_STRONG);
+    p.circle_filled(c, 7.0, theme::line_strong());
     let faces: Vec<f32> = if faces.is_empty() {
         level.into_iter().collect()
     } else {
         faces.to_vec()
     };
     if faces.is_empty() {
-        p.circle_stroke(c, r, Stroke::new(1.0, theme::LINE));
+        p.circle_stroke(c, r, Stroke::new(1.0, theme::line()));
         p.text(
             c + vec2(0.0, r + 14.0),
             egui::Align2::CENTER_CENTER,
             "no shields reported",
             egui::FontId::proportional(11.0),
-            theme::DIM,
+            theme::dim(),
         );
         return;
     }
@@ -487,7 +492,7 @@ fn shield_drawing(ui: &mut Ui, faces: &[f32], level: Option<f32>) {
         let pts = arc(c, r, a0, a1);
         p.add(egui::Shape::line(
             pts.clone(),
-            Stroke::new(3.0, theme::LINE),
+            Stroke::new(3.0, theme::line()),
         ));
         // Thicker the fuller the face.
         p.add(egui::Shape::line(
@@ -531,20 +536,24 @@ fn arc(c: Pos2, r: f32, a0: f32, a1: f32) -> Vec<Pos2> {
 
 /// Flashing lights blink about twice a second; asks for the frames to do it.
 fn blink_on(ui: &Ui) -> bool {
+    // With Settings > Appearance > Reduce motion, a flashing lamp stays lit.
+    if theme::reduce_motion() {
+        return true;
+    }
     let t = ui.input(|i| i.time);
     ((t * 2.5) as i64) % 2 == 0
 }
 
 fn lamp(ui: &mut Ui, code: &str, name: &str, light: Light, blink: bool) {
     let (fill, ink, flashing) = match light {
-        Light::Unknown => (theme::SUNKEN, theme::FAINT, false),
-        Light::Off => (theme::SUNKEN, theme::FAINT, false),
-        Light::Nominal => (theme::WASH, theme::MUTED, false),
-        Light::Minor { flashing } => (theme::WARNING.gamma_multiply(0.85), theme::BG, flashing),
-        Light::Major { flashing } => (theme::HOSTILE, theme::INK_STRONG, flashing),
+        Light::Unknown => (theme::sunken(), theme::faint(), false),
+        Light::Off => (theme::sunken(), theme::faint(), false),
+        Light::Nominal => (theme::wash(), theme::muted(), false),
+        Light::Minor { flashing } => (theme::warning().gamma_multiply(0.85), theme::bg(), flashing),
+        Light::Major { flashing } => (theme::hostile(), theme::ink_strong(), flashing),
     };
     let (fill, ink) = if flashing && !blink {
-        (theme::SUNKEN, theme::FAINT)
+        (theme::sunken(), theme::faint())
     } else {
         (fill, ink)
     };
@@ -557,7 +566,7 @@ fn lamp(ui: &mut Ui, code: &str, name: &str, light: Light, blink: bool) {
         rect,
         3.0,
         fill,
-        Stroke::new(1.0, theme::LINE),
+        Stroke::new(1.0, theme::line()),
         StrokeKind::Inside,
     );
     p.text(
@@ -622,9 +631,9 @@ mod tests {
         assert_eq!(distance_m(25_300.0), "25.3 km");
         assert_eq!(distance_km(950.0), "950 km");
         assert_eq!(distance_km(42_000.0), "42 Mm");
-        assert_eq!(level_color(0.05, 0.5, 0.1), theme::HOSTILE);
-        assert_eq!(level_color(0.3, 0.5, 0.1), theme::WARNING);
-        assert_eq!(level_color(0.9, 0.5, 0.1), theme::SUCCESS);
+        assert_eq!(level_color(0.05, 0.5, 0.1), theme::hostile());
+        assert_eq!(level_color(0.3, 0.5, 0.1), theme::warning());
+        assert_eq!(level_color(0.9, 0.5, 0.1), theme::success());
     }
 
     #[test]

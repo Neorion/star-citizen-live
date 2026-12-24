@@ -113,9 +113,9 @@ impl Toasts {
             let area = Area::new(toast.id, pos2(screen.right() - RIGHT_OFFSET, y));
             let inner = area.show(ctx, |ui| {
                 let frame = Frame::new()
-                    .fill(theme::fade(theme::CONTROLS, 0.97))
+                    .fill(theme::fade(theme::controls(), 0.97))
                     .stroke(Stroke::new(1.0, theme::fade(color, 0.5)))
-                    .corner_radius(theme::RADIUS)
+                    .corner_radius(theme::radius())
                     .shadow(theme::shadow())
                     .inner_margin(Margin::symmetric(12, 10));
                 frame
@@ -124,7 +124,7 @@ impl Toasts {
                         ui.horizontal(|ui| {
                             let (g, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
                             ui.painter().rect_filled(g, 2.0, color);
-                            let ink = theme::BG;
+                            let ink = theme::bg();
                             match toast.kind {
                                 ToastKind::Success => {
                                     icons::check(ui.painter(), g.shrink(4.0), ink)
@@ -134,13 +134,13 @@ impl Toasts {
                                     icons::exclaim(ui.painter(), g.shrink(4.0), ink)
                                 }
                             }
-                            ui.label(RichText::new(&toast.message).color(theme::INK_STRONG));
+                            ui.label(RichText::new(&toast.message).color(theme::ink_strong()));
                             let (c, resp) =
                                 ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
                             let tint = if resp.hovered() {
-                                theme::INK
+                                theme::ink()
                             } else {
-                                theme::DIM
+                                theme::dim()
                             };
                             icons::cross(
                                 ui.painter(),

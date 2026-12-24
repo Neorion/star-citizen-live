@@ -3,6 +3,7 @@
 pub mod badge;
 pub mod button;
 pub mod empty;
+pub mod fx;
 pub mod icons;
 pub mod log_view;
 pub mod panel;

@@ -41,7 +41,7 @@ pub enum ColumnWidth {
 pub fn mono_column_width(ui: &Ui, sample: &str) -> f32 {
     let w = ui
         .painter()
-        .layout_no_wrap(sample.to_string(), FontId::monospace(12.5), theme::INK)
+        .layout_no_wrap(sample.to_string(), FontId::monospace(12.5), theme::ink())
         .size()
         .x;
     (w + 2.0 * PAD_X + 2.0).ceil()
@@ -230,7 +230,7 @@ impl<'a, R> DataTable<'a, R> {
 
         // Header.
         let (hrect, _) = ui.allocate_exact_size(vec2(total_w, HEADER_H), Sense::hover());
-        ui.painter().rect_filled(hrect, 0.0, theme::PANEL);
+        ui.painter().rect_filled(hrect, 0.0, theme::panel());
         ui.painter()
             .hline(hrect.x_range(), hrect.bottom() - 0.5, theme::hairline());
         let mut x = hrect.left();
@@ -249,9 +249,9 @@ impl<'a, R> DataTable<'a, R> {
             );
             let active = state.sort.filter(|(c, _)| *c == i);
             let color = if active.is_some() || resp.hovered() {
-                theme::INK_STRONG
+                theme::ink_strong()
             } else {
-                theme::MUTED
+                theme::muted()
             };
             let galley = caps(
                 ui,
@@ -279,7 +279,7 @@ impl<'a, R> DataTable<'a, R> {
                     pos2(tx + gw + 9.0, cell.center().y),
                     7.0,
                     dir == SortDir::Ascending,
-                    theme::INK_STRONG,
+                    theme::ink_strong(),
                 );
             }
             resp.widget_info(|| {
@@ -318,11 +318,11 @@ impl<'a, R> DataTable<'a, R> {
                         let selected = state.selected == Some(data_idx);
                         let p = ui.painter();
                         if selected {
-                            p.rect_filled(rect, 0.0, theme::WASH_SELECTED);
+                            p.rect_filled(rect, 0.0, theme::wash_selected());
                         } else if resp.hovered() {
-                            p.rect_filled(rect, 0.0, theme::WASH_HOVER);
+                            p.rect_filled(rect, 0.0, theme::wash_hover());
                         } else if pos % 2 == 1 {
-                            p.rect_filled(rect, 0.0, theme::WASH);
+                            p.rect_filled(rect, 0.0, theme::wash());
                         }
                         let mut x = rect.left();
                         for (i, col) in self.columns.iter().enumerate() {
@@ -339,7 +339,7 @@ impl<'a, R> DataTable<'a, R> {
                                 col.color
                                     .as_ref()
                                     .and_then(|f| f(row))
-                                    .unwrap_or(theme::INK),
+                                    .unwrap_or(theme::ink()),
                             );
                             let layout = if col.right {
                                 Layout::right_to_left(Align::Center)

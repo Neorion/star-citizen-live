@@ -32,7 +32,7 @@ pub fn join_button(ui: &mut Ui, view: &VoiceView, group_id: &str) -> Option<Voic
         }
         let ours = view.group_id.as_deref().is_none_or(|g| g == group_id);
         if let (Some(err), true) = (&view.error, ours) {
-            ui.label(egui::RichText::new(err).small().color(theme::HOSTILE));
+            ui.label(egui::RichText::new(err).small().color(theme::hostile()));
         }
     });
     action
@@ -42,7 +42,7 @@ pub fn join_button(ui: &mut Ui, view: &VoiceView, group_id: &str) -> Option<Voic
 /// `.chat-voice-btn`).
 fn text_button(ui: &mut Ui, text: &str, on: bool) -> Response {
     let enabled = ui.is_enabled();
-    let ink = if on { theme::SUCCESS } else { theme::INK };
+    let ink = if on { theme::success() } else { theme::ink() };
     let galley = caps(
         ui,
         text,
@@ -55,15 +55,15 @@ fn text_button(ui: &mut Ui, text: &str, on: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let hovered = resp.hovered() && enabled;
     let (fill, stroke) = match (on, hovered) {
-        (true, _) => (theme::fade(theme::SUCCESS, 0.12), theme::SUCCESS),
-        (false, true) => (theme::fade(theme::ACCENT, 0.1), theme::ACCENT),
-        (false, false) => (theme::CONTROLS, theme::LINE),
+        (true, _) => (theme::fade(theme::success(), 0.12), theme::success()),
+        (false, true) => (theme::fade(theme::accent(), 0.1), theme::accent()),
+        (false, false) => (theme::controls(), theme::line()),
     };
     let dim = |c: Color32| if enabled { c } else { theme::fade(c, 0.45) };
     let p = ui.painter();
     p.rect(
         rect,
-        theme::RADIUS,
+        theme::radius(),
         dim(fill),
         Stroke::new(1.0, dim(stroke)),
         StrokeKind::Inside,
@@ -102,28 +102,28 @@ fn icon_button(
     let hovered = resp.hovered() && enabled;
     let (fill, stroke, ink) = match tone {
         Tone::On => (
-            theme::fade(theme::ACCENT, 0.14),
-            theme::ACCENT,
-            theme::ACCENT_INK,
+            theme::fade(theme::accent(), 0.14),
+            theme::accent(),
+            theme::accent_ink(),
         ),
         Tone::Live => (
-            theme::fade(theme::SUCCESS, 0.14),
-            theme::SUCCESS,
-            theme::SUCCESS,
+            theme::fade(theme::success(), 0.14),
+            theme::success(),
+            theme::success(),
         ),
         Tone::Danger if hovered => (
-            theme::fade(theme::HOSTILE, 0.12),
-            theme::HOSTILE,
-            theme::HOSTILE,
+            theme::fade(theme::hostile(), 0.12),
+            theme::hostile(),
+            theme::hostile(),
         ),
-        Tone::Danger => (Color32::TRANSPARENT, Color32::TRANSPARENT, theme::HOSTILE),
-        Tone::Plain if hovered => (theme::WASH_HOVER, theme::LINE, theme::INK),
-        Tone::Plain => (Color32::TRANSPARENT, Color32::TRANSPARENT, theme::INK),
+        Tone::Danger => (Color32::TRANSPARENT, Color32::TRANSPARENT, theme::hostile()),
+        Tone::Plain if hovered => (theme::wash_hover(), theme::line(), theme::ink()),
+        Tone::Plain => (Color32::TRANSPARENT, Color32::TRANSPARENT, theme::ink()),
     };
     let p = ui.painter();
     p.rect(
         rect,
-        theme::RADIUS,
+        theme::radius(),
         fill,
         Stroke::new(1.0, stroke),
         StrokeKind::Inside,
@@ -148,18 +148,18 @@ pub fn active_panel(ui: &mut Ui, view: &VoiceView) -> Option<VoiceAction> {
     let room = view.room_label();
     if let Some(err) = &view.error {
         Frame::new()
-            .fill(theme::fade(theme::HOSTILE, 0.12))
-            .stroke(Stroke::new(1.0, theme::fade(theme::HOSTILE, 0.35)))
-            .corner_radius(theme::RADIUS)
+            .fill(theme::fade(theme::hostile(), 0.12))
+            .stroke(Stroke::new(1.0, theme::fade(theme::hostile(), 0.35)))
+            .corner_radius(theme::radius())
             .inner_margin(Margin::symmetric(8, 5))
             .show(ui, |ui| {
-                ui.label(egui::RichText::new(err).small().color(theme::HOSTILE));
+                ui.label(egui::RichText::new(err).small().color(theme::hostile()));
             });
     }
     Frame::new()
-        .fill(theme::PANEL)
-        .stroke(Stroke::new(1.0, theme::LINE))
-        .corner_radius(theme::RADIUS)
+        .fill(theme::panel())
+        .stroke(Stroke::new(1.0, theme::line()))
+        .corner_radius(theme::radius())
         .shadow(theme::shadow())
         .inner_margin(Margin::same(6))
         .show(ui, |ui| {
@@ -174,15 +174,15 @@ pub fn active_panel(ui: &mut Ui, view: &VoiceView) -> Option<VoiceAction> {
                     egui::RichText::new(&room)
                         .small()
                         .strong()
-                        .color(theme::INK),
+                        .color(theme::ink()),
                 );
             });
             ui.horizontal(|ui| {
                 ui.add_space(4.0);
                 let color = if me.transmitting && !me.muted && !me.deafened {
-                    theme::SUCCESS
+                    theme::success()
                 } else {
-                    theme::MUTED
+                    theme::muted()
                 };
                 ui.label(egui::RichText::new(me.status()).small().color(color));
             });
@@ -302,15 +302,15 @@ fn member_row(ui: &mut Ui, m: &crate::model::VoiceMember, me_talking: bool) -> O
         let c = rect.center();
         if speaking {
             ui.painter()
-                .circle_filled(c, 5.0, theme::fade(theme::SUCCESS, 0.25));
-            ui.painter().circle_filled(c, 3.0, theme::SUCCESS);
+                .circle_filled(c, 5.0, theme::fade(theme::success(), 0.25));
+            ui.painter().circle_filled(c, 3.0, theme::success());
         } else {
-            ui.painter().circle_filled(c, 3.0, theme::DIM);
+            ui.painter().circle_filled(c, 3.0, theme::dim());
         }
         let name_w = if m.is_me { 160.0 } else { 88.0 };
-        let mut text = egui::RichText::new(&m.label).small().color(theme::INK);
+        let mut text = egui::RichText::new(&m.label).small().color(theme::ink());
         if m.is_me {
-            text = text.color(theme::MUTED);
+            text = text.color(theme::muted());
         }
         ui.allocate_ui_with_layout(
             vec2(name_w, 20.0),
@@ -325,7 +325,7 @@ fn member_row(ui: &mut Ui, m: &crate::model::VoiceMember, me_talking: bool) -> O
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(note) = m.link.note() {
-                ui.label(egui::RichText::new(note).small().color(theme::WARNING));
+                ui.label(egui::RichText::new(note).small().color(theme::warning()));
                 return;
             }
             crate::settings::compact_slider_style(ui);

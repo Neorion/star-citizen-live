@@ -184,7 +184,7 @@ impl Screen for GlobalChatDock {
                     self.set_open(cx, true);
                 }
                 if self.unread > 0 {
-                    pill(ui, &format!("{} unread", self.unread), theme::ACCENT);
+                    pill(ui, &format!("{} unread", self.unread), theme::accent());
                 }
             });
             return;
@@ -218,9 +218,9 @@ impl Screen for GlobalChatDock {
                         ui.label(
                             RichText::new(format!("{who} · {}", util::short_time(&m["ts"])))
                                 .small()
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                         );
-                        ui.label(RichText::new(preview(m)).color(theme::INK));
+                        ui.label(RichText::new(preview(m)).color(theme::ink()));
                     }
                 });
             ui.horizontal(|ui| {

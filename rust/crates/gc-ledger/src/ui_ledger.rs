@@ -66,9 +66,9 @@ pub fn qty_of(r: &Row) -> String {
 
 fn confidence_color(c: &str) -> egui::Color32 {
     match c {
-        "exact" => theme::SUCCESS,
-        "inferred" => theme::WARNING,
-        _ => theme::FAINT,
+        "exact" => theme::success(),
+        "inferred" => theme::warning(),
+        _ => theme::faint(),
     }
 }
 
@@ -211,13 +211,13 @@ impl LedgerScreen {
         kpi_tiles(
             ui,
             &[
-                Kpi::new("Spent", &fmt_auec(Some(s.spend)), theme::HOSTILE, None),
-                Kpi::new("Earned", &fmt_auec(Some(s.income)), theme::SUCCESS, None),
-                Kpi::new("Net", &fmt_auec(Some(s.net)), theme::INK_STRONG, None),
+                Kpi::new("Spent", &fmt_auec(Some(s.spend)), theme::hostile(), None),
+                Kpi::new("Earned", &fmt_auec(Some(s.income)), theme::success(), None),
+                Kpi::new("Net", &fmt_auec(Some(s.net)), theme::ink_strong(), None),
                 Kpi::new(
                     "Transactions",
                     &s.count.to_string(),
-                    theme::INK_STRONG,
+                    theme::ink_strong(),
                     note.as_deref(),
                 ),
             ],
@@ -308,13 +308,13 @@ impl LedgerScreen {
         };
         let mut done = None;
         egui::Frame::new()
-            .fill(theme::WASH)
+            .fill(theme::wash())
             .stroke(theme::hairline())
-            .corner_radius(theme::RADIUS)
+            .corner_radius(theme::radius())
             .inner_margin(8)
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Name for").color(theme::MUTED));
+                    ui.label(RichText::new("Name for").color(theme::muted()));
                     ui.label(RichText::new(id.as_str()).family(theme::mono()).size(11.5));
                     let r = ui.add(
                         egui::TextEdit::singleline(text)
@@ -359,7 +359,7 @@ impl LedgerScreen {
                         "No transactions match this filter."
                     })
                     .italics()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
             });
             return;
@@ -385,7 +385,7 @@ impl LedgerScreen {
                                 ui.label(
                                     RichText::new(t.to_uppercase())
                                         .size(theme::HUD_SIZE)
-                                        .color(theme::MUTED),
+                                        .color(theme::muted()),
                                 );
                             });
                         }
@@ -405,7 +405,7 @@ impl LedgerScreen {
                                     cell(ui, W[1], h, |ui| {
                                         ui.label(kind_label(&r.kind));
                                         if !r.verified {
-                                            badge(ui, "unverified shape", theme::FAINT).on_hover_text(
+                                            badge(ui, "unverified shape", theme::faint()).on_hover_text(
                                                 "This log line shape has not been confirmed against a real log yet",
                                             );
                                         }
@@ -418,9 +418,9 @@ impl LedgerScreen {
                                     });
                                     cell(ui, W[4], h, |ui| {
                                         let (sign, color) = if r.is_income() {
-                                            ("+", theme::SUCCESS)
+                                            ("+", theme::success())
                                         } else {
-                                            ("\u{2212}", theme::HOSTILE)
+                                            ("\u{2212}", theme::hostile())
                                         };
                                         ui.label(
                                             RichText::new(format!("{sign}{}", fmt_auec(r.amount_auec)))
@@ -438,7 +438,7 @@ impl LedgerScreen {
                                                     .on_hover_text("No friendly name on record for this location id");
                                             }
                                             (None, None) => {
-                                                ui.label(RichText::new("unknown \u{2014} no kiosk opened before this").color(theme::MUTED));
+                                                ui.label(RichText::new("unknown \u{2014} no kiosk opened before this").color(theme::muted()));
                                             }
                                         }
                                         if let Some(id) = &r.location_id {
@@ -449,7 +449,7 @@ impl LedgerScreen {
                                         }
                                     });
                                     cell(ui, W[6], h, |ui| {
-                                        let c = if r.is_success() { theme::SUCCESS } else { theme::MUTED };
+                                        let c = if r.is_success() { theme::success() } else { theme::muted() };
                                         badge(ui, &r.result, c);
                                     });
                                 });
@@ -494,7 +494,7 @@ impl Screen for LedgerScreen {
         );
         ui.add_space(6.0);
         if let Some(e) = &self.error {
-            ui.label(RichText::new(e.as_str()).color(theme::HOSTILE));
+            ui.label(RichText::new(e.as_str()).color(theme::hostile()));
         }
         self.kpis(ui);
         ui.add_space(6.0);

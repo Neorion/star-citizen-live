@@ -26,7 +26,7 @@ pub fn button(ui: &mut Ui, text: &str, kind: ButtonKind) -> Response {
         theme::HUD_SIZE,
         theme::mono_bold(),
         theme::LABEL_SPACING,
-        theme::INK,
+        theme::ink(),
     );
     let size = vec2(
         galley.size().x + 32.0,
@@ -37,27 +37,34 @@ pub fn button(ui: &mut Ui, text: &str, kind: ButtonKind) -> Response {
     let (fill, stroke, ink) = match kind {
         ButtonKind::Primary => (
             if hovered {
-                theme::ACCENT_HOVER
+                theme::accent_hover()
             } else {
-                theme::ACCENT
+                theme::accent()
             },
             Stroke::NONE,
-            Color32::WHITE,
+            theme::on_accent(),
         ),
-        ButtonKind::Secondary if hovered => (theme::INK, Stroke::NONE, theme::BG),
+        ButtonKind::Secondary if hovered => (theme::ink(), Stroke::NONE, theme::bg()),
         ButtonKind::Secondary => (
             Color32::TRANSPARENT,
-            Stroke::new(1.0, theme::LINE_STRONG),
-            theme::INK,
+            Stroke::new(1.0, theme::line_strong()),
+            theme::ink(),
         ),
-        ButtonKind::Ghost if hovered => (theme::WASH, Stroke::NONE, theme::INK),
-        ButtonKind::Ghost => (Color32::TRANSPARENT, Stroke::NONE, theme::DIM),
+        ButtonKind::Ghost if hovered => (theme::wash(), Stroke::NONE, theme::ink()),
+        ButtonKind::Ghost => (Color32::TRANSPARENT, Stroke::NONE, theme::dim()),
     };
     let dim = |c: Color32| if enabled { c } else { theme::fade(c, 0.4) };
+    // A dark label on a faded light accent would vanish: disabled primaries use muted ink.
+    let ink =
+        if !enabled && kind == ButtonKind::Primary && theme::profile() != theme::Profile::Clean {
+            theme::muted()
+        } else {
+            ink
+        };
     let p = ui.painter();
     p.rect(
         rect,
-        theme::RADIUS,
+        theme::radius(),
         dim(fill),
         Stroke::new(stroke.width, dim(stroke.color)),
         StrokeKind::Inside,
@@ -80,8 +87,8 @@ pub fn button(ui: &mut Ui, text: &str, kind: ButtonKind) -> Response {
 pub fn focus_ring(p: &egui::Painter, rect: Rect) {
     p.rect_stroke(
         rect.expand(2.0),
-        theme::RADIUS,
-        Stroke::new(1.5, theme::ACCENT_INK),
+        theme::radius(),
+        Stroke::new(1.5, theme::accent_ink()),
         StrokeKind::Outside,
     );
 }

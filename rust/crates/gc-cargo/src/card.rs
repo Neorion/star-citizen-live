@@ -22,10 +22,10 @@ pub(crate) const LINE_H: f32 = 24.0;
 /// step meter, never on its own.
 pub(crate) fn stage_color(s: Stage) -> Color32 {
     match s {
-        Stage::Accepted => theme::NEUTRAL,
-        Stage::Carrying => theme::ACCENT_INK,
-        Stage::PartlyDelivered => theme::FRIENDLY,
-        Stage::Done => theme::SUCCESS,
+        Stage::Accepted => theme::neutral(),
+        Stage::Carrying => theme::accent_ink(),
+        Stage::PartlyDelivered => theme::friendly(),
+        Stage::Done => theme::success(),
     }
 }
 
@@ -69,7 +69,7 @@ pub(crate) fn status_shape_as(
     let r = 5.5;
     let ended = matches!(outcome, Some(Outcome::Abandoned | Outcome::Failed));
     let color = if ended {
-        theme::MUTED
+        theme::muted()
     } else {
         stage_color(stage)
     };
@@ -81,7 +81,7 @@ pub(crate) fn status_shape_as(
         icons::check(
             p,
             Rect::from_center_size(c, vec2(8.0, 8.0)),
-            theme::CONTROLS,
+            theme::controls(),
         );
     } else {
         pie(p, c, r, stage_fill(stage), color);
@@ -117,7 +117,7 @@ pub(crate) fn step_meter(ui: &mut Ui, done: usize, total: usize, color: Color32)
     let width = n as f32 * seg + (n - 1) as f32 * gap;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
     let p = ui.painter();
-    let empty = Stroke::new(1.0, theme::LINE_STRONG);
+    let empty = Stroke::new(1.0, theme::line_strong());
     if total > cap {
         p.rect_stroke(rect, 1.0, empty, egui::StrokeKind::Inside);
         let w = rect.width() * done as f32 / total as f32;
@@ -151,15 +151,15 @@ pub(crate) fn needs_you(ui: &mut Ui, text: &str) -> Response {
     let galley = ui.painter().layout_no_wrap(
         text.to_string(),
         egui::FontId::proportional(12.0),
-        theme::WARNING,
+        theme::warning(),
     );
     let size = vec2(galley.size().x + 12.0, galley.size().y.max(14.0));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
     let icon = Rect::from_min_size(rect.min, vec2(8.0, rect.height()));
-    icons::exclaim(p, icon, theme::WARNING);
+    icons::exclaim(p, icon, theme::warning());
     let at = pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0);
-    p.galley(at, galley, theme::WARNING);
+    p.galley(at, galley, theme::warning());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     resp
 }
@@ -167,9 +167,9 @@ pub(crate) fn needs_you(ui: &mut Ui, text: &str) -> Response {
 /// The colour of a tag saying where an amount came from.
 pub(crate) fn source_color(shot: u32) -> Color32 {
     if shot > 0 {
-        theme::SHOT
+        theme::shot()
     } else {
-        theme::MUTED
+        theme::muted()
     }
 }
 
@@ -184,15 +184,15 @@ pub(crate) fn small_button(ui: &mut Ui, text: &str, color: Color32, bang: bool) 
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter();
     let fill = if resp.hovered() {
-        theme::WASH_HOVER
+        theme::wash_hover()
     } else {
         Color32::TRANSPARENT
     };
     p.rect(
         rect,
-        theme::RADIUS,
+        theme::radius(),
         fill,
-        Stroke::new(1.0, theme::LINE_STRONG),
+        Stroke::new(1.0, theme::line_strong()),
         egui::StrokeKind::Inside,
     );
     if bang {
@@ -216,10 +216,10 @@ fn icon_button(ui: &mut Ui, label: &str, paint: impl FnOnce(&Painter, Rect, Colo
     let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
     let p = ui.painter();
     let ink = if resp.hovered() || resp.has_focus() {
-        p.rect_filled(rect, theme::RADIUS, theme::WASH_HOVER);
-        theme::INK
+        p.rect_filled(rect, theme::radius(), theme::wash_hover());
+        theme::ink()
     } else {
-        theme::MUTED
+        theme::muted()
     };
     paint(p, rect, ink);
     if resp.has_focus() {
@@ -268,9 +268,9 @@ pub(crate) fn picture_icon(ui: &mut Ui) -> Response {
     let p = ui.painter();
     let r = rect.shrink2(vec2(1.0, 2.0));
     let ink = if resp.hovered() || resp.has_focus() {
-        theme::INK
+        theme::ink()
     } else {
-        theme::MUTED
+        theme::muted()
     };
     if resp.has_focus() {
         focus_ring(p, rect);
@@ -304,7 +304,11 @@ pub(crate) fn segmented<T: PartialEq + Copy>(
         ui.spacing_mut().item_spacing.x = 0.0;
         for (value, label) in options {
             let on = *selected == *value;
-            let ink = if on { theme::INK_STRONG } else { theme::MUTED };
+            let ink = if on {
+                theme::ink_strong()
+            } else {
+                theme::muted()
+            };
             let galley = ui.painter().layout_no_wrap(
                 label.to_string(),
                 egui::FontId::proportional(12.0),
@@ -314,17 +318,24 @@ pub(crate) fn segmented<T: PartialEq + Copy>(
             let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
             let p = ui.painter();
             let fill = if on {
-                theme::WASH_SELECTED
+                theme::wash_selected()
             } else if resp.hovered() {
-                theme::WASH
+                theme::wash()
             } else {
                 Color32::TRANSPARENT
             };
             p.rect(
                 rect,
-                theme::RADIUS,
+                theme::radius(),
                 fill,
-                Stroke::new(1.0, if on { theme::LINE_STRONG } else { theme::LINE }),
+                Stroke::new(
+                    1.0,
+                    if on {
+                        theme::line_strong()
+                    } else {
+                        theme::line()
+                    },
+                ),
                 egui::StrokeKind::Inside,
             );
             p.galley(rect.center() - galley.size() / 2.0, galley, ink);

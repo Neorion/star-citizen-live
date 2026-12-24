@@ -108,11 +108,11 @@ pub(crate) struct NotesPanel {
 }
 
 fn hint(ui: &mut Ui, t: &str) {
-    ui.add(egui::Label::new(RichText::new(t).small().color(theme::MUTED)).wrap());
+    ui.add(egui::Label::new(RichText::new(t).small().color(theme::muted())).wrap());
 }
 
 fn warn(ui: &mut Ui, t: &str) {
-    ui.add(egui::Label::new(RichText::new(t).color(theme::WARNING)).wrap());
+    ui.add(egui::Label::new(RichText::new(t).color(theme::warning())).wrap());
 }
 
 fn btn(ui: &mut Ui, t: &str, kind: ButtonKind, enabled: bool) -> bool {
@@ -122,7 +122,7 @@ fn btn(ui: &mut Ui, t: &str, kind: ButtonKind, enabled: bool) -> bool {
 }
 
 fn text_box(ui: &mut Ui, label: &str, text: &mut String) {
-    let l = ui.label(RichText::new(label).small().color(theme::MUTED));
+    let l = ui.label(RichText::new(label).small().color(theme::muted()));
     ui.add(
         egui::TextEdit::multiline(text)
             .desired_rows(2)
@@ -187,10 +187,10 @@ impl NotesPanel {
                  this identity, notes are also copied to them over the network, not encrypted.",
             );
             if let Some(e) = &self.error {
-                ui.label(RichText::new(e).color(theme::HOSTILE));
+                ui.label(RichText::new(e).color(theme::hostile()));
             }
             if let Some(n) = self.notice {
-                ui.label(RichText::new(n).color(theme::SUCCESS));
+                ui.label(RichText::new(n).color(theme::success()));
             }
             if props.mine {
                 hint(ui, "To write a note about someone, open their profile.");
@@ -214,7 +214,7 @@ impl NotesPanel {
                 (Some(v), _) => v.as_array().cloned().unwrap_or_default(),
                 (_, Some(e)) => {
                     let t = format!("Notes could not be loaded: {}", err_text(e));
-                    ui.label(RichText::new(t).color(theme::HOSTILE));
+                    ui.label(RichText::new(t).color(theme::hostile()));
                     return;
                 }
                 _ => {
@@ -228,9 +228,9 @@ impl NotesPanel {
             for n in &rows {
                 ui.add_space(6.0);
                 egui::Frame::new()
-                    .fill(theme::SUNKEN)
+                    .fill(theme::sunken())
                     .stroke(theme::hairline())
-                    .corner_radius(theme::RADIUS)
+                    .corner_radius(theme::radius())
                     .inner_margin(8.0)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -270,11 +270,11 @@ impl NotesPanel {
             return;
         }
         ui.add(
-            egui::Label::new(RichText::new(s(n, "body").unwrap_or("")).color(theme::INK)).wrap(),
+            egui::Label::new(RichText::new(s(n, "body").unwrap_or("")).color(theme::ink())).wrap(),
         );
         ui.horizontal_wrapped(|ui| {
             if inbound {
-                pill(ui, "received", theme::FRIENDLY);
+                pill(ui, "received", theme::friendly());
             } else {
                 match s(n, "visibility") {
                     Some("group") => {
@@ -284,22 +284,22 @@ impl NotesPanel {
                             .iter()
                             .find(|g| g.0 == gid)
                             .map(|g| g.1.as_str());
-                        pill(ui, "shared", theme::WARNING);
+                        pill(ui, "shared", theme::warning());
                         hint(ui, &format!("with group {}", name.unwrap_or(gid)));
                     }
                     Some("peer") => {
                         let to = profile_short_key(s(n, "sharePeerPubkey").unwrap_or(""));
-                        pill(ui, "shared", theme::WARNING);
+                        pill(ui, "shared", theme::warning());
                         hint(ui, &format!("with {to}"));
                     }
                     _ if !pinned => {
-                        pill(ui, "private", theme::MUTED);
+                        pill(ui, "private", theme::muted());
                     }
                     _ => {}
                 }
             }
             if pinned {
-                pill(ui, "pinned", theme::WARNING);
+                pill(ui, "pinned", theme::warning());
             }
             let mut meta = Vec::new();
             if props.mine {

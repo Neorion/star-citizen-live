@@ -568,9 +568,9 @@ impl Onboarding {
                 (WizStep::Reveal, "3. Seed"),
             ] {
                 let c = if s == self.wiz {
-                    theme::ACCENT_INK
+                    theme::accent_ink()
                 } else {
-                    theme::MUTED
+                    theme::muted()
                 };
                 ui.label(RichText::new(l).color(c));
             }

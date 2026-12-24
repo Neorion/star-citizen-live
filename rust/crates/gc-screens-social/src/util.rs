@@ -150,10 +150,10 @@ impl Flash {
     }
     pub fn show(&mut self, ui: &mut Ui) {
         if let Some(e) = &self.error {
-            ui.label(RichText::new(e).color(theme::HOSTILE));
+            ui.label(RichText::new(e).color(theme::hostile()));
         }
         if let Some(n) = &self.notice {
-            ui.label(RichText::new(n).color(theme::SUCCESS));
+            ui.label(RichText::new(n).color(theme::success()));
         }
     }
 }
@@ -218,7 +218,7 @@ pub fn tick(ui: &Ui, poller: &mut Poller, remote: &Remote, now: Instant) -> bool
 
 /// A muted line of text.
 pub fn muted(ui: &mut Ui, t: impl Into<String>) {
-    ui.label(RichText::new(t.into()).color(theme::MUTED));
+    ui.label(RichText::new(t.into()).color(theme::muted()));
 }
 
 /// A large heading.
@@ -226,7 +226,7 @@ pub fn heading(ui: &mut Ui, t: &str) {
     ui.label(
         RichText::new(t)
             .font(egui::FontId::new(18.0, theme::display()))
-            .color(theme::INK),
+            .color(theme::ink()),
     );
 }
 

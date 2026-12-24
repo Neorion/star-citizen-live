@@ -593,18 +593,18 @@ impl FeedScreen {
                 if let Some(w) = &it.who {
                     ui.label(egui::RichText::new(w).strong());
                 }
-                ui.label(egui::RichText::new(&it.ts).color(theme::MUTED));
+                ui.label(egui::RichText::new(&it.ts).color(theme::muted()));
                 if it.provisional {
-                    pill(ui, "live", theme::ACCENT_INK);
+                    pill(ui, "live", theme::accent_ink());
                 }
             });
             ui.label(friendly_text(&it.body));
             ui.horizontal_wrapped(|ui| {
                 for (kind, label, value) in &it.badges {
                     let color = match kind.as_str() {
-                        "outcome" | "status" => theme::WARNING,
-                        "player" => theme::FRIENDLY,
-                        _ => theme::NEUTRAL,
+                        "outcome" | "status" => theme::warning(),
+                        "player" => theme::friendly(),
+                        _ => theme::neutral(),
                     };
                     pill(ui, &format!("{label}: {value}"), color);
                 }
@@ -625,7 +625,7 @@ impl FeedScreen {
                     egui::Label::new(
                         egui::RichText::new(raw)
                             .font(egui::FontId::monospace(11.5))
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     )
                     .wrap(),
                 );
@@ -803,11 +803,11 @@ impl Screen for FeedScreen {
             },
         );
         if let Some(e) = self.data.as_ref().and_then(|d| d.error.as_ref()) {
-            ui.colored_label(theme::HOSTILE, e);
+            ui.colored_label(theme::hostile(), e);
         }
         if widened && (!cx.gates.sidecar_up || self.shared_poll.error().is_some()) {
             ui.colored_label(
-                theme::WARNING,
+                theme::warning(),
                 "Peers and groups can't be read right now \u{2014} showing this PC's log.",
             );
         }
@@ -849,7 +849,7 @@ impl Screen for FeedScreen {
             })
             .colored(|r: &Row| {
                 if r.provisional {
-                    Some(theme::ACCENT_INK)
+                    Some(theme::accent_ink())
                 } else {
                     None
                 }
@@ -858,7 +858,7 @@ impl Screen for FeedScreen {
             Column::new("Line", ColumnWidth::Fill(1.0), |r: &Row| r.text.clone()).colored(
                 |r: &Row| {
                     if r.hit {
-                        Some(theme::WARNING)
+                        Some(theme::warning())
                     } else {
                         None
                     }
@@ -946,7 +946,11 @@ mod tests {
             let w = mono_column_width(ui, "00:00:00");
             let text = ui
                 .painter()
-                .layout_no_wrap("09:28:32".into(), egui::FontId::monospace(12.5), theme::INK)
+                .layout_no_wrap(
+                    "09:28:32".into(),
+                    egui::FontId::monospace(12.5),
+                    theme::ink(),
+                )
                 .size()
                 .x;
             // Cell = width minus 10 pt padding each side.

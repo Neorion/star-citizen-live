@@ -264,15 +264,15 @@ impl Engine {
             return;
         };
         panel_frame()
-            .stroke(egui::Stroke::new(1.0, theme::WARNING))
+            .stroke(egui::Stroke::new(1.0, theme::warning()))
             .inner_margin(12)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new(&c.title).strong().color(theme::WARNING));
+                ui.label(RichText::new(&c.title).strong().color(theme::warning()));
                 ui.label(
                     RichText::new(util::sats(c.amount_sats))
                         .size(20.0)
-                        .color(theme::INK_STRONG),
+                        .color(theme::ink_strong()),
                 );
                 if !c.detail.is_empty() {
                     util::muted(ui, &c.detail);
@@ -366,15 +366,15 @@ impl Engine {
                 ui.label(RichText::new(title).strong().size(16.0));
             }
             if reward > 0 {
-                pill(ui, &format!("₿ {}", util::sats(reward)), theme::WARNING);
+                pill(ui, &format!("₿ {}", util::sats(reward)), theme::warning());
             }
             if opt(m, "groupId").is_some() {
-                pill(ui, "group", theme::FRIENDLY);
+                pill(ui, "group", theme::friendly());
             }
             if from_log {
-                pill(ui, "from log", theme::NEUTRAL);
+                pill(ui, "from log", theme::neutral());
             } else if created_by.is_none() && status != "cancelled" {
-                pill(ui, "orphan", theme::HOSTILE);
+                pill(ui, "orphan", theme::hostile());
             }
             if !participants.is_empty() {
                 util::muted(ui, format!("{} in", participants.len()));
@@ -395,7 +395,7 @@ impl Engine {
         ui.label(
             RichText::new(format!("{id}{you}"))
                 .small()
-                .color(theme::FAINT),
+                .color(theme::faint()),
         );
         // The contract's own page also says who opened it, when, and who asks
         // to join (JS `MissionPage` "Details" and "Pending applications").
@@ -487,7 +487,7 @@ impl Engine {
                     util::muted(ui, "application pending");
                 }
                 if (is_participant || is_creator) && joinable {
-                    ui.label(RichText::new("You’re in").color(theme::SUCCESS));
+                    ui.label(RichText::new("You’re in").color(theme::success()));
                 }
                 if is_creator || is_approver {
                     for a in &apps {
@@ -507,7 +507,7 @@ impl Engine {
                 if my_claim {
                     ui.label(
                         RichText::new("Completion submitted — awaiting review")
-                            .color(theme::WARNING),
+                            .color(theme::warning()),
                     );
                 }
             });
@@ -824,8 +824,8 @@ pub(crate) fn event_log(ui: &mut Ui, items: &[Value]) {
     }
     for it in items {
         ui.horizontal_wrapped(|ui| {
-            pill(ui, kind_label(s(it, "kind")), theme::NEUTRAL);
-            pill(ui, opt(it, "status").unwrap_or("info"), theme::ACCENT_INK);
+            pill(ui, kind_label(s(it, "kind")), theme::neutral());
+            pill(ui, opt(it, "status").unwrap_or("info"), theme::accent_ink());
             ui.label(s(it, "title"));
         });
         let body = s(it, "body");
@@ -833,7 +833,7 @@ pub(crate) fn event_log(ui: &mut Ui, items: &[Value]) {
             ui.label(
                 RichText::new(body.chars().take(200).collect::<String>())
                     .small()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
         }
         let ts = it
@@ -844,7 +844,7 @@ pub(crate) fn event_log(ui: &mut Ui, items: &[Value]) {
         ui.label(
             RichText::new(ts.as_str().unwrap_or(""))
                 .small()
-                .color(theme::FAINT),
+                .color(theme::faint()),
         );
         ui.add_space(4.0);
     }
@@ -1072,7 +1072,7 @@ impl Screen for ContractsScreen {
             ui.add_space(8.0);
         }
         if let Some(e) = self.missions.error() {
-            ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+            ui.label(RichText::new(err_text(e)).color(theme::hostile()));
         }
 
         let me = util::me(cx);
@@ -1211,7 +1211,7 @@ impl Screen for ContractPage {
         let Some(m) = self.mission.value().map(gc_screen::data).cloned() else {
             match self.mission.error() {
                 Some(e) => {
-                    ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+                    ui.label(RichText::new(err_text(e)).color(theme::hostile()));
                 }
                 None => util::muted(ui, "Loading contract…"),
             }

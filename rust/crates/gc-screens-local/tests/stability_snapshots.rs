@@ -80,7 +80,7 @@ fn stability_tab_pictures() {
                     return;
                 }
                 ui.painter()
-                    .rect_filled(ui.ctx().content_rect(), 0.0, gc_ui_kit::theme::BG);
+                    .rect_filled(ui.ctx().content_rect(), 0.0, gc_ui_kit::theme::bg());
                 let mut cx = s.env.cx();
                 s.screen.show(ui, &mut cx);
             },

@@ -227,7 +227,7 @@ impl Screen for BroadcastBanner {
                     } else {
                         s(m, "title")
                     };
-                    ui.label(RichText::new(title).strong().color(theme::INK_STRONG));
+                    ui.label(RichText::new(title).strong().color(theme::ink_strong()));
                     muted(ui, &format!("{}{}", who(b), reward(m)));
                 });
                 let d = s(m, "description");
@@ -522,7 +522,7 @@ impl Screen for NotificationsPage {
         ui.horizontal(|ui| {
             ui.heading("Notifications");
             if n > 0 {
-                pill(ui, &format!("{n} pending"), theme::ACCENT);
+                pill(ui, &format!("{n} pending"), theme::accent());
             }
         });
         tab_bar(
@@ -564,13 +564,13 @@ impl Screen for NotificationsPage {
             for item in rows {
                 ui.group(|ui| {
                     ui.horizontal_wrapped(|ui| {
-                        pill(ui, kind_label(s(item, "kind")), theme::NEUTRAL);
+                        pill(ui, kind_label(s(item, "kind")), theme::neutral());
                         let title = if s(item, "title").is_empty() {
                             "(untitled)"
                         } else {
                             s(item, "title")
                         };
-                        ui.label(RichText::new(title).strong().color(theme::INK_STRONG));
+                        ui.label(RichText::new(title).strong().color(theme::ink_strong()));
                         if s(item, "status") != "pending" && !s(item, "status").is_empty() {
                             muted(ui, s(item, "status"));
                         }

@@ -1183,3 +1183,42 @@ fn settings_routes_open_the_settings_window_at_their_section() {
     assert!(e.shell().settings_open());
     assert!(e.h.query_by_label("screen:settings/fabric").is_some());
 }
+
+/// Settings > Appearance changes the look at once and saves it; going back to Clean restores
+/// the original colours.
+#[test]
+fn appearance_switches_the_profile_at_once() {
+    use gc_ui_kit::theme::{self, Profile};
+    let mut e = page_env();
+    e.h.state_mut().open_settings("app/appearance");
+    // The settings window settles its size over a few frames; click only once it is still.
+    e.h.run();
+    assert_eq!(theme::profile(), Profile::Clean);
+
+    e.h.get_by_label("Flight Deck").click();
+    e.h.run();
+    assert_eq!(theme::profile(), Profile::FlightDeck);
+    assert_eq!(e.shell().settings().appearance.profile, "flight-deck");
+    assert!(theme::effects().segmented);
+
+    // Bridge animates, so the frames never stop; a few steps let its new fonts settle.
+    e.h.get_by_label("Bridge").click();
+    e.h.run_steps(6);
+    assert_eq!(theme::profile(), Profile::Bridge);
+    e.h.get_by_label_contains("Violet").click();
+    e.h.run_steps(6);
+    assert_eq!(theme::accent(), theme::BRIDGE_ACCENTS[2].1);
+    assert_eq!(e.shell().settings().appearance.bridge_accent, "Violet");
+
+    e.h.get_by_label("Reduce motion").click();
+    e.h.run();
+    assert!(theme::reduce_motion());
+    assert!(!theme::motion(), "nothing animates with Reduce motion on");
+    assert!(gc_ui_kit::widgets::fx::repaint_interval().is_none());
+
+    e.h.get_by_label("Clean").click();
+    e.h.run();
+    assert_eq!(theme::profile(), Profile::Clean);
+    assert_eq!(theme::ink(), egui::Color32::from_rgb(0xf2, 0xf1, 0xee));
+    assert_eq!(theme::effects(), theme::Effects::default());
+}

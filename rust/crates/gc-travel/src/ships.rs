@@ -435,15 +435,15 @@ impl ShipsPanel {
                      ship later. Kept on this PC only.",
                 )
                 .small()
-                .color(theme::MUTED),
+                .color(theme::muted()),
             );
             if let Some(e) = h.error() {
-                ui.colored_label(theme::HOSTILE, e);
+                ui.colored_label(theme::hostile(), e);
             }
             if ships.is_empty() {
                 ui.label(
                     RichText::new("No ship yet. Leave a pilot seat and it shows up here.")
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
                 return;
             }
@@ -473,7 +473,7 @@ impl ShipsPanel {
                                 ships.len() - LISTED
                             ))
                             .small()
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                         );
                     }
                 }
@@ -489,20 +489,20 @@ impl ShipsPanel {
 
 fn ship_row(ui: &mut Ui, h: &ShipsHandle, s: &ShipSpot, now: i64, detail: bool) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(&s.name).strong().color(theme::INK_STRONG));
+        ui.label(RichText::new(&s.name).strong().color(theme::ink_strong()));
         match s.fate {
             Fate::Left => {}
             Fate::Stored => {
-                ui.label(RichText::new("stored").color(theme::MUTED));
+                ui.label(RichText::new("stored").color(theme::muted()));
             }
             Fate::Destroyed => {
-                ui.label(RichText::new("destroyed").color(theme::HOSTILE));
+                ui.label(RichText::new("destroyed").color(theme::hostile()));
             }
         }
         ui.label(place_text(s, now));
         let (src, color) = match s.source {
-            Source::Game => ("reported by the game", theme::SUCCESS),
-            Source::Log => ("inferred from your log", theme::MUTED),
+            Source::Game => ("reported by the game", theme::success()),
+            Source::Log => ("inferred from your log", theme::muted()),
         };
         ui.label(RichText::new(src).small().color(color));
         let forget = ghost_button(ui, "Forget");
@@ -530,7 +530,7 @@ fn ship_row(ui: &mut Ui, h: &ShipsHandle, s: &ShipSpot, now: i64, detail: bool) 
     ui.label(
         RichText::new(more.join(" \u{b7} "))
             .small()
-            .color(theme::MUTED),
+            .color(theme::muted()),
     );
 }
 

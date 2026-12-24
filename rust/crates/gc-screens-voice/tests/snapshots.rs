@@ -83,7 +83,7 @@ fn shot(
                     first = false;
                     return;
                 }
-                ui.painter().rect_filled(ui.max_rect(), 0.0, theme::BG);
+                ui.painter().rect_filled(ui.max_rect(), 0.0, theme::bg());
                 Frame::new()
                     .inner_margin(Margin::same(16))
                     .show(ui, |ui| draw(ui, v));
@@ -124,7 +124,7 @@ fn joins(ui: &mut egui::Ui, _: &VoiceView) {
         ),
     ];
     for (title, v) in rows {
-        ui.label(egui::RichText::new(title).small().color(theme::MUTED));
+        ui.label(egui::RichText::new(title).small().color(theme::muted()));
         let _ = join_button(ui, &v, "g1");
         ui.add_space(6.0);
     }

@@ -18,15 +18,16 @@ pub fn pick_id() -> u64 {
 
 /// Muted secondary text.
 pub fn sub(ui: &mut Ui, text: impl Into<String>) -> Response {
-    ui.label(RichText::new(text.into()).size(12.0).color(theme::MUTED))
+    ui.label(RichText::new(text.into()).size(12.0).color(theme::muted()))
 }
 
 /// A toggle chip.
 pub fn chip(ui: &mut Ui, label: &str, on: bool) -> Response {
-    let text =
-        RichText::new(label)
-            .size(12.0)
-            .color(if on { theme::INK_STRONG } else { theme::MUTED });
+    let text = RichText::new(label).size(12.0).color(if on {
+        theme::ink_strong()
+    } else {
+        theme::muted()
+    });
     ui.add(egui::Button::selectable(on, text).corner_radius(9.0))
 }
 

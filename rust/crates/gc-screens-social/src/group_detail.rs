@@ -418,10 +418,10 @@ impl GroupDetail {
             if self.group.denied() && !waiting {
                 ui.label(
                     RichText::new("This group is private, and you are not a member of it.")
-                        .color(theme::HOSTILE),
+                        .color(theme::hostile()),
                 );
             } else if let Some(e) = self.group.error() {
-                ui.label(RichText::new(err_text(e)).color(theme::HOSTILE));
+                ui.label(RichText::new(err_text(e)).color(theme::hostile()));
             } else {
                 util::muted(ui, "Loading group…");
             }
@@ -465,7 +465,7 @@ impl GroupDetail {
             pill(
                 ui,
                 if public { "public" } else { "private" },
-                theme::NEUTRAL,
+                theme::neutral(),
             );
             pill(
                 ui,
@@ -473,10 +473,10 @@ impl GroupDetail {
                     0 => format!("{}-of-n", num(&g, "threshold").max(1)),
                     n => format!("{}-of-{n}", num(&g, "threshold").max(1)),
                 },
-                theme::ACCENT_INK,
+                theme::accent_ink(),
             );
         });
-        ui.label(RichText::new(&id).small().color(theme::FAINT));
+        ui.label(RichText::new(&id).small().color(theme::faint()));
         facts_ui(ui, cx, &g);
         self.flash.show(ui);
         let busy = self.busy.is_busy();
@@ -540,10 +540,10 @@ impl GroupDetail {
                     }
                     ui.monospace(util::short_key(m)).on_hover_text(m);
                     if same_key(m, &group_creator) {
-                        pill(ui, "creator", theme::ACCENT_INK);
+                        pill(ui, "creator", theme::accent_ink());
                     }
                     if is_me {
-                        pill(ui, "you", theme::FRIENDLY);
+                        pill(ui, "you", theme::friendly());
                     }
                     if roster.is_some() {
                         group_presence::state_ui(ui, state, now);
@@ -682,7 +682,7 @@ impl GroupDetail {
                             .is_some_and(|o| o.keys().any(|v| same_key(v, k)))
                     });
                     ui.horizontal(|ui| {
-                        pill(ui, opt(pr, "action").unwrap_or("change"), theme::NEUTRAL);
+                        pill(ui, opt(pr, "action").unwrap_or("change"), theme::neutral());
                         let who = opt(pr, "member")
                             .map(|m| format!("{} · ", util::short_key(m)))
                             .unwrap_or_default();
