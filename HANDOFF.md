@@ -12,6 +12,8 @@ stop work. Every hand-over must include it (Neo's rule, 2026-12-19).*
    binding**: never push upstream, publish nothing without Neo's yes, no personal
    game data in commits, label verified versus inferred.
 4. [`rust/DECISIONS.md`](rust/DECISIONS.md) before changing anything shared.
+5. [`rust/docs/collab/`](rust/docs/collab/README.md): the rules for handing
+   work between agents, the checked state, and the open decisions.
 
 The root `AGENTS.md` and `CLAUDE.md` describe the **older Node app** on
 `master`, not this branch. For the Rust app, `rust/AGENTS.md` and
@@ -33,89 +35,42 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
 
 ## 3. State as of 2026-12-26
 
-- **Outside review by Grok Build (Neo, 2026-12-26): handed over, no findings
-  yet.** The brief is `rust/docs/review-2026-12-26/HANDOFF-grok-build.md`;
-  findings go next to it. Nothing in them is to be built without Neo's yes.
-- **Memory over target with telemetry on (open):** 281 MB on Neo's PC
-  (`bc16443`, 2026-12-24) against the 150 MB target in `rust/PLAN.md`. Cause
-  not known; Grok is asked to look.
-- **Ship visuals (Neo, 2026-12-24: too basic, wants detailed models): waiting
-  on a decision.** RSI's artwork needs its written permission under the SDK
-  licence. Options are in section 7 of that brief. Nothing built.
-- **Cockpit alert sounds are off in Neo's test app** at Neo's request
-  (2026-12-24, its own setting; the default in the code is still on).
-- **Test app on Neo's PC now runs `5b4fa7f`** (the roll-up of everything on
-  `rust-rebuild`; GitHub run 51568828495, all jobs passed). It reconnected to
-  the game's telemetry by itself after the swap (verified: link to
-  127.0.0.1:2942). The previous build is kept as `app\gc-app.bc16443.exe`.
-  Old JavaScript branches (`feature/*`, `feat/*`) were reviewed and not
-  merged: they belong to the Node app, and the Rust app already has most of
-  their features; "op participation" is the one not rebuilt.
-- **Telemetry reader on the live game (2026-12-24): connected.** Neo turned on
-  Settings > Game telemetry in the test app (build `bc16443`, which has the
-  U2 reader but not U3's Cockpit, ship and health features) while playing.
-  Verified from outside the app: a steady TCP link from the app to the game
-  on 127.0.0.1:2942, held over several checks without reconnecting; the
-  setting saved as on, port 2942; the passphrase in Windows Credential
-  Manager. The app used 0.4 to 0.5 % of one core and 281 MB while
-  connected. Neo said it "seems to have worked"; **what the stream carries
-  was not read by an agent**, so PICKUP's "Not verified" lists for U2 and U3
-  still stand, apart from "never connected". Next: put a U3 build in the
-  test app and look at Cockpit with the game running.
-- **Saving the passphrase failed at first** with "Platform secure storage
-  failure: Windows error code 8". Windows Credential Manager refused every
-  new entry, not only ours (a plain test write failed the same way). It held
-  about 290 entries, 248 of them Xbox sign-in tokens. With Neo's yes, all
-  but the 10 newest Xbox tokens were removed, and saving worked. Likely
-  cause (inferred): the store was full. Other players can hit this; the
-  Settings text could say so, and a "this session only" fallback would let
-  the reader work anyway (not built).
-- **UI profiles (Neo: "All four"): built.** Clean (default), Flight Deck,
-  Hologram and Bridge, switched live in Settings > Appearance, with Reduce
-  motion and a pause while the window is not in front. Tests and clippy pass
-  on Linux; not yet seen on Windows or timed on SNOWFLAKE. Details: PICKUP,
-  "UI profiles round"; design choices: DECISIONS, "UI profiles".
-- **Telemetry round U3, part 2 (Neo: "Rest of telemetry"): built.** Where you
-  left your ships, server health in Stability, "You are here" in Cargo,
-  tracked contract on the overlay. Details and what is not verified: PICKUP,
-  "U3 results, part 2". Tested against CIG's mock server only; the feed has
-  never run against the live game. The game was seen listening on port 2942
-  on 2026-12-23, so its telemetry option is on. The log-based ship list was
-  seen working on his live game the same day (telemetry off).
-- **Cargo stop names:** the contract title's destination now names every
-  drop-off the log does not name, on all Cargo cards (Neo, 2026-12-23).
-- **App check (2026-12-22, build `57c44f5`, real logs):** Home, Cockpit,
-  Deaths, Stability, Map, Cargo and Game contracts looked at. Fixed: route
-  cards overlapping their buttons, bare numbers in the Map's recent list,
-  wrong Nyx I names from U1. Not looked at: Ledger, Fleets, Mining, Network,
-  Quiet servers, Settings.
-- **5.0 cargo and ship-destroyed lines: verified** on 18 logs (PICKUP, U1).
+Short on purpose. Checked facts, with how each was checked, are in
+[`rust/docs/collab/STATE.md`](rust/docs/collab/STATE.md).
 
-- **Fabric parity round (2026-12-21, Neo: "Go as far as you can without me"):
-  built.** Chat, groups, people, presence, account switch, network, Discord,
-  pop-ups and `fabric:` links. `rust/docs/fabric-parity.md` says what is in,
-  what is left and why. Automated tests pass and the routes were checked on
-  the real sidecar with the peer network off. The main new screens were
-  looked at as pictures drawn from test data, which found two layout bugs
-  (fixed). **Not yet done:** a look in the running app, a real Windows pop-up
-  or `fabric:` link, and a try with two real peers and Discord.
-- **Fabric review and first fixes (2026-12-21, Neo: "Start the fixes"): done.**
-  `rust/docs/fabric-parity.md` lists what the original app has and Rust does
-  not, and the six fixes: Offline Mode, peers' events in Feed, shared history,
-  Discord bot setup, wallet amounts, starting mid-game. The sidecar routes were
-  checked against the real JS sidecar with the peer network off; not tried with
-  real peers, Discord or a wallet.
-- **Contracts tabs (2026-12-21, Neo: "Build both"): done.** Game contracts has
-  the Cargo board's Resync, clears and quiet-log warning. The player Contracts
-  tab hides in-game contracts unless "From log" is ticked. Tests pass for
-  `gc-cargo` and `gc-screens-social`; not yet seen in the running app. The
-  copy installed on 2026-12-03 and the pre-release do not have this.
-- **Star Citizen 5.0 round U1: done** (commits `03766d8` to `92c65ad`, follow-up
-  `0dda6a1`). Rule checker, new ship-destroyed line, "Where you are" on Home and
-  Map, Nyx I names, five new ships. Details: PICKUP, "U1 results".
-- **CI:** all jobs passed on `92c65ad` after one rerun. The Windows speed check
-  failed once at 3.6 s on a slow runner, then passed at 0.4 s. On `0dda6a1`, the
-  tests and the Windows exe passed; check the speed and MSI jobs.
+**Who owns what** (one owner per job; add your name before you start)
+
+| Job | Owner | State |
+|---|---|---|
+| Code review of the Rust app at `5b4fa7f` | Grok Build | Brief: `rust/docs/review-2026-12-26/HANDOFF-grok-build.md`. No findings on GitHub yet |
+| Shared notes for all agents | Claude Code | Done 2026-12-26: `rust/docs/collab/` and `rust/docs/inbox/` |
+
+- **Code:** the last code change is `4a6fa19`; everything after it is
+  documents. All GitHub checks passed on `5bf7b83` (run 52039917475).
+- **Windows test app:** holds build **`5b4fa7f`** (verified by file hash). It
+  was closed when checked on 2026-12-26. Cockpit alert sounds are off there,
+  at Neo's request.
+- **Telemetry, the one current answer:**
+  - **Connection: yes, on 2026-12-24.** First on build `bc16443`, then on
+    `5b4fa7f` after the swap and after one more restart (verified: a local
+    link to the game on 127.0.0.1:2942). It is not connected now, because the
+    game and the app are closed.
+  - **Values on screen: no agent has read them**, neither the Settings preview
+    nor Cockpit. Whether they are right is unknown.
+  - The passphrase is in Windows Credential Manager. The support and privacy
+    contact is still not set, so no public build may include telemetry yet.
+- **Memory:** 281 MB on Neo's PC, on **`bc16443`** with telemetry on, against a
+  150 MB target. Cause not known. **The current test build has not been
+  measured there.** GitHub's tests, telemetry off, show 58 to 73 MB on Windows.
+- **Not yet seen on screen by an agent:** the four looks, the safety net,
+  server health, Cargo "You are here", and Cockpit with live values.
+- **Upstream moved (new):** `feature/passport` went from our base `dfbe14d` to
+  `5907e95` on 2026-12-21 and can now share telemetry with other players. Our
+  rule is that telemetry stays on this PC. **Do not sync** until Neo decides.
+- **Decisions waiting on Neo:** [`OPEN.md`](rust/docs/collab/OPEN.md).
+  **Older documents that are out of date:**
+  [`DOC-DRIFT.md`](rust/docs/collab/DOC-DRIFT.md). History of each round:
+  `rust/PICKUP.md`.
 
 ## 4. In flight / next (each needs Neo's go unless marked)
 
@@ -127,9 +82,9 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
 3. **U2/U3 telemetry**: Neo accepted CIG's Developer Terms on 2026-12-20 (UTC)
    and Eric confirmed nothing in the app is paid. U2, the read-only reader
    (`gc-telemetry`, Settings > Game telemetry), is built; see "U2 results" in
-   `rust/PICKUP.md`. U3 parts 1 and 2 are built. **Next: Neo turns it on**
-   (Settings > Game telemetry, passphrase from the game) and flies; then check
-   PICKUP's "Not verified" list. Building needs `protoc` on PATH (installed on
+   `rust/PICKUP.md`. U3 parts 1 and 2 are built. Neo turned it on
+   and it connected (2026-12-24). **Next: someone reads Cockpit during a live
+   flight**, with Neo's go, and checks PICKUP's "Not verified" list. Building needs `protoc` on PATH (installed on
    Neo's PC 2026-12-22). A release with the reader also needs a support and
    privacy contact. Left of U3: cleaner travel times, T6, T7.
 4. **Publishing:** on 2026-12-19, Neo said "Publish pre-release". The first public
