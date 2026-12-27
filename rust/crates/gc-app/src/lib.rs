@@ -17,6 +17,7 @@ pub mod alerts;
 pub mod autolock;
 pub mod cockpit;
 pub mod cockpit_alerts;
+pub mod cockpit_ship;
 pub mod links;
 pub mod moment_links;
 pub mod overlay_view;

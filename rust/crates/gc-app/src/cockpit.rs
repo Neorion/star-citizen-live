@@ -1,26 +1,29 @@
 //! The Cockpit tab: what the game's own telemetry says about you and your
 //! ship right now, on one screen.
 //!
-//! In a ship: master mode, shields by face, hull, fuel, boost, flight
-//! numbers, the warning lights, power, weapons, countermeasures and quantum
-//! travel. On foot: your vitals and the air around you. Both show where you
-//! are and the alerts that hold now. Below, with telemetry on or off: where
-//! you left your ships ([`gc_travel::ships`]).
+//! Every reading has a fixed place ([`Grid`]), so you learn where to look. In a
+//! ship: the ship and its shields ([`crate::cockpit_ship`]), flight numbers,
+//! fuel, quantum travel, you, the contract you track, power, warning lights and
+//! weapons. On foot: you, the air around you and the contract. A bottom line
+//! holds the alerts. Below, with telemetry on or off: where you left your
+//! ships ([`gc_travel::ships`]). Design: `rust/docs/cockpit-one-screen.md`.
 //!
 //! It reads the shared [`TelemetryHub`] and draws; it sends nothing to the
 //! game or to anyone else. Only
 //! your own data is shown (the game sends no one else's), and your player
 //! handle and balance are never read.
 
-use egui::{vec2, Color32, Pos2, RichText, Sense, Stroke, StrokeKind, Ui};
+use egui::{vec2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui};
 use gc_screen::{Action, Cx, Screen};
 use gc_telemetry::{
-    Light, ShipPanel, Snapshot, Status, Vitals, WeaponsPanel, LIGHT_NAMES, POWER_NAMES,
+    ContractInfo, Light, QuantumInfo, ShipPanel, Snapshot, Status, Vitals, WeaponsPanel,
+    LIGHT_NAMES, POWER_NAMES,
 };
 use gc_travel::ships::{self, ShipsHandle, ShipsPanel};
 use gc_ui_kit::{theme, widgets};
 use std::time::Duration;
 
+use crate::cockpit_ship;
 use crate::telemetry_view::TelemetryHub;
 
 /// The tab id.
@@ -78,10 +81,13 @@ impl Screen for CockpitScreen {
         };
         ui.ctx().request_repaint_after(REFRESH);
         let active = self.hub.active_alerts();
+        let now = ships::ms(&ships::now_stamp()).unwrap_or(0);
+        let height = ui.available_height();
         egui::ScrollArea::vertical()
             .id_salt("gc-cockpit")
             .show(ui, |ui| {
-                cockpit(ui, &snap, &active);
+                cockpit(ui, &snap, &active, height, now);
+                ui.add_space(GAP);
                 self.ships(ui);
             });
     }
@@ -123,51 +129,533 @@ fn not_connected(ui: &mut Ui, status: &Status) -> bool {
     r.is_some_and(|r| r.clicked())
 }
 
-fn cockpit(ui: &mut Ui, s: &Snapshot, active: &[gc_telemetry::AlertKind]) {
-    header(ui, s);
-    if !active.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            for k in active {
-                widgets::pill(ui, k.label(), crate::cockpit_alerts::color(k.severity()));
+/// Space between cells.
+const GAP: f32 = 8.0;
+/// The bottom line.
+const STRIP_H: f32 = 38.0;
+/// Power, warning lights and weapons.
+const SYSTEMS_H: f32 = 126.0;
+/// The same in a narrow window, where the lights need more rows.
+const SYSTEMS_NARROW_H: f32 = 200.0;
+/// The main row on foot: less to show, so your ships list moves up.
+const FOOT_H: f32 = 260.0;
+/// The least the main rows get; a shorter window scrolls.
+const MAIN_MIN_H: f32 = 430.0;
+/// Below this width the grid stacks to two columns.
+const WIDE: f32 = 960.0;
+
+/// Where every cell goes. Cells a view does not use are `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Grid {
+    height: f32,
+    /// The ship drawing, or "You" on foot.
+    hero: Option<Rect>,
+    speed: Option<Rect>,
+    altitude: Option<Rect>,
+    g_force: Option<Rect>,
+    heading: Option<Rect>,
+    /// Fuel and quantum, or the air around you on foot.
+    fuel: Option<Rect>,
+    you: Option<Rect>,
+    contract: Option<Rect>,
+    power: Option<Rect>,
+    lights: Option<Rect>,
+    weapons: Option<Rect>,
+    strip: Option<Rect>,
+}
+
+impl Grid {
+    /// The layout for a page `w` wide with `h` to fill, measured from (0, 0).
+    fn new(w: f32, h: f32, in_ship: bool) -> Grid {
+        let mut g = Grid::default();
+        let rect =
+            |x: f32, y: f32, w: f32, h: f32| Some(Rect::from_min_size(Pos2::new(x, y), vec2(w, h)));
+        let wide = w >= WIDE;
+        let systems_h = if wide { SYSTEMS_H } else { SYSTEMS_NARROW_H };
+        let systems = if in_ship { systems_h + GAP } else { 0.0 };
+        // Narrow: the top block, then you and the contract.
+        let top = if in_ship { 440.0 } else { 300.0 };
+        let main = if wide && !in_ship {
+            FOOT_H
+        } else if wide {
+            (h - systems - STRIP_H - GAP).max(MAIN_MIN_H)
+        } else {
+            top + GAP + 172.0
+        };
+        if wide {
+            let left = ((w - 2.0 * GAP) * 0.38).floor();
+            let right = ((w - 2.0 * GAP) * 0.27).floor();
+            let mid = w - left - right - 2.0 * GAP;
+            let (mx, rx) = (left + GAP, left + mid + 2.0 * GAP);
+            g.contract = rect(rx, 0.0, right, main);
+            if in_ship {
+                let you_h = 132.0;
+                g.hero = rect(0.0, 0.0, left, main - you_h - GAP);
+                g.you = rect(0.0, main - you_h, left, you_h);
+                g.dials(mx, 0.0, mid, main);
+            } else {
+                g.hero = rect(0.0, 0.0, left, main);
+                g.fuel = rect(mx, 0.0, mid, main);
+            }
+        } else {
+            let half = ((w - GAP) / 2.0).floor();
+            let (x2, low) = (half + GAP, main - top - GAP);
+            g.hero = rect(0.0, 0.0, half, top);
+            if in_ship {
+                g.dials(x2, 0.0, w - x2, top);
+                g.you = rect(0.0, top + GAP, half, low);
+                g.contract = rect(x2, top + GAP, w - x2, low);
+            } else {
+                g.fuel = rect(x2, 0.0, w - x2, top);
+                g.contract = rect(0.0, top + GAP, w, low);
+            }
+        }
+        let mut y = main + GAP;
+        if in_ship {
+            let third = ((w - 2.0 * GAP) / 3.0).floor();
+            g.power = rect(0.0, y, third, systems_h);
+            g.lights = rect(third + GAP, y, third, systems_h);
+            let x = 2.0 * (third + GAP);
+            g.weapons = rect(x, y, w - x, systems_h);
+            y += systems;
+        }
+        g.strip = rect(0.0, y, w, STRIP_H);
+        g.height = y + STRIP_H;
+        g
+    }
+
+    /// Speed and altitude, G-force and heading, then fuel across both.
+    fn dials(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let cw = ((w - GAP) / 2.0).floor();
+        let ch = ((h - 2.0 * GAP) / 3.0).floor();
+        let at = |cx: f32, row: f32, w: f32| {
+            Some(Rect::from_min_size(
+                Pos2::new(cx, y + row * (ch + GAP)),
+                vec2(w, ch),
+            ))
+        };
+        let x2 = x + cw + GAP;
+        self.speed = at(x, 0.0, cw);
+        self.altitude = at(x2, 0.0, w - cw - GAP);
+        self.g_force = at(x, 1.0, cw);
+        self.heading = at(x2, 1.0, w - cw - GAP);
+        self.fuel = at(x, 2.0, w);
+    }
+
+    #[cfg(test)]
+    fn cells(&self) -> Vec<Rect> {
+        [
+            self.hero,
+            self.speed,
+            self.altitude,
+            self.g_force,
+            self.heading,
+            self.fuel,
+            self.you,
+            self.contract,
+            self.power,
+            self.lights,
+            self.weapons,
+            self.strip,
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+/// The whole cockpit, `height` tall when it fits. `now_ms` is UTC, for the
+/// contract's time limit.
+fn cockpit(
+    ui: &mut Ui,
+    s: &Snapshot,
+    active: &[gc_telemetry::AlertKind],
+    height: f32,
+    now_ms: i64,
+) {
+    let grid = Grid::new(ui.available_width(), height, s.ship.is_some());
+    let (page, _) = ui.allocate_exact_size(vec2(ui.available_width(), grid.height), Sense::hover());
+    let mut put = |r: Option<Rect>, title: &str, add: &mut dyn FnMut(&mut Ui)| {
+        if let Some(r) = r {
+            cell(ui, r.translate(page.min.to_vec2()), title, add);
+        }
+    };
+
+    if let Some(ship) = &s.ship {
+        put(grid.hero, "Ship", &mut |ui| ship_cell(ui, s, ship));
+        put(grid.speed, "Speed", &mut |ui| {
+            readout(
+                ui,
+                "Speed",
+                ship.speed.map(|v| format!("{v:.0}")),
+                "m/s",
+                None,
+            );
+            let danger = if ship.boost_critical { 1.1 } else { 0.1 };
+            bar(ui, "Boost", ship.boost_reserves, 0.3, danger);
+        });
+        put(grid.altitude, "Altitude", &mut |ui| altitude_cell(ui, ship));
+        put(grid.g_force, "G-force", &mut |ui| {
+            let c = ship
+                .g_now
+                .is_some_and(|g| g.abs() >= 7.0)
+                .then_some(theme::warning());
+            readout(ui, "G-force", ship.g_now.map(|g| format!("{g:.1}")), "G", c);
+            if let Some(p) = ship.g_peak {
+                note(ui, &format!("Peak {p:.1} G"));
             }
         });
-        ui.add_space(6.0);
+        put(grid.heading, "Heading", &mut |ui| {
+            let h = ship.heading.map(|h| h.rem_euclid(360.0));
+            readout(ui, "Heading", h.map(|h| format!("{h:03.0}")), "°", None);
+            if let Some(h) = h {
+                compass(ui, h);
+            }
+        });
+        put(grid.fuel, "Fuel and quantum", &mut |ui| {
+            bar(ui, "Hydrogen fuel", ship.hydrogen_fuel, 0.3, 0.15);
+            if ship.quantum_fuel.is_some() {
+                bar(ui, "Quantum fuel", ship.quantum_fuel, 0.3, 0.15);
+            }
+            if let Some(q) = &s.quantum {
+                quantum(ui, q);
+            }
+        });
+        put(grid.you, "You", &mut |ui| match &s.vitals {
+            Some(v) => vitals(ui, v),
+            None => not_reported(ui),
+        });
+        put(grid.power, "Power", &mut |ui| power_cell(ui, ship));
+        put(grid.lights, "Warning lights", &mut |ui| match ship.lights {
+            Some(lights) => {
+                let blink = blink_on(ui);
+                ui.horizontal_wrapped(|ui| {
+                    for (i, (code, name)) in LIGHT_NAMES.iter().enumerate() {
+                        lamp(ui, code, name, lights[i], blink);
+                    }
+                });
+            }
+            None => not_reported(ui),
+        });
+        let title = match s.weapons.as_ref().and_then(|w| w.preset.as_deref()) {
+            Some(p) if !p.is_empty() => format!("Weapons: {p}"),
+            _ => "Weapons".to_string(),
+        };
+        put(grid.weapons, &title, &mut |ui| match &s.weapons {
+            Some(w) => weapons_cell(ui, w),
+            None => not_reported(ui),
+        });
+    } else {
+        put(grid.hero, "You", &mut |ui| {
+            header(ui, s);
+            if s.is_piloting() || s.vehicle.is_some() {
+                note(
+                    ui,
+                    "In a ship, but the game sends no instruments for this seat.",
+                );
+                ui.add_space(6.0);
+            }
+            match &s.vitals {
+                Some(v) => vitals(ui, v),
+                None => not_reported(ui),
+            }
+        });
+        put(grid.fuel, "Around you", &mut |ui| {
+            match &s.vitals {
+                Some(v) => surroundings(ui, v),
+                None => not_reported(ui),
+            }
+            if let Some(q) = &s.quantum {
+                ui.add_space(10.0);
+                widgets::section_label(ui, "Quantum travel");
+                quantum(ui, q);
+            }
+        });
     }
-    match (&s.ship, s.is_piloting() || s.vehicle.is_some()) {
-        (Some(ship), _) => {
-            ship_view(ui, ship);
-            if let Some(w) = &s.weapons {
-                weapons_view(ui, w);
+    put(grid.contract, "Tracked contract", &mut |ui| {
+        contract_cell(ui, s.contract.as_ref(), now_ms)
+    });
+    if let Some(r) = grid.strip {
+        strip(ui, r.translate(page.min.to_vec2()), s, active);
+    }
+}
+
+/// One titled cell in a fixed place. Its contents scroll if they don't fit, so
+/// a long list never pushes another cell.
+fn cell(ui: &mut Ui, rect: Rect, title: &str, add: &mut dyn FnMut(&mut Ui)) {
+    let p = ui.painter();
+    widgets::fx::surface(p, rect, theme::controls(), theme::hairline());
+    widgets::fx::brackets(p, rect);
+    let inner = rect.shrink2(vec2(12.0, 6.0));
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .id_salt(("gc-cockpit-cell", rect.min.x as i32, rect.min.y as i32))
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+        |ui| {
+            ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.spacing_mut().interact_size.y = 18.0;
+            widgets::section_label(ui, title);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| add(ui));
+        },
+    );
+}
+
+/// A big number with its unit. Says "not reported" when the game sends none.
+fn readout(ui: &mut Ui, label: &str, value: Option<String>, unit: &str, color: Option<Color32>) {
+    let Some(value) = value else {
+        not_reported(ui);
+        return;
+    };
+    let c = color.unwrap_or(theme::ink_strong());
+    let size = if ui.available_width() >= 170.0 {
+        42.0
+    } else {
+        32.0
+    };
+    let p = ui.painter();
+    let v = p.layout_no_wrap(value.clone(), FontId::new(size, theme::display()), c);
+    let u = p.layout_no_wrap(
+        unit.to_string(),
+        FontId::new(14.0, theme::mono()),
+        theme::muted(),
+    );
+    let size = vec2(v.size().x + 6.0 + u.size().x, v.size().y);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    let up = vec2(v.size().x + 6.0, v.size().y - u.size().y - 6.0);
+    let p = ui.painter();
+    widgets::fx::glowing_text(p, rect.min, v, c);
+    p.galley(rect.min + up, u, theme::muted());
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{label}: {value} {unit}"))
+    });
+}
+
+fn note(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).small().color(theme::muted()));
+}
+
+fn not_reported(ui: &mut Ui) {
+    ui.label(RichText::new("Not reported").color(theme::dim()));
+}
+
+fn ship_cell(ui: &mut Ui, s: &Snapshot, ship: &ShipPanel) {
+    header(ui, s);
+    let bars = 2.0 * 24.0 + 6.0;
+    let h = (ui.available_height() - bars).max(120.0);
+    cockpit_ship::draw(ui, vec2(ui.available_width(), h), ship);
+    bar(ui, "Hull", ship.health, 0.5, 0.3);
+    bar(ui, "Shields", ship.shield_level, 0.5, 0.2);
+}
+
+fn altitude_cell(ui: &mut Ui, ship: &ShipPanel) {
+    // The ground is what you can hit, so it leads when the game gives it.
+    let (value, what) = match (ship.radar_altitude, ship.altitude) {
+        (Some(a), _) => (Some(a), "above ground"),
+        (None, a) => (a, "above sea level"),
+    };
+    let falling = ship.radar_altitude.is_some_and(|a| a < 150.0)
+        && ship.vertical_speed.is_some_and(|v| v < -25.0);
+    let shown = value.map(distance_m);
+    let (number, unit) = match shown.as_deref().and_then(|t| t.rsplit_once(' ')) {
+        Some((n, u)) => (Some(n.to_string()), u),
+        None => (None, ""),
+    };
+    readout(
+        ui,
+        "Altitude",
+        number,
+        unit,
+        falling.then_some(theme::hostile()),
+    );
+    if value.is_some() {
+        note(ui, what);
+    }
+    if let (Some(_), Some(sea)) = (ship.radar_altitude, ship.altitude) {
+        note(ui, &format!("{} above sea level", distance_m(sea)));
+    }
+    if let Some(v) = ship.vertical_speed {
+        note(ui, &format!("Climb {v:+.0} m/s"));
+    }
+}
+
+/// A strip of compass 90 degrees wide, centred on where you point.
+fn compass(ui: &mut Ui, heading: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let per_deg = rect.width() / 90.0;
+    p.hline(rect.x_range(), rect.top() + 3.0, theme::hairline());
+    let first = ((heading - 50.0) / 15.0).ceil() as i32;
+    for i in first..first + 8 {
+        let deg = i * 15;
+        let x = rect.center().x + (deg as f32 - heading) * per_deg;
+        let name = match deg.rem_euclid(360) {
+            0 => "N".to_string(),
+            90 => "E".to_string(),
+            180 => "S".to_string(),
+            270 => "W".to_string(),
+            d => d.to_string(),
+        };
+        p.vline(
+            x,
+            (rect.top() + 3.0)..=(rect.top() + 8.0),
+            Stroke::new(1.0, theme::line_strong()),
+        );
+        // A name cut in half by the edge reads as another number.
+        if (x - rect.center().x).abs() > rect.width() / 2.0 - 12.0 {
+            continue;
+        }
+        p.text(
+            Pos2::new(x, rect.top() + 10.0),
+            egui::Align2::CENTER_TOP,
+            name,
+            FontId::new(10.0, theme::mono()),
+            theme::muted(),
+        );
+    }
+    p.vline(
+        rect.center().x,
+        rect.top()..=(rect.top() + 9.0),
+        Stroke::new(2.0, theme::accent_ink()),
+    );
+}
+
+fn quantum(ui: &mut Ui, q: &QuantumInfo) {
+    ui.horizontal_wrapped(|ui| {
+        widgets::pill(ui, q.state, theme::accent_ink());
+        if let Some(d) = &q.destination {
+            ui.label(RichText::new(format!("to {d}")).color(theme::ink()));
+        }
+        if let Some(e) = q.eta_seconds {
+            note(ui, &format!("arrives in {}", duration(e)));
+        }
+        if let Some(km) = q.remaining_km {
+            note(ui, &format!("{} left", distance_km(km)));
+        }
+    });
+}
+
+fn power_cell(ui: &mut Ui, ship: &ShipPanel) {
+    let Some(power) = ship.power else {
+        not_reported(ui);
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        for (on, name) in power.iter().zip(POWER_NAMES) {
+            if *on {
+                widgets::pill(ui, name, theme::success());
+            } else {
+                widgets::pill(ui, &format!("{name} off"), theme::faint());
             }
         }
-        (None, true) => {
-            ui.label(
-                RichText::new("In a ship, but the game sends no instruments for this seat.")
-                    .color(theme::dim()),
-            );
-        }
-        (None, false) => {}
+    });
+}
+
+fn contract_cell(ui: &mut Ui, c: Option<&ContractInfo>, now_ms: i64) {
+    let Some(c) = c else {
+        ui.label(
+            RichText::new("None. Track a contract in the game and it shows here.")
+                .color(theme::dim()),
+        );
+        return;
+    };
+    ui.label(
+        RichText::new(&c.title)
+            .size(18.0)
+            .strong()
+            .color(theme::ink_strong()),
+    );
+    ui.add_space(4.0);
+    if let Some(o) = &c.objective {
+        note(ui, "Do now");
+        ui.label(RichText::new(o).color(theme::ink()));
+        ui.add_space(4.0);
     }
-    if let Some(q) = &s.quantum {
-        widgets::panel(ui, "Quantum travel", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                widgets::stat_tile(ui, q.state, "state", Some(theme::accent_ink()));
-                if let Some(d) = &q.destination {
-                    widgets::stat_tile(ui, d, "to", None);
+    if c.objectives_total > 0 {
+        let (done, total) = (c.objectives_completed, c.objectives_total);
+        note(ui, &format!("{done} of {total} steps done"));
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width().min(260.0), 8.0), Sense::hover());
+        widgets::fx::meter(
+            ui.painter(),
+            rect,
+            done as f32 / total as f32,
+            theme::success(),
+        );
+        ui.add_space(4.0);
+    }
+    if let Some(end) = c.ends_at_ms {
+        let left = (end - now_ms) as f32 / 1000.0;
+        let (text, col) = if left <= 0.0 {
+            ("Time is up".to_string(), theme::hostile())
+        } else if left < 300.0 {
+            (format!("{} left", duration(left)), theme::warning())
+        } else {
+            (format!("{} left", duration(left)), theme::muted())
+        };
+        ui.label(RichText::new(text).color(col));
+    }
+}
+
+/// What an alert asks of you, in a few words. Advice to read, never an action.
+fn advice(k: gc_telemetry::AlertKind) -> &'static str {
+    use gc_telemetry::AlertKind as A;
+    match k {
+        A::IncomingMissile => "Incoming missile: use countermeasures",
+        A::TakingHits => "Taking hits",
+        A::ShieldFaceDown => "Shield face down: turn it away",
+        A::HullCritical => "Hull critical: get out",
+        A::PullUp => "Pull up",
+        A::LowHydrogen => "Low hydrogen: refuel",
+        A::LowQuantumFuel => "Low quantum fuel: refuel",
+        A::LowOxygen => "Low oxygen: find air",
+        A::LowHealth => "Low health: heal",
+        A::CrimeStat => "CrimeStat went up",
+        A::LeftArmistice => "You left the armistice zone",
+    }
+}
+
+/// The bottom line: alerts on the left, the server on the right.
+fn strip(ui: &mut Ui, rect: Rect, s: &Snapshot, active: &[gc_telemetry::AlertKind]) {
+    let worst = active
+        .iter()
+        .max_by_key(|k| k.severity())
+        .map(|k| crate::cockpit_alerts::color(k.severity()));
+    let edge = worst.map_or(theme::hairline(), |c| Stroke::new(1.0, c));
+    widgets::fx::surface(ui.painter(), rect, theme::controls(), edge);
+    let mut net = Vec::new();
+    if let Some(f) = s.server_fps {
+        net.push(format!("Server {f:.0} fps"));
+    }
+    if let Some(p) = s.ping_ms {
+        net.push(format!("Ping {p:.0} ms"));
+    }
+    if let Some(f) = s.client_fps {
+        net.push(format!("Game {f:.0} fps"));
+    }
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .id_salt("gc-cockpit-strip")
+            .max_rect(rect.shrink2(vec2(12.0, 4.0)))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        |ui| {
+            ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+            if !net.is_empty() {
+                note(ui, &net.join("  ·  "));
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if active.is_empty() {
+                    ui.label(RichText::new("No alerts").color(theme::muted()));
                 }
-                if let Some(e) = q.eta_seconds {
-                    widgets::stat_tile(ui, &duration(e), "arrives in", None);
-                }
-                if let Some(km) = q.remaining_km {
-                    widgets::stat_tile(ui, &distance_km(km), "left", None);
+                for k in active {
+                    widgets::pill(ui, advice(*k), crate::cockpit_alerts::color(k.severity()));
                 }
             });
-        });
-        ui.add_space(6.0);
-    }
-    if let Some(v) = &s.vitals {
-        vitals_view(ui, v, s.ship.is_none());
-    }
+        },
+    );
 }
 
 fn header(ui: &mut Ui, s: &Snapshot) {
@@ -238,212 +726,157 @@ fn header(ui: &mut Ui, s: &Snapshot) {
     ui.add_space(8.0);
 }
 
-fn ship_view(ui: &mut Ui, ship: &ShipPanel) {
-    ui.horizontal_top(|ui| {
-        widgets::panel(ui, "Shields", |ui| {
-            shield_drawing(ui, &ship.shield_faces, ship.shield_level);
-        });
-        widgets::panel(ui, "Ship", |ui| {
-            ui.set_min_width(260.0);
-            bar(ui, "Hull", ship.health, 0.5, 0.3);
-            bar(ui, "Shields", ship.shield_level, 0.5, 0.2);
-            bar(ui, "Hydrogen fuel", ship.hydrogen_fuel, 0.3, 0.15);
-            if ship.quantum_fuel.is_some() {
-                bar(ui, "Quantum fuel", ship.quantum_fuel, 0.3, 0.15);
-            }
-            if ship.boost_reserves.is_some() {
-                let danger = if ship.boost_critical { 1.1 } else { 0.1 };
-                bar(ui, "Boost", ship.boost_reserves, 0.3, danger);
+fn weapons_cell(ui: &mut Ui, w: &WeaponsPanel) {
+    if w.decoys.is_some() || w.noise.is_some() {
+        ui.horizontal(|ui| {
+            for (n, name) in [(w.decoys, "Decoys"), (w.noise, "Noise")] {
+                if let Some(n) = n {
+                    let c = if n == 0 {
+                        theme::warning()
+                    } else {
+                        theme::ink_strong()
+                    };
+                    ui.label(RichText::new(name).color(theme::muted()));
+                    ui.label(RichText::new(n.to_string()).size(18.0).strong().color(c));
+                    ui.add_space(10.0);
+                }
             }
         });
-    });
-    ui.add_space(6.0);
+    }
+    for weapon in &w.weapons {
+        ui.horizontal(|ui| {
+            let (word, c) = match (weapon.powered, weapon.ready) {
+                (false, _) => ("off", theme::faint()),
+                (true, true) => ("ready", theme::success()),
+                (true, false) => ("not ready", theme::warning()),
+            };
+            widgets::pill(ui, word, c);
+            let name = RichText::new(&weapon.name);
+            ui.label(if weapon.in_preset {
+                name.strong()
+            } else {
+                name.color(theme::muted())
+            });
+            if !weapon.in_preset {
+                note(ui, "not in this preset");
+            }
+        });
+    }
+    if w.weapons.is_empty() {
+        ui.label(RichText::new("No weapons reported for this seat.").color(theme::dim()));
+    }
+}
+
+/// Your body: four bars, in two columns where there is room.
+fn vitals(ui: &mut Ui, v: &Vitals) {
+    let bars = [
+        ("Health", v.health, 0.5, 0.3),
+        ("Oxygen", v.oxygen, 0.4, 0.25),
+        ("Hunger", v.hunger, 0.3, 0.1),
+        ("Thirst", v.thirst, 0.3, 0.1),
+    ];
+    if ui.available_width() >= 400.0 {
+        ui.spacing_mut().item_spacing.x = 24.0;
+        ui.columns(2, |cols| {
+            for (i, (name, value, warn, danger)) in bars.into_iter().enumerate() {
+                bar(&mut cols[i / 2], name, value, warn, danger);
+            }
+        });
+    } else {
+        for (name, value, warn, danger) in bars {
+            bar(ui, name, value, warn, danger);
+        }
+    }
+    let mut line = Vec::new();
+    if v.heart_rate > 0.0 {
+        line.push(format!("Heart {:.0} bpm", v.heart_rate));
+    }
+    if let Some(t) = v.body_temp_c {
+        line.push(format!("Body {t:.1} °C"));
+    }
+    if !line.is_empty() {
+        note(ui, &line.join("  ·  "));
+    }
+}
+
+fn surroundings(ui: &mut Ui, v: &Vitals) {
     ui.horizontal_wrapped(|ui| {
-        if let Some(v) = ship.speed {
-            widgets::stat_tile(ui, &format!("{v:.0} m/s"), "speed", None);
+        match v.breathable {
+            Some(true) => {
+                widgets::stat_tile(ui, "yes", "breathable air", Some(theme::success()));
+            }
+            Some(false) => {
+                widgets::stat_tile(ui, "no", "breathable air", Some(theme::warning()));
+            }
+            None => {}
         }
-        if let Some(g) = ship.g_now {
-            let peak = ship
-                .g_peak
-                .map(|p| format!(" (peak {p:.1})"))
-                .unwrap_or_default();
-            let c = (g.abs() >= 7.0).then_some(theme::warning());
-            widgets::stat_tile(ui, &format!("{g:.1} G{peak}"), "g-force", c);
+        if let Some(t) = v.outside_temp_c {
+            widgets::stat_tile(ui, &format!("{t:.0} °C"), "outside", None);
         }
-        if let Some(a) = ship.radar_altitude {
-            let c = (a < 150.0 && ship.vertical_speed.is_some_and(|v| v < -25.0))
-                .then_some(theme::hostile());
-            widgets::stat_tile(ui, &distance_m(a), "above ground", c);
+        widgets::stat_tile(ui, &format!("{:.2} G", v.gravity), "gravity", None);
+        if let Some(r) = v.radiation.filter(|r| *r > 0.0) {
+            widgets::stat_tile(ui, &format!("{r:.1}"), "radiation", Some(theme::warning()));
         }
-        if let Some(a) = ship.altitude {
-            widgets::stat_tile(ui, &distance_m(a), "above sea level", None);
-        }
-        if let Some(v) = ship.vertical_speed {
-            widgets::stat_tile(ui, &format!("{v:+.0} m/s"), "climb", None);
-        }
-        if let Some(h) = ship.heading {
-            widgets::stat_tile(
-                ui,
-                &format!("{:03.0}°", h.rem_euclid(360.0)),
-                "heading",
-                None,
-            );
-        }
-    });
-    if let Some(lights) = ship.lights {
-        ui.add_space(6.0);
-        widgets::panel(ui, "Warning lights", |ui| {
-            let blink = blink_on(ui);
-            ui.horizontal_wrapped(|ui| {
-                for (i, (code, name)) in LIGHT_NAMES.iter().enumerate() {
-                    lamp(ui, code, name, lights[i], blink);
-                }
-            });
-        });
-    }
-    if let Some(power) = ship.power {
-        ui.add_space(6.0);
-        widgets::panel(ui, "Power", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (on, name) in power.iter().zip(POWER_NAMES) {
-                    let c = if *on {
-                        theme::success()
-                    } else {
-                        theme::faint()
-                    };
-                    let text = if *on {
-                        name.to_string()
-                    } else {
-                        format!("{name} off")
-                    };
-                    widgets::pill(ui, &text, c);
-                }
-            });
-        });
-    }
-    ui.add_space(6.0);
-}
-
-fn weapons_view(ui: &mut Ui, w: &WeaponsPanel) {
-    let title = match &w.preset {
-        Some(p) if !p.is_empty() => format!("Weapons: {p}"),
-        _ => "Weapons".to_string(),
-    };
-    widgets::panel(ui, &title, |ui| {
-        if w.decoys.is_some() || w.noise.is_some() {
-            ui.horizontal(|ui| {
-                if let Some(d) = w.decoys {
-                    let c = (d == 0).then_some(theme::warning());
-                    widgets::stat_tile(ui, &d.to_string(), "decoys", c);
-                }
-                if let Some(n) = w.noise {
-                    let c = (n == 0).then_some(theme::warning());
-                    widgets::stat_tile(ui, &n.to_string(), "noise", c);
-                }
-            });
-        }
-        for weapon in &w.weapons {
-            ui.horizontal(|ui| {
-                let (word, c) = match (weapon.powered, weapon.ready) {
-                    (false, _) => ("off", theme::faint()),
-                    (true, true) => ("ready", theme::success()),
-                    (true, false) => ("not ready", theme::warning()),
-                };
-                widgets::pill(ui, word, c);
-                let name = RichText::new(&weapon.name);
-                ui.label(if weapon.in_preset {
-                    name.strong()
-                } else {
-                    name.color(theme::muted())
-                });
-                if !weapon.in_preset {
-                    ui.label(
-                        RichText::new("not in this preset")
-                            .small()
-                            .color(theme::dim()),
-                    );
-                }
-            });
-        }
-        if w.weapons.is_empty() {
-            ui.label(RichText::new("No weapons reported for this seat.").color(theme::dim()));
-        }
-    });
-    ui.add_space(6.0);
-}
-
-fn vitals_view(ui: &mut Ui, v: &Vitals, on_foot: bool) {
-    widgets::panel(ui, "You", |ui| {
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_min_width(260.0);
-                bar(ui, "Health", v.health, 0.5, 0.3);
-                bar(ui, "Oxygen", v.oxygen, 0.4, 0.25);
-                if on_foot {
-                    bar(ui, "Hunger", v.hunger, 0.3, 0.1);
-                    bar(ui, "Thirst", v.thirst, 0.3, 0.1);
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                if v.heart_rate > 0.0 {
-                    widgets::stat_tile(ui, &format!("{:.0} bpm", v.heart_rate), "heart rate", None);
-                }
-                if let Some(t) = v.body_temp_c {
-                    widgets::stat_tile(ui, &format!("{t:.1} °C"), "body", None);
-                }
-                if let Some(t) = v.outside_temp_c {
-                    widgets::stat_tile(ui, &format!("{t:.0} °C"), "outside", None);
-                }
-                match v.breathable {
-                    Some(true) => {
-                        widgets::stat_tile(ui, "yes", "breathable air", Some(theme::success()));
-                    }
-                    Some(false) => {
-                        widgets::stat_tile(ui, "no", "breathable air", Some(theme::warning()));
-                    }
-                    None => {}
-                }
-                if let Some(r) = v.radiation.filter(|r| *r > 0.0) {
-                    widgets::stat_tile(ui, &format!("{r:.1}"), "radiation", Some(theme::warning()));
-                }
-                if on_foot {
-                    widgets::stat_tile(ui, &format!("{:.2} G", v.gravity), "gravity", None);
-                }
-            });
-        });
     });
 }
 
-/// A labelled bar for a 0-to-1 value, amber below `warn` and red below
-/// `danger`. A missing value shows as "not reported".
+/// A labelled bar for a 0-to-1 value that fills the width it is given, amber
+/// below `warn` and red below `danger`. A missing value shows as "not
+/// reported".
 fn bar(ui: &mut Ui, label: &str, value: Option<f32>, warn: f32, danger: f32) {
-    ui.horizontal(|ui| {
-        ui.add_sized(
-            vec2(110.0, 18.0),
-            egui::Label::new(RichText::new(label).color(theme::muted())),
+    let w = ui.available_width();
+    let label_w = (w * 0.36).clamp(56.0, 104.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
+    let p = ui.painter();
+    let mid = rect.center().y;
+    p.text(
+        Pos2::new(rect.left(), mid),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.0),
+        theme::muted(),
+    );
+    let Some(v) = value else {
+        p.text(
+            Pos2::new(rect.left() + label_w, mid),
+            egui::Align2::LEFT_CENTER,
+            "not reported",
+            FontId::proportional(11.0),
+            theme::dim(),
         );
-        let Some(v) = value else {
-            ui.label(RichText::new("not reported").small().color(theme::dim()));
-            return;
-        };
-        let v = v.clamp(0.0, 1.0);
-        let c = level_color(v, warn, danger);
-        let (rect, resp) = ui.allocate_exact_size(vec2(150.0, 10.0), Sense::hover());
-        // One bar, or segments in profiles that draw segmented gauges.
-        widgets::fx::meter(ui.painter(), rect, v, c);
-        let pct = format!("{:.0} %", v * 100.0);
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::Role::ProgressIndicator,
-                true,
-                format!("{label} {pct}"),
-            )
+            egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{label} not reported"))
         });
-        ui.label(RichText::new(pct).monospace().color(c));
+        return;
+    };
+    let v = v.clamp(0.0, 1.0);
+    let c = level_color(v, warn, danger);
+    let pct = format!("{:.0} %", v * 100.0);
+    p.text(
+        Pos2::new(rect.right(), mid),
+        egui::Align2::RIGHT_CENTER,
+        &pct,
+        FontId::new(13.0, theme::mono_bold()),
+        c,
+    );
+    let gauge = Rect::from_min_max(
+        Pos2::new(rect.left() + label_w, mid - 5.0),
+        Pos2::new(rect.right() - 50.0, mid + 5.0),
+    );
+    // One bar, or segments in profiles that draw segmented gauges.
+    if gauge.width() > 20.0 {
+        widgets::fx::meter(p, gauge, v, c);
+    }
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::ProgressIndicator,
+            true,
+            format!("{label} {pct}"),
+        )
     });
 }
 
-fn level_color(v: f32, warn: f32, danger: f32) -> Color32 {
+pub(crate) fn level_color(v: f32, warn: f32, danger: f32) -> Color32 {
     if v < danger {
         theme::hostile()
     } else if v < warn {
@@ -451,87 +884,6 @@ fn level_color(v: f32, warn: f32, danger: f32) -> Color32 {
     } else {
         theme::success()
     }
-}
-
-/// Arcs around a dot: one ring for a bubble shield, halves for two faces,
-/// quarters (front at the top) for four. Each arc is coloured by its level.
-fn shield_drawing(ui: &mut Ui, faces: &[f32], level: Option<f32>) {
-    let size = 150.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-    let p = ui.painter();
-    let c = rect.center();
-    let r = size * 0.38;
-    p.circle_filled(c, 7.0, theme::line_strong());
-    let faces: Vec<f32> = if faces.is_empty() {
-        level.into_iter().collect()
-    } else {
-        faces.to_vec()
-    };
-    if faces.is_empty() {
-        p.circle_stroke(c, r, Stroke::new(1.0, theme::line()));
-        p.text(
-            c + vec2(0.0, r + 14.0),
-            egui::Align2::CENTER_CENTER,
-            "no shields reported",
-            egui::FontId::proportional(11.0),
-            theme::dim(),
-        );
-        return;
-    }
-    // Angles in degrees, 0 = up, clockwise; gaps of 8 degrees between faces.
-    let spans: Vec<(f32, f32)> = match faces.len() {
-        1 => vec![(0.0, 360.0)],
-        2 => vec![(-86.0, 86.0), (94.0, 266.0)],
-        _ => vec![(-41.0, 41.0), (139.0, 221.0), (229.0, 311.0), (49.0, 131.0)],
-    };
-    let mut info = Vec::new();
-    for (i, v) in faces.iter().enumerate().take(spans.len()) {
-        let (a0, a1) = spans[i];
-        let v = v.clamp(0.0, 1.0);
-        let col = level_color(v, 0.5, 0.1);
-        let pts = arc(c, r, a0, a1);
-        p.add(egui::Shape::line(
-            pts.clone(),
-            Stroke::new(3.0, theme::line()),
-        ));
-        // Thicker the fuller the face.
-        p.add(egui::Shape::line(
-            pts,
-            Stroke::new(3.0 + 6.0 * v, col.gamma_multiply(0.35 + 0.65 * v)),
-        ));
-        let name = ShipPanel::face_name(faces.len(), i);
-        let mid = (a0 + a1) / 2.0;
-        let lp = polar(c, r + 18.0, mid);
-        if faces.len() > 1 {
-            p.text(
-                lp,
-                egui::Align2::CENTER_CENTER,
-                format!("{:.0}", v * 100.0),
-                egui::FontId::monospace(11.0),
-                col,
-            );
-        }
-        info.push(format!("{name} {:.0} %", v * 100.0));
-    }
-    resp.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Image,
-            true,
-            format!("Shields: {}", info.join(", ")),
-        )
-    });
-}
-
-fn polar(c: Pos2, r: f32, deg: f32) -> Pos2 {
-    let t = (deg - 90.0).to_radians();
-    c + vec2(r * t.cos(), r * t.sin())
-}
-
-fn arc(c: Pos2, r: f32, a0: f32, a1: f32) -> Vec<Pos2> {
-    let steps = ((a1 - a0).abs() / 4.0).ceil().max(2.0) as usize;
-    (0..=steps)
-        .map(|i| polar(c, r, a0 + (a1 - a0) * i as f32 / steps as f32))
-        .collect()
 }
 
 /// Flashing lights blink about twice a second; asks for the frames to do it.
@@ -637,13 +989,59 @@ mod tests {
     }
 
     #[test]
-    fn arcs_start_at_the_top_and_turn_clockwise() {
-        let c = Pos2::new(0.0, 0.0);
-        let top = polar(c, 10.0, 0.0);
-        let right = polar(c, 10.0, 90.0);
-        assert!(top.x.abs() < 1e-4 && (top.y + 10.0).abs() < 1e-4);
-        assert!((right.x - 10.0).abs() < 1e-4 && right.y.abs() < 1e-4);
-        assert_eq!(arc(c, 10.0, 0.0, 90.0).len(), 24);
+    fn no_cell_overlaps_another_or_leaves_the_page() {
+        for w in [700.0, 959.0, 960.0, 1240.0, 2560.0] {
+            for h in [300.0, 700.0, 1300.0] {
+                for in_ship in [true, false] {
+                    let g = Grid::new(w, h, in_ship);
+                    let page = Rect::from_min_size(Pos2::ZERO, vec2(w, g.height)).expand(0.01);
+                    let cells = g.cells();
+                    for (i, a) in cells.iter().enumerate() {
+                        assert!(page.contains_rect(*a), "{w}x{h} {a:?}");
+                        assert!(a.width() > 80.0 && a.height() >= STRIP_H, "{w}x{h} {a:?}");
+                        for b in &cells[i + 1..] {
+                            assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{a:?} {b:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_warning_light_shows_without_scrolling() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for w in [700.0, 1240.0] {
+            let s = ship_snapshot();
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(vec2(w, 1000.0))
+                .build_ui(move |ui| {
+                    theme::apply(ui.ctx());
+                    cockpit(ui, &s, &[], 700.0, 0);
+                });
+            h.run_steps(3);
+            let strip = h.get_by_label("No alerts").rect().top();
+            for (_, name) in LIGHT_NAMES {
+                let lamp = h
+                    .get_all_by_role(egui::Role::Image)
+                    .find(|n| {
+                        n.accesskit_node()
+                            .label()
+                            .is_some_and(|l| l.starts_with(&format!("{name}:")))
+                    })
+                    .unwrap_or_else(|| panic!("{name} at {w}"))
+                    .rect();
+                assert!(lamp.bottom() < strip - 15.0, "{name} at {w}: {lamp:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_normal_window_needs_no_scrolling() {
+        // The window opens at 1280 x 820; the tabs and top bar take about 90.
+        for in_ship in [true, false] {
+            assert!(Grid::new(1240.0, 700.0, in_ship).height <= 700.0);
+        }
     }
 
     fn ship_snapshot() -> Snapshot {
@@ -680,6 +1078,13 @@ mod tests {
                 decoys: Some(8),
                 noise: Some(0),
             }),
+            contract: Some(ContractInfo {
+                title: "Test contract".into(),
+                objective: Some("Test objective".into()),
+                objectives_completed: 1,
+                objectives_total: 3,
+                ends_at_ms: Some(125_000),
+            }),
             ..Default::default()
         }
     }
@@ -692,7 +1097,13 @@ mod tests {
             .with_size(vec2(1000.0, 900.0))
             .build_ui(move |ui| {
                 theme::apply(ui.ctx());
-                cockpit(ui, &s, &[gc_telemetry::AlertKind::IncomingMissile]);
+                cockpit(
+                    ui,
+                    &s,
+                    &[gc_telemetry::AlertKind::IncomingMissile],
+                    860.0,
+                    0,
+                );
             });
         h.run_steps(2);
         h.get_by_label("Test Ship");
@@ -700,6 +1111,12 @@ mod tests {
         h.get_by_label("Shields: Front 90 %, Back 5 %, Left 50 %, Right 50 %");
         h.get_by_label("Incoming missile: warning, flashing");
         h.get_by_label("Test Repeater");
+        h.get_by_label("Speed: 180 m/s");
+        h.get_by_label("Incoming missile: use countermeasures");
+        h.get_by_label("Boost not reported");
+        h.get_by_label("Test contract");
+        h.get_by_label("1 of 3 steps done");
+        h.get_by_label("2m 05s left");
         h.get_by_label_contains("Stanton");
     }
 
@@ -724,7 +1141,7 @@ mod tests {
             .with_size(vec2(1000.0, 700.0))
             .build_ui(move |ui| {
                 theme::apply(ui.ctx());
-                cockpit(ui, &s, &[]);
+                cockpit(ui, &s, &[], 660.0, 0);
             });
         h.run_steps(2);
         h.get_by_label("On foot");
@@ -742,5 +1159,105 @@ mod tests {
         h.run();
         h.get_by_label("Open Game telemetry settings");
         h.get_by_label("Cockpit is off");
+    }
+
+    /// Pictures of the tab in every look, for a person to check. Run with
+    /// `cargo test -p gc-app --features pictures --lib -- --ignored cockpit_pictures`.
+    #[cfg(feature = "pictures")]
+    #[test]
+    #[ignore = "writes pictures for a person to look at"]
+    fn cockpit_pictures() {
+        use gc_ui_kit::theme::{Look, Profile, BRIDGE_ACCENTS};
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/cockpit-pictures");
+        std::fs::create_dir_all(&dir).unwrap();
+        let vitals = Vitals {
+            health: Some(1.0),
+            oxygen: Some(0.92),
+            hunger: Some(0.6),
+            thirst: Some(0.28),
+            body_temp_c: Some(36.9),
+            heart_rate: 74.0,
+            gravity: 1.0,
+            outside_temp_c: Some(18.0),
+            breathable: Some(true),
+            ..Default::default()
+        };
+        let mut calm = ship_snapshot();
+        calm.vitals = Some(vitals.clone());
+        calm.server_fps = Some(29.0);
+        calm.ping_ms = Some(85.0);
+        calm.quantum = Some(QuantumInfo {
+            state: "Travelling",
+            destination: Some("Test Station".into()),
+            eta_seconds: Some(75.0),
+            remaining_km: Some(42_000.0),
+        });
+        if let Some(p) = calm.ship.as_mut() {
+            p.kind = Some("Spaceship");
+            p.shield_faces = vec![1.0, 0.9, 1.0, 0.45];
+            p.shield_level = Some(0.84);
+            p.health = Some(1.0);
+            p.hydrogen_fuel = Some(0.78);
+            p.quantum_fuel = Some(0.55);
+            p.boost_reserves = Some(0.9);
+            p.g_now = Some(1.6);
+            p.g_peak = Some(4.2);
+            p.radar_altitude = Some(1200.0);
+            p.altitude = Some(1850.0);
+            p.vertical_speed = Some(12.0);
+            p.heading = Some(89.0);
+            p.lights = Some([Light::Nominal; 10]);
+        }
+        let mut hurt = calm.clone();
+        if let Some(p) = hurt.ship.as_mut() {
+            p.health = Some(0.24);
+            p.shield_faces = vec![0.3, 0.05, 0.6, 0.0];
+            p.shield_level = Some(0.24);
+            p.kind = Some("Ground");
+        }
+        let foot = Snapshot {
+            vitals: Some(vitals),
+            ..Default::default()
+        };
+        use gc_telemetry::AlertKind as A;
+        let shots = [
+            ("ship", calm.clone(), vec![], vec2(1256.0, 716.0)),
+            (
+                "hurt",
+                hurt,
+                vec![A::HullCritical, A::ShieldFaceDown],
+                vec2(1256.0, 716.0),
+            ),
+            ("foot", foot, vec![], vec2(1256.0, 716.0)),
+            ("narrow", calm, vec![], vec2(700.0, 840.0)),
+        ];
+        for profile in Profile::ALL {
+            for (name, s, active, size) in shots.clone() {
+                if profile != Profile::Hologram && name != "ship" {
+                    continue;
+                }
+                theme::set_look(Look::new(profile, BRIDGE_ACCENTS[0].1));
+                let mut themed = false;
+                let mut h = egui_kittest::Harness::builder()
+                    .with_size(size)
+                    .renderer(gc_ui_kit::soft_render::SoftRenderer::new())
+                    .build_ui(move |ui| {
+                        if !themed {
+                            theme::apply(ui.ctx());
+                            themed = true;
+                            return;
+                        }
+                        let rect = ui.max_rect();
+                        widgets::fx::backdrop(ui.painter(), rect, 3.0);
+                        let height = ui.available_height();
+                        cockpit(ui, &s, &active, height, 0);
+                    });
+                h.run_steps(3);
+                let file = dir.join(format!("{name}-{}.png", profile.id()));
+                h.render().unwrap().save(file).unwrap();
+            }
+        }
+        theme::set_look(Look::default());
     }
 }

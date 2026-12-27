@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "gc-app"
 path = "src/main.rs"
 
+[features]
+# Test-only: draws pictures of the Cockpit on the CPU (see `cockpit.rs`).
+pictures = ["gc-ui-kit/soft-render"]
+
 [dependencies]
 gc-model.workspace = true
 gc-core = { path = "../gc-core" }
