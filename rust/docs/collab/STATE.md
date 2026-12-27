@@ -10,7 +10,7 @@ GitHub times read 2026-12-27 because they are in UTC).
 
 | What | Value | Basis |
 |---|---|---|
-| Tip of `rust-rebuild` | `5bf7b83` (documents only) | Verified |
+| Tip of `rust-rebuild` | `aec1d59` (documents only). The 2026-12-26 state check was on `5bf7b83`; `aec1d59` added the shared notes | Verified 2026-12-26, by `git log -1` on the clone |
 | Last commit that changed code | `4a6fa19` (2026-12-24) | Verified |
 | Newest build tested by hand | `5b4fa7f`: same code as `4a6fa19` and `5bf7b83` | Verified |
 | Build in the Windows test app | `5b4fa7f` | Verified today: the exe's SHA-256 hash equals the downloaded GitHub build |
@@ -244,3 +244,14 @@ reach our app. Settle this before any sync; see `OPEN.md`.
 gh release view rust-v0.1.0-pre.20261219 -R Neorion/star-citizen-live
 git rev-list --count 0dda6a1..5b4fa7f
 ```
+
+## Original ship model specs
+
+| Item | Value | Basis |
+|---|---|---|
+| Specs | `rust/docs/models/`: rules, standard, agent prompt, roster, 182 ship sheets | Verified: files written 2026-12-26 |
+| Models drawn | None | Verified: no `.glb` or schematic output in the spec pack |
+| App viewer | The Load plan still draws grids with its own painter. It does not load a model file | Verified by reading `gc-cargo` |
+| Wiki list used for facts | 311 vehicle records, version `4.10.3-LIVE.13165946`. 5.0 is not in that list | Verified: API pages read 2026-12-26 |
+| Kept for specs | 297 after leaving out 9 power suits, 4 showroom copies, and the in-concept Javelin. Plus 5 ships named in the app as new in 5.0 | Verified from the saved list and `gc-cargo` |
+| Sheets | 182, after grouping paint and collector copies that share a size | Inferred grouping rule, counted from the sheets |

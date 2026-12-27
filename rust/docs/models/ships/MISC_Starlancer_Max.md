@@ -1,0 +1,57 @@
+# MISC Starlancer MAX
+
+Sheet id: `MISC_Starlancer_Max`.
+
+## Facts
+
+- Class names on this sheet: `MISC_Starlancer_Max`, `MISC_Starlancer_Max_Collector_Indust`.
+- These class names share one published size and one base name. Draw one hull. **Inferred** grouping from the wiki list.
+- Maker: Musashi Industrial and Starflight Concern.
+- Kind: ship. Role: transport.
+- Length 90 m, beam 60 m, height 20 m. **Verified** as the wiki list's published size on 2026-12-26, game version 4.10.3. Not measured in game by us.
+- Source of the facts: api.star-citizen.wiki, read 2026-12-26. Credit that list. No image copied.
+
+## Cargo schematic
+
+### `MISC_Starlancer_Max`
+
+Hold: 224 SCU. Placement: `sizes-only`. Where each grid sits is unknown. Ramp: `unknown`.
+
+Grid sizes from the wiki list, turned into cells the same way the cargo code does (metres divided by 1.25, rounded). **Verified** as that list on 2026-12-26. Not checked in game.
+
+| Grid | Across | Along | Up | SCU | Largest box | External |
+|---|---|---|---|---|---|---|
+| 1 | 2 | 8 | 3 | 48 | 16 | no |
+| 2 | 2 | 8 | 3 | 48 | 16 | no |
+| 3 | 2 | 16 | 2 | 64 | 16 | no |
+| 4 | 2 | 16 | 2 | 64 | 16 | no |
+
+Leave `x`, `y`, and `z` unset. Do not place these grids side by side in the model file. The app may show them side by side on screen; that screen layout is a guess, and the model spec does not copy it.
+
+### `MISC_Starlancer_Max_Collector_Indust`
+
+Hold: 224 SCU. Placement: `sizes-only`. Where each grid sits is unknown. Ramp: `unknown`.
+
+Grid sizes from the wiki list, turned into cells the same way the cargo code does (metres divided by 1.25, rounded). **Verified** as that list on 2026-12-26. Not checked in game.
+
+| Grid | Across | Along | Up | SCU | Largest box | External |
+|---|---|---|---|---|---|---|
+| 1 | 2 | 8 | 3 | 48 | 16 | no |
+| 2 | 2 | 8 | 3 | 48 | 16 | no |
+| 3 | 2 | 16 | 2 | 64 | 16 | no |
+| 4 | 2 | 16 | 2 | 64 | 16 | no |
+
+Leave `x`, `y`, and `z` unset. Do not place these grids side by side in the model file. The app may show them side by side on screen; that screen layout is a guess, and the model spec does not copy it.
+
+## Original hull
+
+Draw one original house-style hull for this sheet. Fit length 90 m, beam 60 m, height 20 m.
+The ship has a hold. Add the named parts `cargo_opening` and `hold`. If placement is `sizes-only`, the hold volume may fill the published size only as a plain block, and the grids stay unplaced in the schematic file.
+
+House family: this ship has a hold, so use the Transporter family in `STANDARD.md`, even when the list role says `transport`.
+
+## Labels
+
+- Name, class name, role, size, hold, and grid sizes: read from the wiki list on 2026-12-26. Treat the list values as **verified** for that list, and as **not checked in game** by us.
+- Hull shape: not drawn yet. When drawn, it is original house-style work.
+- Not checked in game.

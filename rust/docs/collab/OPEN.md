@@ -8,7 +8,8 @@ not approval. Facts behind them are in [`STATE.md`](STATE.md).
 | Job | Owner | State |
 |---|---|---|
 | Code review of the Rust app at `5b4fa7f` | **Grok Build** (chosen by Neo) | Brief delivered 2026-12-26. No findings on GitHub yet: no review branch and no findings file on `rust-rebuild` (verified). Whether it has started is not known |
-| These shared notes | Claude Code | Finished when branch `docs/agent-collab-2026-12-26` is pushed |
+| These shared notes | Claude Code | Done. On `rust-rebuild` at `aec1d59` |
+| Original ship model specs | Grok Build | Done 2026-12-26 on branch `cursor/original-ship-model-specs-afdd`. Specs only, in `rust/docs/models/`. No models drawn |
 
 Nobody is changing app code, as far as GitHub shows. The open pull requests
 #20 and #21 are for the older Node app and wait on Neo.
@@ -65,18 +66,28 @@ before switching on updates. Every release or tag needs Neo's explicit yes.
 
 ### 4. Ship models and the artwork licence
 
-Neo finds the ship visuals too basic. Nothing is built. The telemetry licence
-grants no game artwork, and other uses need written permission (verified in
-our copy). The Fan Kit agreement is behind a sign-in and has not been read.
+Neo finds the ship visuals too basic. On 2026-12-26 he chose original
+models for the full fleet: a cargo schematic first, then an original hull.
+The specs for that work are in [`../models/`](../models/README.md). No model
+has been drawn. The app still draws cargo grids itself.
+
+The telemetry licence grants no game artwork, and other uses need written
+permission (verified in our copy). The Fan Kit agreement is behind a sign-in
+and has not been read. Spooner Systems models were taken from game files and
+may not be copied into this app.
+
+Still waiting on Neo, before any model is shown in a public build:
 
 | Option | What it means |
 |---|---|
 | A. Read the Fan Kit agreement | Free. Neo must sign in. It may settle the question |
 | B. Ask the game maker for written permission | The clearest answer, but slow |
-| C. Load their models without permission | Best look, real risk to the telemetry licence |
-| D. Draw our own ships | No licence risk, more work, less detail |
+| C. Load game models without permission | Best look, real risk to the telemetry licence |
+| D. Draw the original models from the new specs | The path Neo chose for the specs. A public build still needs his yes |
 
-**Recommendation: A, then B if it is unclear. D is the safe fallback.** Not C.
+**Recommendation: keep game models and Spooner models out. Draw from the
+specs only after Neo says the modeling job may start. A public build still
+waits on A or B, or on Neo's explicit yes.** Not C.
 
 ### 5. Finding 14: the weekly upstream check
 

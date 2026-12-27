@@ -44,6 +44,7 @@ Short on purpose. Checked facts, with how each was checked, are in
 |---|---|---|
 | Code review of the Rust app at `5b4fa7f` | Grok Build | Brief: `rust/docs/review-2026-12-26/HANDOFF-grok-build.md`. No findings on GitHub yet |
 | Shared notes for all agents | Claude Code | Done 2026-12-26: `rust/docs/collab/` and `rust/docs/inbox/` |
+| Original ship model specs | Grok Build | Done 2026-12-26: `rust/docs/models/`. Specs only. No models drawn |
 
 - **Code:** the last code change is `4a6fa19`; everything after it is
   documents. All GitHub checks passed on `5bf7b83` (run 52039917475).
@@ -87,7 +88,8 @@ Short on purpose. Checked facts, with how each was checked, are in
    flight**, with Neo's go, and checks PICKUP's "Not verified" list. Building needs `protoc` on PATH (installed on
    Neo's PC 2026-12-22). A release with the reader also needs a support and
    privacy contact. Left of U3: cleaner travel times, T6, T7.
-4. **Publishing:** on 2026-12-19, Neo said "Publish pre-release". The first public
+4. **Ship models:** specs for original models are in `rust/docs/models/`. No model is drawn. Drawing them, and showing any model in a public build, needs Neo's yes.
+5. **Publishing:** on 2026-12-19, Neo said "Publish pre-release". The first public
    **pre-release** is `rust-v0.1.0-pre.20261219`: the unsigned MSI from commit
    `0dda6a1` plus `SHA256SUMS.txt`. Still open: the signing key, the real version
    numbers, and whether the updater ever reads Releases. Each **new** release or
