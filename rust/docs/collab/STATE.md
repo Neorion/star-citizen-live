@@ -1,5 +1,9 @@
 # State of `rust-rebuild`, 2026-12-26
 
+> **Newer than this page:** on 2026-12-27 the code moved to `8ef72c1` (new Cockpit
+> layout) and the test app now holds that build. See
+> [`2026-12-27-claude-cockpit.md`](../inbox/2026-12-27-claude-cockpit.md).
+
 One current picture, checked by Claude Code on 2026-12-26 (local time; some
 GitHub times read 2026-12-27 because they are in UTC).
 

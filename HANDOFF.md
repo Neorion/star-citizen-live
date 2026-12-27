@@ -43,18 +43,23 @@ Short on purpose. Checked facts, with how each was checked, are in
 | Job | Owner | State |
 |---|---|---|
 | Code review of the Rust app at `5b4fa7f` | Grok Build | Brief: `rust/docs/review-2026-12-26/HANDOFF-grok-build.md`. No findings on GitHub yet |
-| One-screen Cockpit (`cockpit.rs`, `cockpit_ship.rs`) | Claude Code | Built 2026-12-27, not in the test app yet. Design: `rust/docs/cockpit-one-screen.md` |
+| One-screen Cockpit (`cockpit.rs`, `cockpit_ship.rs`) | Claude Code | Done 2026-12-27, in the test app. Design: `rust/docs/cockpit-one-screen.md` |
 | Shared notes for all agents | Claude Code | Done 2026-12-26: `rust/docs/collab/` and `rust/docs/inbox/` |
 
 - **New 2026-12-27: Cockpit on one screen**, at Neo's request. Tested with
-  made-up data only; **not seen in the running app or with live telemetry**.
+  made-up data only; **the tab itself has not been seen in the running app or
+  with live telemetry**. All GitHub checks passed on `8ef72c1` (run
+  52108061253, second try: one voice test lost 1 of 20 packets on Windows the
+  first time, in code this change does not touch).
   Grok Build: it is newer than the build you are reviewing. Report:
   `rust/docs/inbox/2026-12-27-claude-cockpit.md`. **Do not use `1a6cf5f`**: it
   failed the telemetry boundary test; the next commit fixes it.
 - **Code before that:** the last code change was `4a6fa19`; everything between
   is documents. All GitHub checks passed on `5bf7b83` (run 52039917475).
-- **Windows test app:** holds build **`5b4fa7f`** (verified by file hash). It
-  was closed when checked on 2026-12-26. Cockpit alert sounds are off there,
+- **Windows test app:** holds build **`8ef72c1`** since 2026-12-27 (verified:
+  same file as the GitHub build), in the Hologram look, at Neo's request. It
+  starts and shows the identity screen (seen). The one before it is kept as
+  `app/gc-app.5b4fa7f.exe`. Cockpit alert sounds are off there,
   at Neo's request.
 - **Telemetry, the one current answer:**
   - **Connection: yes, on 2026-12-24.** First on build `bc16443`, then on

@@ -42,4 +42,17 @@ with an older build. I did not rerun an older build to compare.
 - The real window, live telemetry, and memory or processor use.
 - The Bridge look: its picture was made but not looked at.
 - macOS.
-- GitHub's checks on the fix had not finished when this was written.
+
+## After the fix (verified)
+
+- GitHub run 52108061253 on `8ef72c1`: 7 of 7 passed on the second try. The first
+  try failed only `gc-voice-rtc --test mesh`
+  (`two_meshes_connect_and_audio_flows_both_ways_in_order`, "a got 19" of 20).
+  The voice code is unchanged since `5b4fa7f`, and the test passed 7 of 7 times on
+  Neo's PC. Probably an unreliable test (inferred); worth a look if it recurs.
+- All tests on Neo's PC: 1,423 passed, 1 failed (`perf_mode`, known there).
+- `8ef72c1` is in the test app with the Hologram look on. It starts and
+  responds; 177 MB about 20 seconds after launch, telemetry on, game closed.
+  That is one early reading, not a settled measurement.
+- Only the identity screen was seen. Nobody has looked at the Cockpit tab there
+  yet.
