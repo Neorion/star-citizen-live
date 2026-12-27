@@ -3,12 +3,14 @@
 //! The shapes are this project's own, built from a few points below. They are
 //! not models of any ship in the game, and the hover text says so. The nose
 //! points away from you, so "Front" is at the top of the ring.
+//!
+//! It gets plain numbers from the Cockpit and never touches the game's
+//! telemetry reader (`gc-telemetry/tests/boundaries.rs` checks that).
 
 use egui::{vec2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui};
-use gc_telemetry::ShipPanel;
 use gc_ui_kit::{theme, widgets};
 
-use crate::cockpit::level_color;
+use super::level_color;
 
 /// x to the right, y forward, z up. About one unit from the middle to the nose.
 type P3 = [f32; 3];
@@ -37,7 +39,7 @@ pub enum Shape3 {
 }
 
 impl Shape3 {
-    /// From the kind the game reports ([`ShipPanel::kind`]).
+    /// From the kind the game reports, such as "Spaceship" or "Ground".
     pub fn of(kind: Option<&str>) -> Shape3 {
         match kind {
             Some("Ground") => Shape3::Ground,
@@ -276,8 +278,19 @@ fn hull_color(hull: Option<f32>) -> Color32 {
     }
 }
 
+/// What the drawing shows.
+pub struct Drawing {
+    /// The vehicle kind the game reports.
+    pub kind: Option<&'static str>,
+    /// 0.0 to 1.0.
+    pub hull: Option<f32>,
+    /// Each shield face's name and level: one, two, or four in the order
+    /// front, back, left, right. Empty when the game reports none.
+    pub shields: Vec<(&'static str, f32)>,
+}
+
 /// Draws the vehicle and its shields into `size`.
-pub fn draw(ui: &mut Ui, size: egui::Vec2, ship: &ShipPanel) {
+pub fn draw(ui: &mut Ui, size: egui::Vec2, ship: &Drawing) {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     // A slow sway, only in the looks that already move (so it costs no extra
     // frames), and never with Reduce motion.
@@ -302,9 +315,9 @@ pub fn draw(ui: &mut Ui, size: egui::Vec2, ship: &ShipPanel) {
         );
     }
 
-    let info = shields(&p, &cam, &ship.shield_faces, ship.shield_level);
+    let info = shields(&p, &cam, &ship.shields);
 
-    let col = hull_color(ship.health);
+    let col = hull_color(ship.hull);
     let mut faces: Vec<(f32, Vec<Pos2>, f32)> = Shape3::of(ship.kind)
         .faces()
         .iter()
@@ -342,12 +355,7 @@ pub fn draw(ui: &mut Ui, size: egui::Vec2, ship: &ShipPanel) {
 
 /// The shield ring: one ring for a bubble, halves for two faces, quarters
 /// (front at the top) for four. Returns the reading in words.
-fn shields(p: &egui::Painter, cam: &Camera, faces: &[f32], level: Option<f32>) -> String {
-    let faces: Vec<f32> = if faces.is_empty() {
-        level.into_iter().collect()
-    } else {
-        faces.to_vec()
-    };
+fn shields(p: &egui::Painter, cam: &Camera, faces: &[(&str, f32)]) -> String {
     if faces.is_empty() {
         p.add(Shape::line(
             cam.arc(RING_R, 0.0, 360.0),
@@ -362,7 +370,7 @@ fn shields(p: &egui::Painter, cam: &Camera, faces: &[f32], level: Option<f32>) -
         _ => &[(-41.0, 41.0), (139.0, 221.0), (229.0, 311.0), (49.0, 131.0)],
     };
     let mut info = Vec::new();
-    for (i, (v, (a0, a1))) in faces.iter().zip(spans).enumerate() {
+    for ((name, v), (a0, a1)) in faces.iter().zip(spans) {
         let v = v.clamp(0.0, 1.0);
         let col = level_color(v, 0.5, 0.1);
         let pts = cam.arc(RING_R, *a0, *a1);
@@ -381,11 +389,7 @@ fn shields(p: &egui::Painter, cam: &Camera, faces: &[f32], level: Option<f32>) -
                 col,
             );
         }
-        info.push(format!(
-            "{} {:.0} %",
-            ShipPanel::face_name(faces.len(), i),
-            v * 100.0
-        ));
+        info.push(format!("{name} {:.0} %", v * 100.0));
     }
     format!("Shields: {}", info.join(", "))
 }

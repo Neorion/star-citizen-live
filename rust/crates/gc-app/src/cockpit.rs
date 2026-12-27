@@ -2,7 +2,7 @@
 //! ship right now, on one screen.
 //!
 //! Every reading has a fixed place ([`Grid`]), so you learn where to look. In a
-//! ship: the ship and its shields ([`crate::cockpit_ship`]), flight numbers,
+//! ship: the ship and its shields (`cockpit_ship.rs`), flight numbers,
 //! fuel, quantum travel, you, the contract you track, power, warning lights and
 //! weapons. On foot: you, the air around you and the contract. A bottom line
 //! holds the alerts. Below, with telemetry on or off: where you left your
@@ -23,8 +23,11 @@ use gc_travel::ships::{self, ShipsHandle, ShipsPanel};
 use gc_ui_kit::{theme, widgets};
 use std::time::Duration;
 
-use crate::cockpit_ship;
 use crate::telemetry_view::TelemetryHub;
+
+// Private to this tab: it draws what the Cockpit hands it and nothing else.
+#[path = "cockpit_ship.rs"]
+mod cockpit_ship;
 
 /// The tab id.
 pub const TAB: &str = "cockpit";
@@ -446,7 +449,21 @@ fn ship_cell(ui: &mut Ui, s: &Snapshot, ship: &ShipPanel) {
     header(ui, s);
     let bars = 2.0 * 24.0 + 6.0;
     let h = (ui.available_height() - bars).max(120.0);
-    cockpit_ship::draw(ui, vec2(ui.available_width(), h), ship);
+    let faces: Vec<f32> = if ship.shield_faces.is_empty() {
+        ship.shield_level.into_iter().collect()
+    } else {
+        ship.shield_faces.clone()
+    };
+    let drawing = cockpit_ship::Drawing {
+        kind: ship.kind,
+        hull: ship.health,
+        shields: faces
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (ShipPanel::face_name(faces.len(), i), *v))
+            .collect(),
+    };
+    cockpit_ship::draw(ui, vec2(ui.available_width(), h), &drawing);
     bar(ui, "Hull", ship.health, 0.5, 0.3);
     bar(ui, "Shields", ship.shield_level, 0.5, 0.2);
 }
@@ -876,7 +893,7 @@ fn bar(ui: &mut Ui, label: &str, value: Option<f32>, warn: f32, danger: f32) {
     });
 }
 
-pub(crate) fn level_color(v: f32, warn: f32, danger: f32) -> Color32 {
+fn level_color(v: f32, warn: f32, danger: f32) -> Color32 {
     if v < danger {
         theme::hostile()
     } else if v < warn {

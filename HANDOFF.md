@@ -49,7 +49,8 @@ Short on purpose. Checked facts, with how each was checked, are in
 - **New 2026-12-27: Cockpit on one screen**, at Neo's request. Tested with
   made-up data only; **not seen in the running app or with live telemetry**.
   Grok Build: it is newer than the build you are reviewing. Report:
-  `rust/docs/inbox/2026-12-27-claude-cockpit.md`.
+  `rust/docs/inbox/2026-12-27-claude-cockpit.md`. **Do not use `1a6cf5f`**: it
+  failed the telemetry boundary test; the next commit fixes it.
 - **Code before that:** the last code change was `4a6fa19`; everything between
   is documents. All GitHub checks passed on `5bf7b83` (run 52039917475).
 - **Windows test app:** holds build **`5b4fa7f`** (verified by file hash). It

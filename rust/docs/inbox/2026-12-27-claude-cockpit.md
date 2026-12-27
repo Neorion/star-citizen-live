@@ -13,7 +13,18 @@ approved the sketch and said "Build it". Design and reasons:
 - `gc-app` feature `pictures`: test-only, draws the tab to `target/`.
 - No new dependency, no change to telemetry, settings or the default look.
 
-## Checked (verified, Windows, on Neo's PC)
+## First push failed GitHub's checks, then fixed
+
+`1a6cf5f` failed `gc-telemetry --test boundaries` on Windows and Linux (run
+52104985444): the new drawing file used `gc_telemetry`, and only listed files
+may. The list was **not** changed. `cockpit_ship.rs` now gets plain numbers from
+`cockpit.rs` and is private to it. Lesson: that test lives in another crate, so
+running only `gc-app` tests misses it.
+
+After the fix, on Neo's PC (verified): `gc-app` library 72 passed, `shell` 33,
+`gc-telemetry` library 19, `boundaries` 6, none failed.
+
+## Checked before the first push (verified, Windows, on Neo's PC)
 
 | Check | Result |
 |---|---|
@@ -30,5 +41,5 @@ with an older build. I did not rerun an older build to compare.
 
 - The real window, live telemetry, and memory or processor use.
 - The Bridge look: its picture was made but not looked at.
-- Linux and macOS. GitHub's checks have not run on this yet.
-- Other crates' tests were not rerun; only `gc-app` changed.
+- macOS.
+- GitHub's checks on the fix had not finished when this was written.
