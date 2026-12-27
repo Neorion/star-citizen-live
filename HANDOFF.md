@@ -47,8 +47,10 @@ Short on purpose. Checked facts, with how each was checked, are in
 | Shared notes for all agents | Claude Code | Done 2026-12-26: `rust/docs/collab/` and `rust/docs/inbox/` |
 
 - **New 2026-12-27: Cockpit on one screen**, at Neo's request. Tested with
-  made-up data only; **the tab itself has not been seen in the running app or
-  with live telemetry**. All GitHub checks passed on `8ef72c1` (run
+  made-up data. **Seen on 2026-12-27 in the running app with live telemetry**
+  (landed, in a ship): it works, with four faults. Neo finds it "still very
+  basic". Next step is a proposal waiting for Neo:
+  `rust/docs/cockpit-parity-plan.md`. All GitHub checks passed on `8ef72c1` (run
   52108061253, second try: one voice test lost 1 of 20 packets on Windows the
   first time, in code this change does not touch).
   Grok Build: it is newer than the build you are reviewing. Report:

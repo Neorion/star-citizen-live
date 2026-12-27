@@ -68,6 +68,8 @@ before switching on updates. Every release or tag needs Neo's explicit yes.
 Neo finds the ship visuals too basic. Nothing is built. The telemetry licence
 grants no game artwork, and other uses need written permission (verified in
 our copy). The Fan Kit agreement is behind a sign-in and has not been read.
+Its public page lists "3D Models" among the contents, but not which (read
+2026-12-27). Full options: [`cockpit-parity-plan.md`](../cockpit-parity-plan.md).
 
 | Option | What it means |
 |---|---|
