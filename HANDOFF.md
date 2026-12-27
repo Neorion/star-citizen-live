@@ -1,6 +1,6 @@
 # HANDOFF: pick up here (any session, any machine)
 
-*Last updated 2026-12-24. Update this file whenever you
+*Last updated 2026-12-26. Update this file whenever you
 stop work. Every hand-over must include it (Neo's rule, 2026-12-19).*
 
 ## 1. Read these first, in this order
@@ -31,8 +31,16 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
 `claude/u1-log-50-*` have **no work left that is not on `rust-rebuild`**
 (checked 2026-12-19).
 
-## 3. State as of 2026-12-24
+## 3. State as of 2026-12-26
 
+- **Outside review by Grok Build (Neo, 2026-12-26): handed over, no findings
+  yet.** The brief is `rust/docs/review-2026-12-26/HANDOFF-grok-build.md`;
+  findings go next to it. Nothing in them is to be built without Neo's yes.
+- **Ship visuals (Neo, 2026-12-24: too basic, wants detailed models): waiting
+  on a decision.** RSI's artwork needs its written permission under the SDK
+  licence. Options are in section 7 of that brief. Nothing built.
+- **Cockpit alert sounds are off in Neo's test app** at Neo's request
+  (2026-12-24, its own setting; the default in the code is still on).
 - **Test app on Neo's PC now runs `5b4fa7f`** (the roll-up of everything on
   `rust-rebuild`; GitHub run 51568828495, all jobs passed). It reconnected to
   the game's telemetry by itself after the swap (verified: link to
