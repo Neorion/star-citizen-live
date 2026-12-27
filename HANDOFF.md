@@ -36,6 +36,9 @@ Agent worktree branches `claude/load-planner-*`, `claude/travel-times-*` and
 - **Outside review by Grok Build (Neo, 2026-12-26): handed over, no findings
   yet.** The brief is `rust/docs/review-2026-12-26/HANDOFF-grok-build.md`;
   findings go next to it. Nothing in them is to be built without Neo's yes.
+- **Memory over target with telemetry on (open):** 281 MB on Neo's PC
+  (`bc16443`, 2026-12-24) against the 150 MB target in `rust/PLAN.md`. Cause
+  not known; Grok is asked to look.
 - **Ship visuals (Neo, 2026-12-24: too basic, wants detailed models): waiting
   on a decision.** RSI's artwork needs its written permission under the SDK
   licence. Options are in section 7 of that brief. Nothing built.
