@@ -80,7 +80,10 @@ Neo, 2026-12-27: "I want to revert on the not pressing buttons. The app should
 have the ability to do it if the user initiates it. This would extend to
 project Friday in future as a copilot feature."
 
-- **Route: the game's own action service**, not simulated key presses. The SDK
+- **Two routes, both in** (Neo, 2026-12-27: "We dont need to avoid. Gameglass
+  already does key presses from a control surface"). Proposed: each button uses
+  the game's action service when the game offers that action, else a key press.
+- **Route 1, the game's own action service.** The SDK
   we pin (`6142464`) has `ListTriggerableActions` and `TriggerGameAction`
   (verified in its docs and code). The game accepts only actions on its own
   list, the same action at most once per 200 ms, and blocks them in menus and
@@ -89,11 +92,21 @@ project Friday in future as a copilot feature."
 - **Allowed by the licence, section 4:** "Send only documented commands that
   the player deliberately initiates". A telemetry update must never cause an
   action, and automated gameplay, bots and "prohibited macros" are barred.
-- **Simulated key presses: not recommended.** The game's terms ban "auto" and
-  "macro" programs and do not say whether a single key press counts.
+- **Route 2, key presses**, sent only while the game is the window in front.
+  Reviews say GameGlass simulates keyboard input; its own site claims an
+  official partnership (no statement from the game maker found, terms unknown).
+  The game's terms ban "auto" and "macro" programs and do not mention a single
+  key press. Our telemetry licence says "documented commands" only, so whether
+  route 2 fits a tool that also reads telemetry is unclear. Neo knows and chose
+  to include it.
+- **Route 2 needs a keyboard binding per action.** Read the player's bindings,
+  never write them. The bindings file lists only changes from the defaults
+  (inferred), so the game's default keys are needed too. An action with no key
+  shows as "no key set".
 - **Proposed rules:** off by default, with its own switch; one deliberate
   press sends one action; no action from an alert, timer, telemetry, peer or
-  web page; show what was sent and the game's answer.
+  web page; show what was sent. Only route 1 gets an answer from the game; a key
+  press shows "sent", never "done".
 - The player must also turn on "Game Telemetry Actions" in the game's options.
 - **Friday later:** a spoken or typed request may count as the player's
   "accessible input" (inferred). Friday acting by itself does not. One request
@@ -113,7 +126,7 @@ project Friday in future as a copilot feature."
 | Blueprints, mining, refinery | Not found in our app. Separate projects |
 | Tablet or phone view | Missing. The telemetry terms may not cover it; check first |
 | Buttons that act in the game | **Wanted** (Neo, 2026-12-27). Package 5 |
-| Keybind editor | Leave out. Package 5 does not use key bindings |
+| Keybind editor | Leave out for now. Package 5 reads bindings but does not change them |
 | Party sharing live ship data | Leave out. The telemetry terms, section 5, bar pooling it |
 | Reading the screen for mining numbers | Unclear with the game maker. Our H5 screenshot reader is separate |
 
