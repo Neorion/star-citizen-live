@@ -64,11 +64,12 @@ Short on purpose. Checked facts, with how each was checked, are in
   failed the telemetry boundary test; the next commit fixes it.
 - **Code before that:** the last code change was `4a6fa19`; everything between
   is documents. All GitHub checks passed on `5bf7b83` (run 52039917475).
-- **Windows test app:** holds build **`8ef72c1`** since 2026-12-27 (verified:
-  same file as the GitHub build), in the Hologram look, at Neo's request. It
-  starts and shows the identity screen (seen). The one before it is kept as
-  `app/gc-app.5b4fa7f.exe`. Cockpit alert sounds are off there,
-  at Neo's request.
+- **Windows test app:** holds build **`0d016f9`** since 2026-12-27 (verified:
+  same file as the GitHub build; it starts and its window responds). All GitHub
+  checks passed on it (run 52198581496). The Cockpit action buttons are off
+  there until Neo turns them on, and nobody has tried them in the game. The one
+  before it is kept as `app/gc-app.8ef72c1.exe`. Hologram look; Cockpit alert
+  sounds off, at Neo's request.
 - **Telemetry, the one current answer:**
   - **Connection: yes, on 2026-12-24.** First on build `bc16443`, then on
     `5b4fa7f` after the swap and after one more restart (verified: a local
