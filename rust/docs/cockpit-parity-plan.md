@@ -74,6 +74,35 @@ fan tools doing it is not permission.
 **4. Real models**
 - Only after B or written permission allows it.
 
+**5. Actions the player starts** (design not approved, nothing built)
+
+Neo, 2026-12-27: "I want to revert on the not pressing buttons. The app should
+have the ability to do it if the user initiates it. This would extend to
+project Friday in future as a copilot feature."
+
+- **Route: the game's own action service**, not simulated key presses. The SDK
+  we pin (`6142464`) has `ListTriggerableActions` and `TriggerGameAction`
+  (verified in its docs and code). The game accepts only actions on its own
+  list, the same action at most once per 200 ms, and blocks them in menus and
+  cutscenes. Elgato's page says combat actions are not on the list (not checked
+  against the game).
+- **Allowed by the licence, section 4:** "Send only documented commands that
+  the player deliberately initiates". A telemetry update must never cause an
+  action, and automated gameplay, bots and "prohibited macros" are barred.
+- **Simulated key presses: not recommended.** The game's terms ban "auto" and
+  "macro" programs and do not say whether a single key press counts.
+- **Proposed rules:** off by default, with its own switch; one deliberate
+  press sends one action; no action from an alert, timer, telemetry, peer or
+  web page; show what was sent and the game's answer.
+- The player must also turn on "Game Telemetry Actions" in the game's options.
+- **Friday later:** a spoken or typed request may count as the player's
+  "accessible input" (inferred). Friday acting by itself does not. One request
+  that sets off several actions is unclear: ask the game maker first.
+- **Changes when built:** the test `no_code_of_ours_can_trigger_a_game_action`
+  becomes "only the one action module can"; the "never presses" wording in
+  `gc-telemetry`, `cockpit_alerts.rs` and `docs/game-telemetry.md` is updated
+  in the same change. Until then both stay, because they are still true.
+
 ## Spooner features, and where we stand
 
 | Feature | Us |
@@ -83,7 +112,8 @@ fan tools doing it is not permission.
 | Move and pop-out panels, auto switch | Missing. Package 3 |
 | Blueprints, mining, refinery | Not found in our app. Separate projects |
 | Tablet or phone view | Missing. The telemetry terms may not cover it; check first |
-| Keybind editor, buttons that press game keys | Leave out. We promise the app never presses anything |
+| Buttons that act in the game | **Wanted** (Neo, 2026-12-27). Package 5 |
+| Keybind editor | Leave out. Package 5 does not use key bindings |
 | Party sharing live ship data | Leave out. The telemetry terms, section 5, bar pooling it |
 | Reading the screen for mining numbers | Unclear with the game maker. Our H5 screenshot reader is separate |
 

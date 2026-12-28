@@ -80,6 +80,13 @@ Its public page lists "3D Models" among the contents, but not which (read
 
 **Recommendation: A, then B if it is unclear. D is the safe fallback.** Not C.
 
+### 4b. Actions the player starts
+
+**Decided by Neo, 2026-12-27:** the app may act in the game when the player
+starts it, and later so may Friday, the copilot. **Still open:** the design
+(package 5 in [`cockpit-parity-plan.md`](../cockpit-parity-plan.md)) and when
+to build it. Until then the code stays read-only.
+
 ### 5. Finding 14: the weekly upstream check
 
 The check has never run on its schedule: GitHub runs schedules only from

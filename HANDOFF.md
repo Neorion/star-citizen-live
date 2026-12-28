@@ -53,6 +53,9 @@ Short on purpose. Checked facts, with how each was checked, are in
   `rust/docs/cockpit-parity-plan.md`. All GitHub checks passed on `8ef72c1` (run
   52108061253, second try: one voice test lost 1 of 20 packets on Windows the
   first time, in code this change does not touch).
+  **Neo's decision, 2026-12-27:** the app may act in the game when the player
+  starts the action; this replaces "never presses anything" as the goal. Not
+  built: the code is still read-only. See package 5 in the same plan.
   Grok Build: it is newer than the build you are reviewing. Report:
   `rust/docs/inbox/2026-12-27-claude-cockpit.md`. **Do not use `1a6cf5f`**: it
   failed the telemetry boundary test; the next commit fixes it.
