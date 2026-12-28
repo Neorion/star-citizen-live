@@ -134,6 +134,21 @@ pub struct TelemetrySettings {
     pub port: u16,
     /// The Cockpit alerts (shown and sounded only; they never act).
     pub alerts: AlertSettings,
+    /// The Cockpit's action buttons.
+    pub actions: ActionSettings,
+}
+
+/// Buttons that act in the game, one press at a time. Both off by default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ActionSettings {
+    /// Show the buttons, and let them ask the game.
+    pub enabled: bool,
+    /// Press the player's key for an action the game doesn't offer.
+    pub key_presses: bool,
+    /// Keys the player set here, by action name, in the game's form
+    /// (`lalt+n`). They win over the game's own file.
+    pub keys: BTreeMap<String, String>,
 }
 
 impl Default for TelemetrySettings {
@@ -142,6 +157,7 @@ impl Default for TelemetrySettings {
             enabled: false,
             port: gc_telemetry::DEFAULT_PORT,
             alerts: AlertSettings::default(),
+            actions: ActionSettings::default(),
         }
     }
 }
@@ -515,6 +531,8 @@ mod tests {
         let old: AppSettings =
             serde_json::from_str(r#"{"telemetry":{"enabled":true,"port":2943}}"#).unwrap();
         assert!(old.telemetry.enabled && old.telemetry.port == 2943);
+        let a = &old.telemetry.actions;
+        assert!(!a.enabled && !a.key_presses && a.keys.is_empty());
         assert_eq!(old.telemetry.alerts, AlertSettings::default());
         // Turning one off and on again; unknown ids are kept but skipped.
         let mut a = AlertSettings::default();

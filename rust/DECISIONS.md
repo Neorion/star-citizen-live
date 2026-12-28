@@ -2415,3 +2415,18 @@ Newest first. "Open" items wait for Neo.
   know what the game did with the ship or cargo.
 - No desktop pop-up: the banner shows while the window is open, keeping the
   rule that pop-ups come only from `alerts.rs`.
+
+## Cockpit action buttons (2026-12-27, Neo: "Build the buttons")
+
+- This changes the rule that the app never acts in the game. It now may, when
+  the player presses a button for that one action. Off by default.
+- The game's own action service comes first: no key needed, and the game says
+  whether it worked. A key press is the second route, behind its own switch.
+- The route is picked before the press and never changed after a failure,
+  because the first try may have worked and most actions are toggles.
+- Default keys are not guessed. The game's file holds only changed keys, and
+  the one public list found is partial and older than 5.0. The player sets the
+  missing ones in Settings.
+- The game's window is found by class and title. Its process is never opened.
+- `gc-gamekeys` is its own crate, so the code that can press keys stays small
+  and a source check can name it.

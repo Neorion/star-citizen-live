@@ -1,6 +1,7 @@
 //! The licence's rules, checked on the source tree:
 //!
-//! - read-only: no code of ours can trigger a game action;
+//! - game actions: one file can reach the game's action service, one crate can
+//!   press keys, and only the Cockpit's buttons may ask either;
 //! - local only: telemetry reaches no server route, Fabric message, overlay
 //!   group view, voice payload or dashboard field;
 //! - the SDK pin in Cargo.toml matches the one the docs and code name.
@@ -26,6 +27,8 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The one file that may use the game's action service.
+const ACTION_FILE: &str = "actions.rs";
 /// Names that reach the game's action calls, anywhere in our code.
 const ACTION_WORDS: &[&str] = &[
     "trigger_game_action",
@@ -50,13 +53,17 @@ const RECEIVER_WORDS: &[&str] = &[
 ];
 
 #[test]
-fn no_code_of_ours_can_trigger_a_game_action() {
+fn only_the_actions_file_can_reach_the_games_action_service() {
     let mut files = Vec::new();
     rust_files(&rust_dir().join("crates"), &mut files);
     let me = Path::new(file!()).file_name().unwrap().to_owned();
     let mut hits = Vec::new();
     for f in &files {
-        if f.file_name() == Some(&me) {
+        if f.file_name() == Some(&me)
+            || f.ends_with(Path::new("gc-telemetry/src").join(ACTION_FILE))
+            // Its tests play the game's side.
+            || f.ends_with("gc-telemetry/tests/mock.rs")
+        {
             continue;
         }
         let text = std::fs::read_to_string(f).unwrap();
@@ -76,6 +83,66 @@ fn no_code_of_ours_can_trigger_a_game_action() {
         "game-action code found:\n{}",
         hits.join("\n")
     );
+}
+
+/// Words that start an action, and the only files (besides the ones that
+/// define them) that may hold them.
+#[test]
+fn only_the_cockpit_buttons_can_start_an_action() {
+    let crates = rust_dir().join("crates");
+    let mut files = Vec::new();
+    rust_files(&crates, &mut files);
+    let rules: &[(&str, &[&str])] = &[
+        (
+            "press_action(",
+            &[
+                "gc-telemetry/src/reader.rs",
+                "gc-telemetry/tests/mock.rs",
+                "gc-app/src/telemetry_view.rs",
+                "gc-app/src/cockpit_actions.rs",
+            ],
+        ),
+        ("gc_gamekeys", &["gc-app/src/cockpit_actions.rs"]),
+        ("SendInput", &["gc-gamekeys/src/win.rs"]),
+        ("keybd_event", &[]),
+        ("PostMessageW", &[]),
+        ("SetCursorPos", &[]),
+        ("mouse_event", &[]),
+    ];
+    let me = Path::new(file!()).file_name().unwrap().to_owned();
+    let mut hits = Vec::new();
+    for f in &files {
+        if f.file_name() == Some(&me) {
+            continue;
+        }
+        let text = std::fs::read_to_string(f).unwrap();
+        for (word, allowed) in rules {
+            let used = text
+                .lines()
+                .any(|l| l.split("//").next().unwrap_or("").contains(word));
+            if used && !allowed.iter().any(|a| f.ends_with(a)) {
+                hits.push(format!("{}: {word}", f.display()));
+            }
+        }
+    }
+    assert!(hits.is_empty(), "action code outside its place: {hits:#?}");
+    // And within that file, only a click starts one.
+    let buttons = std::fs::read_to_string(crates.join("gc-app/src/cockpit_actions.rs")).unwrap();
+    let code = buttons.split("#[cfg(test)]").next().unwrap();
+    assert_eq!(code.matches("self.start(").count(), 1);
+    assert_eq!(
+        code.matches("clicked()").count(),
+        1 + code.matches("small_button(").count()
+    );
+    let mut keys_users = Vec::new();
+    for e in std::fs::read_dir(&crates).unwrap() {
+        let dir = e.unwrap().path();
+        let toml = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
+        if toml.contains("gc-gamekeys = ") {
+            keys_users.push(dir.file_name().unwrap().to_string_lossy().to_string());
+        }
+    }
+    assert_eq!(keys_users, ["gc-app"]);
 }
 
 /// Crates that carry data off the PC or to other players.
@@ -128,6 +195,7 @@ fn the_app_keeps_telemetry_out_of_what_it_shares() {
         "telemetry_view.rs",
         "cockpit.rs",
         "cockpit_alerts.rs",
+        "cockpit_actions.rs",
         "moment_links.rs",
         "shell.rs",
         "main.rs",

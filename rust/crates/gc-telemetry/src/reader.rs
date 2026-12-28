@@ -15,6 +15,7 @@ use sc_telemetry_client::{ConnectionStatus, Passphrase};
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
+use crate::actions::{self, ActionOutcome};
 use crate::alerts::{Alert, AlertEngine, AlertKind, AlertsOff};
 use crate::moments::{Moment, MomentSink, MomentTracker};
 use crate::{Snapshot, Status};
@@ -52,6 +53,8 @@ enum Cmd {
     Passphrase(Option<Passphrase>),
     Reconnect,
     AlertsOff(AlertsOff),
+    ActionsOn(bool),
+    Press(String, std::sync::mpsc::Sender<ActionOutcome>),
     Stop,
 }
 
@@ -63,6 +66,8 @@ struct Shared {
     pending: Vec<Alert>,
     /// Alerts on right now, most urgent first.
     active: Vec<AlertKind>,
+    /// The actions the game offers on this connection.
+    offered: Arc<[String]>,
 }
 
 /// The app's handle on the reader thread. Dropping it stops the thread.
@@ -104,6 +109,7 @@ impl Reader {
             snapshot: None,
             pending: Vec::new(),
             active: Vec::new(),
+            offered: Arc::default(),
         }));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -138,6 +144,22 @@ impl Reader {
     /// Switch alerts off (the rest stay on).
     pub fn set_alerts_off(&self, off: AlertsOff) {
         let _ = self.tx.send(Cmd::AlertsOff(off));
+    }
+    /// Allow [`Self::press_action`]. Off until the player turns it on.
+    pub fn set_actions_on(&self, on: bool) {
+        let _ = self.tx.send(Cmd::ActionsOn(on));
+    }
+    /// The actions the game offers now; empty while not connected.
+    pub fn offered_actions(&self) -> Arc<[String]> {
+        Arc::clone(&lock(&self.shared).offered)
+    }
+    /// Ask the game to do one action, once, because the player pressed a
+    /// button for it. The outcome arrives on the returned channel, and the
+    /// window is woken for it.
+    pub fn press_action(&self, name: &str) -> std::sync::mpsc::Receiver<ActionOutcome> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = self.tx.send(Cmd::Press(name.to_string(), tx));
+        rx
     }
     /// The alerts that started since the last call, most urgent first.
     pub fn take_alerts(&self) -> Vec<Alert> {
@@ -233,6 +255,7 @@ impl State {
         if !s.is_connected() {
             g.snapshot = None;
             g.active.clear();
+            g.offered = Arc::default();
         }
         g.status = Some(s);
         drop(g);
@@ -245,6 +268,9 @@ impl State {
         if let Some(Status::Connected { frames_per_second }) = g.status.as_mut() {
             *frames_per_second = fps;
         }
+    }
+    fn set_offered(&self, offered: Arc<[String]>) {
+        lock(&self.shared).offered = offered;
     }
     fn set_snapshot(&self, s: Option<Snapshot>) {
         lock(&self.shared).snapshot = s;
@@ -283,6 +309,7 @@ async fn run(
     };
     let mut live: Option<Live> = None;
     let mut alerts_off = AlertsOff::new();
+    let mut actions_on = false;
     let mut after_rejection = false;
     let mut refresh = tokio::time::interval(REFRESH);
     refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -319,6 +346,9 @@ async fn run(
                                 l.ticks = 0;
                             }
                             l.alerts.reset();
+                            if ours.is_connected() {
+                                state.set_offered(actions::offered(&l.rx));
+                            }
                             state.set_status(ours);
                         }
                         continue;
@@ -352,6 +382,14 @@ async fn run(
                 _ => live = None,
             },
             Cmd::AlertsOff(off) => alerts_off = off,
+            Cmd::ActionsOn(on) => actions_on = on,
+            Cmd::Press(name, reply) => actions::press(
+                live.as_ref().map(|l| &l.rx),
+                actions_on,
+                name,
+                reply,
+                Arc::clone(&state.waker),
+            ),
         }
     }
     drop(live);

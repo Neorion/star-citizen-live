@@ -83,9 +83,10 @@ Its public page lists "3D Models" among the contents, but not which (read
 ### 4b. Actions the player starts
 
 **Decided by Neo, 2026-12-27:** the app may act in the game when the player
-starts it, and later so may Friday, the copilot. **Still open:** the design
-(package 5 in [`cockpit-parity-plan.md`](../cockpit-parity-plan.md)) and when
-to build it. Until then the code stays read-only.
+starts it, by the game's action service or by a key press, and later so may
+Friday, the copilot. The first buttons are built and off by default
+([`cockpit-actions-plan.md`](../cockpit-actions-plan.md)). **Still open:** a
+live check in the game, combat actions, and how Friday asks.
 
 ### 5. Finding 14: the weekly upstream check
 

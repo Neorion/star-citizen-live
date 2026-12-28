@@ -5,13 +5,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gc_telemetry::{AlertKind, Passphrase, Reader, ReaderConfig, Status, Waker};
+use gc_telemetry::{ActionOutcome, AlertKind, Passphrase, Reader, ReaderConfig, Status, Waker};
 use sc_telemetry_mock::{sample_frames, MockServer};
 use sc_telemetry_proto::v1::vehicle_annunciator::AnnunciatorState;
 use sc_telemetry_proto::v1::{
     ActorFrame, ActorLocation, ActorState, FrameHeader, GameFrame, GameState, LocationName,
-    TelemetryStreamResponse, VehicleAnnunciator, VehicleFlight, VehicleFlightInstruments,
-    VehicleFrame, VehicleShields, VehicleState,
+    TelemetryStreamResponse, TriggerGameActionStatus, VehicleAnnunciator, VehicleFlight,
+    VehicleFlightInstruments, VehicleFrame, VehicleShields, VehicleState,
 };
 
 const PASS: &str = "placeholder-passphrase";
@@ -152,7 +152,7 @@ fn connects_streams_and_never_triggers_an_action() {
         |s| matches!(s, Status::Connected { frames_per_second } if *frames_per_second > 5),
     );
     assert!(s.line().starts_with("Connected, "));
-    // Read-only: not one TriggerGameAction call reached the game.
+    // Reading alone: not one TriggerGameAction call reached the game.
     assert!(server.counters().trigger_calls.is_empty());
     // The app was woken for status changes, not per frame.
     let w = wakes.load(Ordering::Relaxed);
@@ -379,4 +379,106 @@ fn leaving_the_pilot_seat_reaches_the_app_without_a_window() {
         }
     }
     assert!(server.counters().trigger_calls.is_empty());
+}
+
+fn outcome(rx: std::sync::mpsc::Receiver<ActionOutcome>) -> ActionOutcome {
+    rx.recv_timeout(Duration::from_secs(10)).expect("an answer")
+}
+
+#[test]
+fn one_press_reaches_the_game_once_and_only_when_switched_on() {
+    let rt = runtime();
+    let server = rt.block_on(
+        MockServer::builder()
+            .frames(frames(2000))
+            .interval(Duration::from_millis(20))
+            .passphrase(PASS)
+            .actions([("v_lights", "lights_controller"), ("v_menu", "x")])
+            .trigger_status_for("v_menu", TriggerGameActionStatus::Filtered)
+            .start(),
+    );
+    let r = Reader::start(on(server.addr().port()), pass(PASS), waker().0).unwrap();
+    wait_for(&r, "connected", Status::is_connected);
+    assert_eq!(r.offered_actions().to_vec(), ["v_lights", "v_menu"]);
+    // Off by default, and refused in the reader, not just hidden.
+    assert_eq!(
+        outcome(r.press_action("v_lights")),
+        ActionOutcome::SwitchedOff
+    );
+    r.set_actions_on(true);
+    // An action the game doesn't list never goes out.
+    assert_eq!(
+        outcome(r.press_action("v_other")),
+        ActionOutcome::NotOffered
+    );
+    assert!(server.counters().trigger_calls.is_empty());
+
+    assert_eq!(outcome(r.press_action("v_lights")), ActionOutcome::Done);
+    assert_eq!(outcome(r.press_action("v_menu")), ActionOutcome::Blocked);
+    assert_eq!(server.counters().trigger_calls, ["v_lights", "v_menu"]);
+    r.set_actions_on(false);
+    assert_eq!(
+        outcome(r.press_action("v_lights")),
+        ActionOutcome::SwitchedOff
+    );
+    // Turned off: nothing is offered any more.
+    r.set_config(ReaderConfig {
+        enabled: false,
+        port: server.addr().port(),
+    });
+    wait_for(&r, "off", |s| *s == Status::Off);
+    assert!(r.offered_actions().is_empty());
+}
+
+#[test]
+fn a_press_while_disconnected_is_refused_and_never_sent_later() {
+    let rt = runtime();
+    let server = rt.block_on(
+        MockServer::builder()
+            .frames(frames(400))
+            .interval(Duration::from_millis(20))
+            .passphrase(PASS)
+            .actions([("v_lights", "lights_controller")])
+            .start(),
+    );
+    let port = server.addr().port();
+    let r = Reader::start(
+        ReaderConfig {
+            enabled: false,
+            port,
+        },
+        pass(PASS),
+        waker().0,
+    )
+    .unwrap();
+    r.set_actions_on(true);
+    assert_eq!(
+        outcome(r.press_action("v_lights")),
+        ActionOutcome::NotConnected
+    );
+    r.set_config(on(port));
+    wait_for(&r, "connected", Status::is_connected);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(server.counters().trigger_calls.is_empty());
+}
+
+#[test]
+fn the_games_own_switch_being_off_is_named() {
+    let rt = runtime();
+    let server = rt.block_on(
+        MockServer::builder()
+            .frames(frames(400))
+            .interval(Duration::from_millis(20))
+            .passphrase(PASS)
+            .actions([("v_lights", "lights_controller")])
+            .fail_trigger(tonic::Code::PermissionDenied, "off")
+            .start(),
+    );
+    let r = Reader::start(on(server.addr().port()), pass(PASS), waker().0).unwrap();
+    r.set_actions_on(true);
+    wait_for(&r, "connected", Status::is_connected);
+    assert_eq!(
+        outcome(r.press_action("v_lights")),
+        ActionOutcome::GameSwitchOff
+    );
 }

@@ -514,6 +514,7 @@ impl Shell {
     }
     /// The game's own telemetry: the Settings > Game telemetry section.
     pub fn attach_telemetry(&mut self, panel: TelemetryPanel) {
+        panel.set_log_path(self.log_path.as_deref());
         self.telemetry = Some(panel);
     }
     pub fn has_tray(&self) -> bool {
@@ -860,6 +861,9 @@ impl Shell {
                     BusMessage::HistoryUpdated(c) => self.counts = c.clone(),
                     BusMessage::LogStatus { path, open } => {
                         self.log_path = path.clone();
+                        if let Some(t) = &self.telemetry {
+                            t.set_log_path(path.as_deref());
+                        }
                         self.log_open = *open;
                     }
                     BusMessage::ArchiveProgress { done, total } => {

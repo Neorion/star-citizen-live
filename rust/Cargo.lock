@@ -2110,6 +2110,7 @@ dependencies = [
  "gc-capture",
  "gc-cargo",
  "gc-core",
+ "gc-gamekeys",
  "gc-insights",
  "gc-ledger",
  "gc-model",
@@ -2212,6 +2213,14 @@ dependencies = [
  "regex",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "gc-gamekeys"
+version = "0.1.0"
+dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
 ]
@@ -2503,6 +2512,7 @@ dependencies = [
  "sc-telemetry-mock",
  "sc-telemetry-proto",
  "tokio",
+ "tonic",
  "zeroize",
 ]
 

@@ -11,20 +11,30 @@
 use egui::{RichText, Ui};
 use gc_telemetry::secret::SecretStore;
 use gc_telemetry::{
-    Alert, AlertKind, AlertsOff, MomentSink, Passphrase, Reader, ReaderConfig, Snapshot, Status,
-    Waker,
+    ActionOutcome, Alert, AlertKind, AlertsOff, MomentSink, Passphrase, Reader, ReaderConfig,
+    Snapshot, Status, Waker,
 };
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
-use crate::settings::TelemetrySettings;
+use crate::settings::{ActionSettings, TelemetrySettings};
 
 /// The section's id in the Settings list.
 pub const SECTION: &str = "app/telemetry";
 /// Its title.
 pub const TITLE: &str = "Game telemetry";
+
+/// What the Cockpit's action buttons need to know.
+#[derive(Clone, Default)]
+pub struct ActionSetup {
+    pub settings: ActionSettings,
+    /// The folder that holds `Game.log` and the player's saved bindings.
+    pub game_dir: Option<PathBuf>,
+}
 
 /// The one telemetry reader, shared by Settings, the Cockpit tab and the
 /// shell's alerts. Empty until the player turns telemetry on.
@@ -33,6 +43,8 @@ pub struct TelemetryHub {
     reader: Arc<Mutex<Option<Reader>>>,
     /// Where derived moments go; set before the reader starts.
     sink: Arc<Mutex<Option<MomentSink>>>,
+    /// What the Cockpit's action buttons may do.
+    actions: Arc<Mutex<ActionSetup>>,
 }
 
 impl TelemetryHub {
@@ -75,6 +87,28 @@ impl TelemetryHub {
     pub fn active_alerts(&self) -> Vec<AlertKind> {
         self.with(Reader::active_alerts).unwrap_or_default()
     }
+    pub fn action_setup(&self) -> ActionSetup {
+        self.actions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    /// Apply the action switches here and in the reader.
+    pub fn set_actions(&self, settings: &ActionSettings) {
+        self.actions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .settings = settings.clone();
+        self.with(|r| r.set_actions_on(settings.enabled));
+    }
+    /// The actions the game offers now.
+    pub fn offered_actions(&self) -> Arc<[String]> {
+        self.with(Reader::offered_actions).unwrap_or_default()
+    }
+    /// One press, from a Cockpit button (`cockpit_actions.rs` only).
+    pub fn press_action(&self, name: &str) -> Option<Receiver<ActionOutcome>> {
+        self.with(|r| r.press_action(name))
+    }
     pub fn set_alerts_off(&self, off: AlertsOff) {
         self.with(|r| r.set_alerts_off(off));
     }
@@ -92,6 +126,7 @@ pub struct TelemetryPanel {
     note: Option<(String, bool)>,
     port_edit: String,
     show_licence: bool,
+    actions_ui: crate::cockpit_actions::ActionsSettingsUi,
 }
 
 impl TelemetryPanel {
@@ -111,7 +146,9 @@ impl TelemetryPanel {
             note: None,
             port_edit: settings.port.to_string(),
             show_licence: false,
+            actions_ui: Default::default(),
         };
+        p.hub.set_actions(&settings.actions);
         if settings.enabled {
             p.ensure_reader(settings);
         }
@@ -156,10 +193,22 @@ impl TelemetryPanel {
         ) {
             Ok(r) => {
                 r.set_alerts_off(settings.alerts.off_set());
+                r.set_actions_on(settings.actions.enabled);
                 self.hub.put(r);
             }
             Err(e) => self.note = Some((format!("The reader could not start: {e}"), true)),
         }
+    }
+
+    /// The game log in use; the player's saved bindings are beside it.
+    pub fn set_log_path(&self, log: Option<&str>) {
+        self.hub
+            .actions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .game_dir = log
+            .and_then(|l| Path::new(l).parent())
+            .map(Path::to_path_buf);
     }
 
     pub fn status(&self) -> Status {
@@ -302,6 +351,7 @@ impl TelemetryPanel {
         }
 
         changed |= crate::cockpit_alerts::settings_ui(ui, &mut settings.alerts, &self.hub);
+        changed |= self.actions_ui.show(ui, &mut settings.actions, &self.hub);
 
         ui.add_space(8.0);
         ui.label(

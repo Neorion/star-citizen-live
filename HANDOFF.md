@@ -1,6 +1,6 @@
 # HANDOFF: pick up here (any session, any machine)
 
-*Last updated 2026-12-26. Update this file whenever you
+*Last updated 2026-12-27. Update this file whenever you
 stop work. Every hand-over must include it (Neo's rule, 2026-12-19).*
 
 ## 1. Read these first, in this order
@@ -54,8 +54,11 @@ Short on purpose. Checked facts, with how each was checked, are in
   52108061253, second try: one voice test lost 1 of 20 packets on Windows the
   first time, in code this change does not touch).
   **Neo's decision, 2026-12-27:** the app may act in the game when the player
-  starts the action; this replaces "never presses anything" as the goal. Not
-  built: the code is still read-only. See package 5 in the same plan.
+  starts the action; this replaces "never presses anything". **Built the same
+  day, off by default, never tried in the game:** 13 Cockpit buttons that use
+  the game's action service, or press the player's key if they allow it. Code:
+  `cockpit_actions.rs`, `gc-telemetry/src/actions.rs`, `gc-gamekeys`. Rules and
+  the live checks still to do: `rust/docs/cockpit-actions-plan.md`.
   Grok Build: it is newer than the build you are reviewing. Report:
   `rust/docs/inbox/2026-12-27-claude-cockpit.md`. **Do not use `1a6cf5f`**: it
   failed the telemetry boundary test; the next commit fixes it.

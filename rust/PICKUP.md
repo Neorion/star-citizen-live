@@ -907,7 +907,8 @@ explanation with a support and privacy contact. The pre-release
    passphrase", "connected, N frames a second", "schema newer than this
    app"). The passphrase goes in the operating system's keychain, is never
    logged, never in SQLite, never in a crash report.
-5. Read-only by construction: the crate exposes no way to call
+5. *(Changed 2026-12-27: see `docs/cockpit-actions-plan.md`.)*
+   Read-only by construction: the crate exposes no way to call
    `TriggerGameAction` or `ListTriggerableActions`. A test fails the build
    if either name appears outside the SDK.
 6. One latest-frame cell for the screens (frames dropped, not queued, when

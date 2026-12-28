@@ -74,7 +74,8 @@ fan tools doing it is not permission.
 **4. Real models**
 - Only after B or written permission allows it.
 
-**5. Actions the player starts** (design not approved, nothing built)
+**5. Actions the player starts** (approved and built 2026-12-27, see
+[`cockpit-actions-plan.md`](cockpit-actions-plan.md); not yet tried in the game)
 
 Neo, 2026-12-27: "I want to revert on the not pressing buttons. The app should
 have the ability to do it if the user initiates it. This would extend to
@@ -111,10 +112,9 @@ project Friday in future as a copilot feature."
 - **Friday later:** a spoken or typed request may count as the player's
   "accessible input" (inferred). Friday acting by itself does not. One request
   that sets off several actions is unclear: ask the game maker first.
-- **Changes when built:** the test `no_code_of_ours_can_trigger_a_game_action`
-  becomes "only the one action module can"; the "never presses" wording in
-  `gc-telemetry`, `cockpit_alerts.rs` and `docs/game-telemetry.md` is updated
-  in the same change. Until then both stay, because they are still true.
+- **Changed with it:** the source check now allows one file to use the service
+  and one crate to press keys, asked only by the buttons. The "never presses"
+  wording changed, except for alerts, where it is still true.
 
 ## Spooner features, and where we stand
 

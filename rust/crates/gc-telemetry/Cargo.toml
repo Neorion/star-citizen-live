@@ -1,6 +1,6 @@
 [package]
 name = "gc-telemetry"
-description = "Reads the game's own telemetry stream (CIG's Star Citizen SDK) on this PC, read-only: no game actions, nothing leaves the device."
+description = "Reads the game's own telemetry stream (CIG's Star Citizen SDK) on this PC, and sends one game action when the player presses its button. Nothing leaves the device."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -29,4 +29,5 @@ keyring = { version = "3.6.3", default-features = false, features = ["linux-nati
 
 [dev-dependencies]
 sc-telemetry-mock = { git = "https://github.com/cig-oss/starcitizen-sdk", rev = "6142464dc436238ea2b69ba714de5605272742ea" }
+tonic = { version = "0.14", default-features = false }
 tokio = { version = "1.45", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }

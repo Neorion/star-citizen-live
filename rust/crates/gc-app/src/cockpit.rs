@@ -8,8 +8,9 @@
 //! holds the alerts. Below, with telemetry on or off: where you left your
 //! ships ([`gc_travel::ships`]). Design: `rust/docs/cockpit-one-screen.md`.
 //!
-//! It reads the shared [`TelemetryHub`] and draws; it sends nothing to the
-//! game or to anyone else. Only
+//! It reads the shared [`TelemetryHub`] and draws. The action buttons
+//! (`cockpit_actions.rs`, off by default) are the one part that acts in the
+//! game, on a click. Only
 //! your own data is shown (the game sends no one else's), and your player
 //! handle and balance are never read.
 
@@ -23,6 +24,7 @@ use gc_travel::ships::{self, ShipsHandle, ShipsPanel};
 use gc_ui_kit::{theme, widgets};
 use std::time::Duration;
 
+use crate::cockpit_actions::ActionsPanel;
 use crate::telemetry_view::TelemetryHub;
 
 // Private to this tab: it draws what the Cockpit hands it and nothing else.
@@ -42,11 +44,13 @@ pub struct CockpitScreen {
     hub: TelemetryHub,
     ships: ShipsHandle,
     ships_panel: ShipsPanel,
+    actions: ActionsPanel,
 }
 
 impl CockpitScreen {
     pub fn new(hub: TelemetryHub, ships: ShipsHandle) -> Self {
         CockpitScreen {
+            actions: ActionsPanel::new(hub.clone()),
             hub,
             ships,
             ships_panel: ShipsPanel::default(),
@@ -74,6 +78,10 @@ impl Screen for CockpitScreen {
                     // Notice when the game comes up.
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
+                if self.actions.works_offline() {
+                    ui.add_space(12.0);
+                    self.actions.show(ui);
+                }
                 // Works from the game log too, so it shows either way.
                 ui.add_space(12.0);
                 egui::ScrollArea::vertical()
@@ -85,12 +93,19 @@ impl Screen for CockpitScreen {
         ui.ctx().request_repaint_after(REFRESH);
         let active = self.hub.active_alerts();
         let now = ships::ms(&ships::now_stamp()).unwrap_or(0);
-        let height = ui.available_height();
+        // Every button is for a ship.
+        let actions = self.actions.is_on() && snap.ship.is_some();
+        let room = if actions { ACTIONS_H + GAP } else { 0.0 };
+        let height = ui.available_height() - room;
         egui::ScrollArea::vertical()
             .id_salt("gc-cockpit")
             .show(ui, |ui| {
                 cockpit(ui, &snap, &active, height, now);
                 ui.add_space(GAP);
+                if actions {
+                    self.actions.show(ui);
+                    ui.add_space(GAP);
+                }
                 self.ships(ui);
             });
     }
@@ -136,6 +151,8 @@ fn not_connected(ui: &mut Ui, status: &Status) -> bool {
 const GAP: f32 = 8.0;
 /// The bottom line.
 const STRIP_H: f32 = 38.0;
+/// Room kept for the action buttons: a title line and two rows.
+pub(crate) const ACTIONS_H: f32 = 82.0;
 /// Power, warning lights and weapons.
 const SYSTEMS_H: f32 = 126.0;
 /// The same in a narrow window, where the lights need more rows.
@@ -1058,6 +1075,8 @@ mod tests {
         // The window opens at 1280 x 820; the tabs and top bar take about 90.
         for in_ship in [true, false] {
             assert!(Grid::new(1240.0, 700.0, in_ship).height <= 700.0);
+            let room = 700.0 - ACTIONS_H - GAP;
+            assert!(Grid::new(1240.0, room, in_ship).height <= room);
         }
     }
 
@@ -1255,6 +1274,15 @@ mod tests {
                     continue;
                 }
                 theme::set_look(Look::new(profile, BRIDGE_ACCENTS[0].1));
+                let hub = TelemetryHub::default();
+                hub.set_actions(&crate::settings::ActionSettings {
+                    enabled: true,
+                    key_presses: true,
+                    keys: [("v_lights", "l"), ("v_toggle_landing_system", "n")]
+                        .map(|(a, k)| (a.to_string(), k.to_string()))
+                        .into(),
+                });
+                let mut actions = ActionsPanel::new(hub);
                 let mut themed = false;
                 let mut h = egui_kittest::Harness::builder()
                     .with_size(size)
@@ -1268,7 +1296,16 @@ mod tests {
                         let rect = ui.max_rect();
                         widgets::fx::backdrop(ui.painter(), rect, 3.0);
                         let height = ui.available_height();
-                        cockpit(ui, &s, &active, height, 0);
+                        let room = if s.ship.is_some() {
+                            ACTIONS_H + GAP
+                        } else {
+                            0.0
+                        };
+                        cockpit(ui, &s, &active, height - room, 0);
+                        if s.ship.is_some() {
+                            ui.add_space(GAP);
+                            actions.show(ui);
+                        }
                     });
                 h.run_steps(3);
                 let file = dir.join(format!("{name}-{}.png", profile.id()));

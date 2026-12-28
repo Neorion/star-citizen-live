@@ -10,9 +10,9 @@
 //!
 //! Rules this crate keeps, and tests check (tests/boundaries.rs):
 //!
-//! - **Read-only.** It never calls `TriggerGameAction` or
-//!   `ListTriggerableActions` and never reads the SDK's actions or channel
-//!   receivers, so nothing it shows can press anything in the game.
+//! - **Actions only when the player presses.** [`actions`] is the one file
+//!   that can ask the game to do something. It is off by default, sends one
+//!   action per press, and no reading, alert or timer leads to it.
 //! - **Local only.** It dials `127.0.0.1` only. Only `gc-app` depends on it;
 //!   no server route, Fabric message, overlay group view, voice payload or
 //!   dashboard field carries telemetry.
@@ -26,6 +26,7 @@
 //!   snapshot and hands the app the alerts that just started; nothing is
 //!   ever sent to the game.
 
+mod actions;
 pub mod alerts;
 pub mod moments;
 mod reader;
@@ -33,6 +34,7 @@ pub mod secret;
 mod snapshot;
 mod status;
 
+pub use actions::ActionOutcome;
 pub use alerts::{Alert, AlertKind, AlertsOff, Severity};
 pub use moments::{HealthMinute, LeftShip, Moment, MomentSink};
 pub use reader::{Reader, ReaderConfig, Waker};
@@ -76,12 +78,16 @@ pub const EXPLANATION: &[(&str, &str)] = &[
          your vitals, and where you left your ships. Alerts (incoming missile, low fuel, pull up and more) show at the top of \
          the window and play a short sound; each one can be turned off. Your tracked \
          contract shows on the overlay, the Cargo tab marks the stop you are at and, if the \
-         game's Debug Info option is on, the Stability tab shows server frame rate and ping.",
+         game's Debug Info option is on, the Stability tab shows server frame rate and ping. \
+         If you turn them on, buttons in the Cockpit do one thing in the game per press, such \
+         as landing gear or lights: through the game's own action service or, if you allow it, \
+         by pressing your key for it.",
     ),
     (
         "What it never does",
-        "It never presses, triggers or changes anything in the game: alerts only show and \
-         sound. It never connects to another computer: only 127.0.0.1 on this PC. It never reads other players' data.",
+        "It never acts in the game by itself: only your press on an action button does, once \
+         per press, and those buttons are off until you turn them on. Alerts only show and \
+         sound. It never changes the game's files. It never connects to another computer: only 127.0.0.1 on this PC. It never reads other players' data.",
     ),
     (
         "How it uses your data",
@@ -101,8 +107,8 @@ pub const EXPLANATION: &[(&str, &str)] = &[
     (
         "Limits",
         "Off by default. Works only while the game runs with Game Telemetry turned on in \
-         Options > Comms, FOIP, VR & Head Tracking. Leave Game Telemetry Actions off and Local \
-         Services Access on Local Only: this app needs neither. CIG may change or end the \
+         Options > Comms, FOIP, VR & Head Tracking. Turn on Game Telemetry Actions \
+         only if you want the action buttons. Leave Local Services Access on Local Only. CIG may change or end the \
          stream with any game update.",
     ),
 ];
