@@ -47,8 +47,9 @@ Short on purpose. Checked facts, with how each was checked, are in
 | Shared notes for all agents | Claude Code | Done 2026-12-26: `rust/docs/collab/` and `rust/docs/inbox/` |
 
 - **New 2026-12-29: the On Foot page** (Neo: "Build On Foot page"), package 1
-  of `rust/docs/cockpit-parity-plan.md`. Committed locally; **not pushed and
-  not in the test app until Neo says so**. A 3D armoured figure of our own
+  of `rust/docs/cockpit-parity-plan.md`. Pushed on 2026-12-29 at Neo's word
+  (code: `7b983c4`); it goes in the test app once GitHub's checks pass, see
+  "Windows test app" below. A 3D armoured figure of our own
   that you can turn and zoom, showing what `Game.log` says is worn and carried,
   beside vitals, surroundings and the tracked contract.
   - Code: `gc-insights/src/gear.rs` (what is worn, saved in
