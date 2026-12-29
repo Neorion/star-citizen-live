@@ -87,6 +87,10 @@ Short on purpose. Checked facts, with how each was checked, are in
 - **Upstream moved (new):** `feature/passport` went from our base `dfbe14d` to
   `5907e95` on 2026-12-21 and can now share telemetry with other players. Our
   rule is that telemetry stays on this PC. **Do not sync** until Neo decides.
+- **Name:** Neo calls the server boundary idea **Tripwire** (2026-12-29):
+  knowing when you cross between game servers, and which server covers which
+  area. Groundwork: `gc-insights/src/shards/`. Its handoff lines are inferred
+  evidence, not proof of a boundary.
 - **Decisions waiting on Neo:** [`OPEN.md`](rust/docs/collab/OPEN.md).
   **Older documents that are out of date:**
   [`DOC-DRIFT.md`](rust/docs/collab/DOC-DRIFT.md). History of each round:
