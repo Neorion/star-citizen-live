@@ -4,8 +4,9 @@
 //! Every reading has a fixed place ([`Grid`]), so you learn where to look. In a
 //! ship: the ship and its shields (`cockpit_ship.rs`), flight numbers,
 //! fuel, quantum travel, you, the contract you track, power, warning lights and
-//! weapons. On foot: you, the air around you and the contract. A bottom line
-//! holds the alerts. Below, with telemetry on or off: where you left your
+//! weapons. On foot, or on request in a ship: what you wear and carry, you, the
+//! air around you and the contract (`cockpit_foot.rs`). A bottom line holds the
+//! alerts. Below, with telemetry on or off: where you left your
 //! ships ([`gc_travel::ships`]). Design: `rust/docs/cockpit-one-screen.md`.
 //!
 //! It reads the shared [`TelemetryHub`] and draws. The action buttons
@@ -15,6 +16,7 @@
 //! handle and balance are never read.
 
 use egui::{vec2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui};
+use gc_insights::gear::{self, GearHandle};
 use gc_screen::{Action, Cx, Screen};
 use gc_telemetry::{
     ContractInfo, Light, QuantumInfo, ShipPanel, Snapshot, Status, Vitals, WeaponsPanel,
@@ -28,6 +30,8 @@ use crate::cockpit_actions::ActionsPanel;
 use crate::telemetry_view::TelemetryHub;
 
 // Private to this tab: it draws what the Cockpit hands it and nothing else.
+#[path = "cockpit_foot.rs"]
+mod cockpit_foot;
 #[path = "cockpit_ship.rs"]
 mod cockpit_ship;
 
@@ -45,15 +49,22 @@ pub struct CockpitScreen {
     ships: ShipsHandle,
     ships_panel: ShipsPanel,
     actions: ActionsPanel,
+    gear: GearHandle,
+    foot: cockpit_foot::FootPage,
+    /// The player asked for the On Foot page while in a ship.
+    foot_in_ship: bool,
 }
 
 impl CockpitScreen {
-    pub fn new(hub: TelemetryHub, ships: ShipsHandle) -> Self {
+    pub fn new(hub: TelemetryHub, ships: ShipsHandle, gear: GearHandle) -> Self {
         CockpitScreen {
             actions: ActionsPanel::new(hub.clone()),
             hub,
             ships,
             ships_panel: ShipsPanel::default(),
+            gear,
+            foot: Default::default(),
+            foot_in_ship: false,
         }
     }
 }
@@ -66,17 +77,25 @@ impl Screen for CockpitScreen {
         "Cockpit"
     }
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx<'_>) {
+        // Nothing saved and nothing heard yet: read the recent logs once.
+        if self.gear.take_unread() {
+            cx.actions.push(Action::Replay(gear::NAME.to_string()));
+        }
+        let outfit = self.gear.outfit();
         let status = self.hub.status();
-        let snap = match (&status, self.hub.snapshot()) {
-            (Status::Connected { .. }, Some(s)) => s,
-            _ => {
+        let snap = match status {
+            Status::Connected { .. } => self.hub.snapshot(),
+            _ => None,
+        };
+        if snap.is_none() {
+            if !matches!(status, Status::Off) {
+                // Notice when the game comes up.
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
+            }
+            if outfit.is_empty() {
                 if not_connected(ui, &status) {
                     cx.actions
                         .push(Action::Navigate(SETTINGS_ROUTE.to_string()));
-                }
-                if !matches!(status, Status::Off) {
-                    // Notice when the game comes up.
-                    ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
                 if self.actions.works_offline() {
                     ui.add_space(12.0);
@@ -89,18 +108,54 @@ impl Screen for CockpitScreen {
                     .show(ui, |ui| self.ships(ui));
                 return;
             }
-        };
-        ui.ctx().request_repaint_after(REFRESH);
+        } else {
+            ui.ctx().request_repaint_after(REFRESH);
+        }
+        let in_ship = snap.as_ref().is_some_and(|s| s.ship.is_some());
+        // Leaving the seat shows it anyway; the next ship starts on flight.
+        self.foot_in_ship &= in_ship;
         let active = self.hub.active_alerts();
         let now = ships::ms(&ships::now_stamp()).unwrap_or(0);
         // Every button is for a ship.
-        let actions = self.actions.is_on() && snap.ship.is_some();
+        let actions = if snap.is_some() {
+            self.actions.is_on() && in_ship
+        } else {
+            self.actions.works_offline()
+        };
         let room = if actions { ACTIONS_H + GAP } else { 0.0 };
         let height = ui.available_height() - room;
         egui::ScrollArea::vertical()
             .id_salt("gc-cockpit")
             .show(ui, |ui| {
-                cockpit(ui, &snap, &active, height, now);
+                match &snap {
+                    Some(s) if in_ship && !self.foot_in_ship => {
+                        self.foot_in_ship = cockpit(ui, s, &active, height, now);
+                    }
+                    _ => {
+                        let asked = self.foot.show(
+                            ui,
+                            &cockpit_foot::Foot {
+                                outfit: &outfit,
+                                gear_error: self.gear.error(),
+                                snap: snap.as_ref(),
+                                status: &status,
+                                active: &active,
+                                now_ms: now,
+                            },
+                            height,
+                        );
+                        if asked.flight {
+                            self.foot_in_ship = false;
+                        }
+                        if asked.settings {
+                            cx.actions
+                                .push(Action::Navigate(SETTINGS_ROUTE.to_string()));
+                        }
+                        if asked.reread {
+                            cx.actions.push(Action::Replay(gear::NAME.to_string()));
+                        }
+                    }
+                }
                 ui.add_space(GAP);
                 if actions {
                     self.actions.show(ui);
@@ -157,24 +212,22 @@ pub(crate) const ACTIONS_H: f32 = 82.0;
 const SYSTEMS_H: f32 = 126.0;
 /// The same in a narrow window, where the lights need more rows.
 const SYSTEMS_NARROW_H: f32 = 200.0;
-/// The main row on foot: less to show, so your ships list moves up.
-const FOOT_H: f32 = 260.0;
 /// The least the main rows get; a shorter window scrolls.
 const MAIN_MIN_H: f32 = 430.0;
 /// Below this width the grid stacks to two columns.
 const WIDE: f32 = 960.0;
 
-/// Where every cell goes. Cells a view does not use are `None`.
+/// Where every cell of the ship view goes.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Grid {
     height: f32,
-    /// The ship drawing, or "You" on foot.
+    /// The ship drawing.
     hero: Option<Rect>,
     speed: Option<Rect>,
     altitude: Option<Rect>,
     g_force: Option<Rect>,
     heading: Option<Rect>,
-    /// Fuel and quantum, or the air around you on foot.
+    /// Fuel and quantum.
     fuel: Option<Rect>,
     you: Option<Rect>,
     contract: Option<Rect>,
@@ -186,19 +239,16 @@ struct Grid {
 
 impl Grid {
     /// The layout for a page `w` wide with `h` to fill, measured from (0, 0).
-    fn new(w: f32, h: f32, in_ship: bool) -> Grid {
+    fn new(w: f32, h: f32) -> Grid {
         let mut g = Grid::default();
         let rect =
             |x: f32, y: f32, w: f32, h: f32| Some(Rect::from_min_size(Pos2::new(x, y), vec2(w, h)));
         let wide = w >= WIDE;
         let systems_h = if wide { SYSTEMS_H } else { SYSTEMS_NARROW_H };
-        let systems = if in_ship { systems_h + GAP } else { 0.0 };
         // Narrow: the top block, then you and the contract.
-        let top = if in_ship { 440.0 } else { 300.0 };
-        let main = if wide && !in_ship {
-            FOOT_H
-        } else if wide {
-            (h - systems - STRIP_H - GAP).max(MAIN_MIN_H)
+        let top = 440.0;
+        let main = if wide {
+            (h - systems_h - GAP - STRIP_H - GAP).max(MAIN_MIN_H)
         } else {
             top + GAP + 172.0
         };
@@ -208,37 +258,25 @@ impl Grid {
             let mid = w - left - right - 2.0 * GAP;
             let (mx, rx) = (left + GAP, left + mid + 2.0 * GAP);
             g.contract = rect(rx, 0.0, right, main);
-            if in_ship {
-                let you_h = 132.0;
-                g.hero = rect(0.0, 0.0, left, main - you_h - GAP);
-                g.you = rect(0.0, main - you_h, left, you_h);
-                g.dials(mx, 0.0, mid, main);
-            } else {
-                g.hero = rect(0.0, 0.0, left, main);
-                g.fuel = rect(mx, 0.0, mid, main);
-            }
+            let you_h = 132.0;
+            g.hero = rect(0.0, 0.0, left, main - you_h - GAP);
+            g.you = rect(0.0, main - you_h, left, you_h);
+            g.dials(mx, 0.0, mid, main);
         } else {
             let half = ((w - GAP) / 2.0).floor();
             let (x2, low) = (half + GAP, main - top - GAP);
             g.hero = rect(0.0, 0.0, half, top);
-            if in_ship {
-                g.dials(x2, 0.0, w - x2, top);
-                g.you = rect(0.0, top + GAP, half, low);
-                g.contract = rect(x2, top + GAP, w - x2, low);
-            } else {
-                g.fuel = rect(x2, 0.0, w - x2, top);
-                g.contract = rect(0.0, top + GAP, w, low);
-            }
+            g.dials(x2, 0.0, w - x2, top);
+            g.you = rect(0.0, top + GAP, half, low);
+            g.contract = rect(x2, top + GAP, w - x2, low);
         }
         let mut y = main + GAP;
-        if in_ship {
-            let third = ((w - 2.0 * GAP) / 3.0).floor();
-            g.power = rect(0.0, y, third, systems_h);
-            g.lights = rect(third + GAP, y, third, systems_h);
-            let x = 2.0 * (third + GAP);
-            g.weapons = rect(x, y, w - x, systems_h);
-            y += systems;
-        }
+        let third = ((w - 2.0 * GAP) / 3.0).floor();
+        g.power = rect(0.0, y, third, systems_h);
+        g.lights = rect(third + GAP, y, third, systems_h);
+        let x = 2.0 * (third + GAP);
+        g.weapons = rect(x, y, w - x, systems_h);
+        y += systems_h + GAP;
         g.strip = rect(0.0, y, w, STRIP_H);
         g.height = y + STRIP_H;
         g
@@ -284,16 +322,17 @@ impl Grid {
     }
 }
 
-/// The whole cockpit, `height` tall when it fits. `now_ms` is UTC, for the
-/// contract's time limit.
+/// The ship view, `height` tall when it fits. `now_ms` is UTC, for the
+/// contract's time limit. Returns true when the player asked for the On Foot
+/// page.
 fn cockpit(
     ui: &mut Ui,
     s: &Snapshot,
     active: &[gc_telemetry::AlertKind],
     height: f32,
     now_ms: i64,
-) {
-    let grid = Grid::new(ui.available_width(), height, s.ship.is_some());
+) -> bool {
+    let grid = Grid::new(ui.available_width(), height);
     let (page, _) = ui.allocate_exact_size(vec2(ui.available_width(), grid.height), Sense::hover());
     let mut put = |r: Option<Rect>, title: &str, add: &mut dyn FnMut(&mut Ui)| {
         if let Some(r) = r {
@@ -365,32 +404,6 @@ fn cockpit(
             Some(w) => weapons_cell(ui, w),
             None => not_reported(ui),
         });
-    } else {
-        put(grid.hero, "You", &mut |ui| {
-            header(ui, s);
-            if s.is_piloting() || s.vehicle.is_some() {
-                note(
-                    ui,
-                    "In a ship, but the game sends no instruments for this seat.",
-                );
-                ui.add_space(6.0);
-            }
-            match &s.vitals {
-                Some(v) => vitals(ui, v),
-                None => not_reported(ui),
-            }
-        });
-        put(grid.fuel, "Around you", &mut |ui| {
-            match &s.vitals {
-                Some(v) => surroundings(ui, v),
-                None => not_reported(ui),
-            }
-            if let Some(q) = &s.quantum {
-                ui.add_space(10.0);
-                widgets::section_label(ui, "Quantum travel");
-                quantum(ui, q);
-            }
-        });
     }
     put(grid.contract, "Tracked contract", &mut |ui| {
         contract_cell(ui, s.contract.as_ref(), now_ms)
@@ -398,6 +411,9 @@ fn cockpit(
     if let Some(r) = grid.strip {
         strip(ui, r.translate(page.min.to_vec2()), s, active);
     }
+    grid.hero.is_some_and(|r| {
+        cockpit_foot::corner_button(ui, r.translate(page.min.to_vec2()), "On foot")
+    })
 }
 
 /// One titled cell in a fixed place. Its contents scroll if they don't fit, so
@@ -833,27 +849,6 @@ fn vitals(ui: &mut Ui, v: &Vitals) {
     }
 }
 
-fn surroundings(ui: &mut Ui, v: &Vitals) {
-    ui.horizontal_wrapped(|ui| {
-        match v.breathable {
-            Some(true) => {
-                widgets::stat_tile(ui, "yes", "breathable air", Some(theme::success()));
-            }
-            Some(false) => {
-                widgets::stat_tile(ui, "no", "breathable air", Some(theme::warning()));
-            }
-            None => {}
-        }
-        if let Some(t) = v.outside_temp_c {
-            widgets::stat_tile(ui, &format!("{t:.0} °C"), "outside", None);
-        }
-        widgets::stat_tile(ui, &format!("{:.2} G", v.gravity), "gravity", None);
-        if let Some(r) = v.radiation.filter(|r| *r > 0.0) {
-            widgets::stat_tile(ui, &format!("{r:.1}"), "radiation", Some(theme::warning()));
-        }
-    });
-}
-
 /// A labelled bar for a 0-to-1 value that fills the width it is given, amber
 /// below `warn` and red below `danger`. A missing value shows as "not
 /// reported".
@@ -1026,8 +1021,8 @@ mod tests {
     fn no_cell_overlaps_another_or_leaves_the_page() {
         for w in [700.0, 959.0, 960.0, 1240.0, 2560.0] {
             for h in [300.0, 700.0, 1300.0] {
-                for in_ship in [true, false] {
-                    let g = Grid::new(w, h, in_ship);
+                {
+                    let g = Grid::new(w, h);
                     let page = Rect::from_min_size(Pos2::ZERO, vec2(w, g.height)).expand(0.01);
                     let cells = g.cells();
                     for (i, a) in cells.iter().enumerate() {
@@ -1073,11 +1068,9 @@ mod tests {
     #[test]
     fn a_normal_window_needs_no_scrolling() {
         // The window opens at 1280 x 820; the tabs and top bar take about 90.
-        for in_ship in [true, false] {
-            assert!(Grid::new(1240.0, 700.0, in_ship).height <= 700.0);
-            let room = 700.0 - ACTIONS_H - GAP;
-            assert!(Grid::new(1240.0, room, in_ship).height <= room);
-        }
+        assert!(Grid::new(1240.0, 700.0).height <= 700.0);
+        let room = 700.0 - ACTIONS_H - GAP;
+        assert!(Grid::new(1240.0, room).height <= room);
     }
 
     fn ship_snapshot() -> Snapshot {
@@ -1154,35 +1147,6 @@ mod tests {
         h.get_by_label("1 of 3 steps done");
         h.get_by_label("2m 05s left");
         h.get_by_label_contains("Stanton");
-    }
-
-    #[test]
-    fn on_foot_shows_vitals() {
-        use egui_kittest::kittest::Queryable;
-        let s = Snapshot {
-            game_state: "In the universe",
-            vitals: Some(Vitals {
-                health: Some(0.25),
-                oxygen: Some(1.0),
-                hunger: Some(0.7),
-                thirst: Some(0.7),
-                heart_rate: 72.0,
-                gravity: 1.0,
-                breathable: Some(true),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let mut h = egui_kittest::Harness::builder()
-            .with_size(vec2(1000.0, 700.0))
-            .build_ui(move |ui| {
-                theme::apply(ui.ctx());
-                cockpit(ui, &s, &[], 660.0, 0);
-            });
-        h.run_steps(2);
-        h.get_by_label("On foot");
-        h.get_by_label("Health 25 %");
-        h.get_by_label("Thirst 70 %");
     }
 
     #[test]
@@ -1265,8 +1229,9 @@ mod tests {
                 vec![A::HullCritical, A::ShieldFaceDown],
                 vec2(1256.0, 716.0),
             ),
-            ("foot", foot, vec![], vec2(1256.0, 716.0)),
+            ("foot", foot.clone(), vec![], vec2(1256.0, 716.0)),
             ("narrow", calm, vec![], vec2(700.0, 840.0)),
+            ("foot-narrow", foot, vec![], vec2(700.0, 840.0)),
         ];
         for profile in Profile::ALL {
             for (name, s, active, size) in shots.clone() {
@@ -1283,6 +1248,7 @@ mod tests {
                         .into(),
                 });
                 let mut actions = ActionsPanel::new(hub);
+                let mut page = cockpit_foot::FootPage::default();
                 let mut themed = false;
                 let mut h = egui_kittest::Harness::builder()
                     .with_size(size)
@@ -1301,10 +1267,20 @@ mod tests {
                         } else {
                             0.0
                         };
-                        cockpit(ui, &s, &active, height - room, 0);
                         if s.ship.is_some() {
+                            cockpit(ui, &s, &active, height - room, 0);
                             ui.add_space(GAP);
                             actions.show(ui);
+                        } else {
+                            let foot = cockpit_foot::Foot {
+                                outfit: &cockpit_foot::tests::full(),
+                                gear_error: None,
+                                snap: Some(&s),
+                                status: &Status::Off,
+                                active: &active,
+                                now_ms: cockpit_foot::tests::NOW,
+                            };
+                            page.show(ui, &foot, height);
                         }
                     });
                 h.run_steps(3);

@@ -18,6 +18,7 @@ pub mod autolock;
 pub mod cockpit;
 pub mod cockpit_actions;
 pub mod cockpit_alerts;
+pub mod figure3d;
 pub mod links;
 pub mod moment_links;
 pub mod overlay_view;
@@ -63,6 +64,8 @@ pub struct LocalStores {
     pub stability: gc_stability::StabilityHandle,
     /// The disconnect safety net's records.
     pub safety: gc_safety::SafetyHandle,
+    /// What you wear and carry, from the game log.
+    pub gear: gc_insights::gear::GearHandle,
 }
 
 /// [`assemble`], with the local stores.
@@ -120,6 +123,7 @@ pub fn assemble_with_stores(
         cargo,
         stability,
         safety,
+        gear: insights.gear,
     };
     (r, obs, feeds, stores)
 }

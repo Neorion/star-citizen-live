@@ -194,6 +194,7 @@ fn the_app_keeps_telemetry_out_of_what_it_shares() {
     let allowed = [
         "telemetry_view.rs",
         "cockpit.rs",
+        "cockpit_foot.rs",
         "cockpit_alerts.rs",
         "cockpit_actions.rs",
         "moment_links.rs",
@@ -216,6 +217,16 @@ fn the_app_keeps_telemetry_out_of_what_it_shares() {
         }
     }
     assert!(hits.is_empty(), "telemetry used in: {hits:?}");
+
+    // The On Foot page is on the list as a part of the Cockpit tab: private
+    // to it, and it only draws.
+    let tab = std::fs::read_to_string(src.join("cockpit.rs")).unwrap();
+    assert!(tab.lines().any(|l| l == "mod cockpit_foot;"));
+    let page = std::fs::read_to_string(src.join("cockpit_foot.rs")).unwrap();
+    let page = page.split("#[cfg(test)]").next().unwrap();
+    for word in ["gc_screen", "std::fs", "std::net", "serde_json", "Remote"] {
+        assert!(!page.contains(word), "the On Foot page uses {word}");
+    }
 }
 
 /// What the reader feeds on this PC: the saved ship places, the minutes of

@@ -1,6 +1,9 @@
 # Cockpit: matching Spooner Systems (proposal, 2026-12-27)
 
-**Status: proposal. Nothing here is built or approved.** Neo said of the new
+**Status, 2026-12-29:** package 5 (action buttons) is built. **Package 1 is
+built in part**: the 3D figure, what is worn and carried, and the vitals and
+surroundings tiles. Still open in it: faults 1 to 3 and the heartbeat line. The rest is a
+proposal. Neo said of the new
 Cockpit: "still very basic, no FPS armor model".
 
 Checked by reading Spooner 0.2.5's readme, licence, files and live On Foot
@@ -48,7 +51,7 @@ fan tools doing it is not permission.
 
 ## Packages
 
-**1. On Foot and real 3D (recommended first)**
+**1. On Foot and real 3D (built in part, 2026-12-29)**
 - A 3D view in the app we can turn with the mouse, with the hologram glow.
 - Our own armoured figure. Helmet, torso, arms, legs, backpack and undersuit
   each follow what the log says is worn, with the item's name beside it.

@@ -1,6 +1,6 @@
 # HANDOFF: pick up here (any session, any machine)
 
-*Last updated 2026-12-27. Update this file whenever you
+*Last updated 2026-12-29. Update this file whenever you
 stop work. Every hand-over must include it (Neo's rule, 2026-12-19).*
 
 ## 1. Read these first, in this order
@@ -46,7 +46,32 @@ Short on purpose. Checked facts, with how each was checked, are in
 | One-screen Cockpit (`cockpit.rs`, `cockpit_ship.rs`) | Claude Code | Done 2026-12-27, in the test app. Design: `rust/docs/cockpit-one-screen.md` |
 | Shared notes for all agents | Claude Code | Done 2026-12-26: `rust/docs/collab/` and `rust/docs/inbox/` |
 
-- **New 2026-12-27: Cockpit on one screen**, at Neo's request. Tested with
+- **New 2026-12-29: the On Foot page** (Neo: "Build On Foot page"), package 1
+  of `rust/docs/cockpit-parity-plan.md`. Committed locally; **not pushed and
+  not in the test app until Neo says so**. A 3D armoured figure of our own
+  that you can turn and zoom, showing what `Game.log` says is worn and carried,
+  beside vitals, surroundings and the tracked contract.
+  - Code: `gc-insights/src/gear.rs` (what is worn, saved in
+    `insights/gear.json`), `gc-app/src/figure3d.rs` (3D view, needs OpenGL
+    3.3), `gc-app/src/cockpit_foot.rs` (the page), `rust/tools/figure/` (makes
+    the model `assets/figure.bin`; no game artwork in it).
+  - Verified: pictures from a real window (`cargo run -p gc-app --example
+    foot_pictures -- <folder>`), including turning and pointing at a piece; the
+    gear matched the newest list in a real log.
+  - **The main menu's character has its own gear in the same log lines.** It is
+    told apart by `gamerules="SC_Frontend"`. On 121 real logs no torso armour
+    was listed in the menu, and 225 menu outfits were.
+  - **Not verified:** the page with live telemetry, and by Neo in the game.
+  - Checks on the final code, Neo's PC: format, lint and all tests pass except
+    `perf_mode_writes_a_report_without_a_window`, which failed here before too.
+  - **Memory:** the figure adds about 30 MB in use, and 130 MB reserved
+    (debug build, small test window, two runs). The whole app was not measured;
+    it was already over the 150 MB target.
+  - The boundary test now lists `cockpit_foot.rs` as part of the Cockpit tab and
+    fails if that page uses files, the network or sharing.
+  - Known limits: dropped, sold or used items stay listed until the next spawn;
+    one figure shape for all armour makers.
+- **2026-12-27: Cockpit on one screen**, at Neo's request. Tested with
   made-up data. **Seen on 2026-12-27 in the running app with live telemetry**
   (landed, in a ship): it works, with four faults. Neo finds it "still very
   basic". Next step is a proposal waiting for Neo:

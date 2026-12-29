@@ -91,7 +91,11 @@ fn main() -> eframe::Result {
             let telemetry_hub = gc_app::telemetry_view::TelemetryHub::default();
             registry.tab(
                 gc_app::cockpit::ORDER,
-                gc_app::cockpit::CockpitScreen::new(telemetry_hub.clone(), stores.ships.clone()),
+                gc_app::cockpit::CockpitScreen::new(
+                    telemetry_hub.clone(),
+                    stores.ships.clone(),
+                    stores.gear.clone(),
+                ),
             );
             let mut cfg = RuntimeConfig::for_app(&data_dir, &app_settings);
             cfg.core.observers = observers;
