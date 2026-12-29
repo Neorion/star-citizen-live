@@ -49,7 +49,9 @@ Short on purpose. Checked facts, with how each was checked, are in
 - **New 2026-12-29: the On Foot page** (Neo: "Build On Foot page"), package 1
   of `rust/docs/cockpit-parity-plan.md`. Pushed on 2026-12-29 at Neo's word
   (code: `7b983c4`); it goes in the test app once GitHub's checks pass, see
-  "Windows test app" below. A 3D armoured figure of our own
+  "Windows test app" below. **Don't use `daaa132`**: its lint failed on Linux
+  (the picture tool's `image` library was Windows only); the next commit fixes
+  that. A 3D armoured figure of our own
   that you can turn and zoom, showing what `Game.log` says is worn and carried,
   beside vitals, surroundings and the tracked contract.
   - Code: `gc-insights/src/gear.rs` (what is worn, saved in

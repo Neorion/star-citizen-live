@@ -72,6 +72,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [dev-dependencies]
+# The picture tool (examples/foot_pictures.rs) saves PNGs on every system.
+image = { version = "0.25", default-features = false, features = ["png"] }
 gc-parse = { path = "../gc-parse" }
 gc-store = { path = "../gc-store" }
 gc-screen = { path = "../gc-screen", features = ["testing"] }
