@@ -17,6 +17,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::actions::{self, ActionOutcome};
 use crate::alerts::{Alert, AlertEngine, AlertKind, AlertsOff};
+use crate::events::{Event, EventLog};
 use crate::moments::{Moment, MomentSink, MomentTracker};
 use crate::{Snapshot, Status};
 
@@ -66,6 +67,8 @@ struct Shared {
     pending: Vec<Alert>,
     /// Alerts on right now, most urgent first.
     active: Vec<AlertKind>,
+    /// What just happened, for the Cockpit's event log.
+    events: EventLog,
     /// The actions the game offers on this connection.
     offered: Arc<[String]>,
 }
@@ -109,6 +112,7 @@ impl Reader {
             snapshot: None,
             pending: Vec::new(),
             active: Vec::new(),
+            events: EventLog::default(),
             offered: Arc::default(),
         }));
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -168,6 +172,10 @@ impl Reader {
     /// The alerts on right now, most urgent first.
     pub fn active_alerts(&self) -> Vec<AlertKind> {
         lock(&self.shared).active.clone()
+    }
+    /// What just happened, newest first.
+    pub fn events(&self) -> Vec<Event> {
+        lock(&self.shared).events.newest_first()
     }
     pub fn status(&self) -> Status {
         lock(&self.shared).status.clone().unwrap_or(Status::Off)
@@ -255,6 +263,7 @@ impl State {
         if !s.is_connected() {
             g.snapshot = None;
             g.active.clear();
+            g.events.pause();
             g.offered = Arc::default();
         }
         g.status = Some(s);
@@ -411,6 +420,7 @@ fn tick(l: &mut Live, state: &State, alerts_off: &AlertsOff) {
     };
     let now = Instant::now();
     let started = l.alerts.update(&snap, now, alerts_off);
+    lock(&state.shared).events.update(&snap, &started, now);
     state.track(|t| t.update(&snap, now));
     state.set_snapshot(Some(snap));
     state.set_alerts(started, l.alerts.active());

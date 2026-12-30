@@ -49,6 +49,19 @@ written permission" and lets RSI end access at once for unauthorised public
 distribution of artwork. The game's EULA also bars copying its content. Other
 fan tools doing it is not permission.
 
+## Quality bar (Neo, 2026-12-29)
+
+Neo sent Spooner's On Foot, Flight and Map screens: "this is the standard of
+quality you need to aim for". We match the quality with our own design, and copy
+no code, styling, artwork or models.
+
+1. **New look and On Foot page:** built 2026-12-29, waiting for Neo's look.
+2. **Flight page in the same look:** outlined, not approved.
+3. **Map in the same look:** outlined, not approved.
+
+Can't match for now: exact game models (needs permission), party health
+(telemetry terms), aUEC balance (we don't read it).
+
 ## Packages
 
 **1. On Foot and real 3D (built in part, 2026-12-29)**

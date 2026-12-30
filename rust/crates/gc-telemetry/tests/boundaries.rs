@@ -227,6 +227,40 @@ fn the_app_keeps_telemetry_out_of_what_it_shares() {
     for word in ["gc_screen", "std::fs", "std::net", "serde_json", "Remote"] {
         assert!(!page.contains(word), "the On Foot page uses {word}");
     }
+    // Its drawing kit is private to the tab too, and knows no telemetry.
+    assert!(tab.lines().any(|l| l == "mod cockpit_look;"));
+}
+
+/// The event log is kept in memory only: nothing writes or sends it.
+#[test]
+fn the_event_log_stays_in_memory() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/events.rs");
+    let text = std::fs::read_to_string(src).unwrap();
+    let code = text.split("#[cfg(test)]").next().unwrap();
+    for word in ["std::fs", "std::net", "serde", "File", "Serialize"] {
+        assert!(!code.contains(word), "the event log uses {word}");
+    }
+}
+
+/// Made-up readings are for pictures and tests. The app itself never shows
+/// them as if the game had sent them.
+#[test]
+fn the_app_never_makes_up_readings() {
+    let mut files = Vec::new();
+    rust_files(&rust_dir().join("crates"), &mut files);
+    let mut hits = Vec::new();
+    for f in &files {
+        let path = f.to_string_lossy().replace('\\', "/");
+        if path.contains("/tests/") || path.contains("/examples/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(f).unwrap();
+        let code = text.split("#[cfg(test)]").next().unwrap();
+        if code.contains("TelemetryHub::fixed(") || code.contains("Self::fixed(") {
+            hits.push(path);
+        }
+    }
+    assert!(hits.is_empty(), "made-up readings in: {hits:?}");
 }
 
 /// What the reader feeds on this PC: the saved ship places, the minutes of

@@ -130,7 +130,14 @@ fn definitions(profile: Profile) -> FontDefinitions {
             ..Default::default()
         })),
     );
-    for (name, bytes, coords, family) in faces(profile) {
+    const COND: &[([u8; 4], f32)] = &[(*b"wght", 500.0), (*b"wdth", 76.0)];
+    const COND_BOLD: &[([u8; 4], f32)] = &[(*b"wght", 680.0), (*b"wdth", 76.0)];
+    // The Cockpit's narrow faces are the same in every look.
+    let narrow: [Face; 2] = [
+        ("Archivo-Cond", ARCHIVO, COND, theme::cond()),
+        ("Archivo-CondBold", ARCHIVO, COND_BOLD, theme::cond_bold()),
+    ];
+    for (name, bytes, coords, family) in faces(profile).into_iter().chain(narrow) {
         let tweak = FontTweak {
             coords: VariationCoords::new(coords.iter().copied()),
             ..Default::default()
@@ -198,6 +205,8 @@ mod tests {
             theme::display(),
             theme::mono(),
             theme::mono_bold(),
+            theme::cond(),
+            theme::cond_bold(),
         ];
         for family in families {
             for c in "\u{20bf}\u{25b8}\u{25cf}\u{21e4}\u{21e5}\u{2714}\u{2716}\u{b7}\u{d7}\u{21a9}"

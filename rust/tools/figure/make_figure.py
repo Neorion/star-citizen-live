@@ -6,8 +6,8 @@ Every shape below is this project's own, written as distance formulas and
 turned into triangles with "surface nets". Nothing comes from the game's files
 or from another app. Units are metres, y is up, the figure faces +z.
 
-File layout, little endian: b"GCF1", u32 part count, f32 centre x y z, f32
-scale; then per part: u32 part id, u32 vertices, u32 indices, the vertices
+File layout, little endian: b"GCF1", u32 mesh count, f32 centre x y z, f32
+scale; then per mesh: u32 part id (a part can have several), u32 vertices, u32 indices, the vertices
 (i16 x y z, i16 unused, i8 normal x y z, i8 unused) and the u16 indices.
 A position is centre + value / 32767 * scale. The part ids are `Part` in
 crates/gc-app/src/figure3d.rs.
@@ -34,80 +34,112 @@ def plate(q,L,t0,t1,r0,r1,k=3.2,e=.006,off=(0,0),bul=.0):
     t=np.clip((q[:,1]/L-t0)/(t1-t0),0,1); m=1+bul*np.sin(np.pi*t); rx=(r0[0]+(r1[0]-r0[0])*t)*m; rz=(r0[1]+(r1[1]-r0[1])*t)*m
     s=((np.abs((q[:,0]-off[0])/rx))**k+(np.abs((q[:,2]-off[1])/rz))**k)**(1/k)
     return smax((s-1)*np.minimum(rx,rz), np.abs(q[:,1]-L*(t0+t1)/2)-L*(t1-t0)/2, e)
-SH,EL,WR,HA=(.205,1.475,-.01),(.335,1.21,-.02),(.435,.985,.05),(.475,.895,.075)
-HI,KN,AN=(.105,.93,0),(.14,.515,.015),(.165,.105,-.02)
+SH,EL,WR,HA=(.192,1.468,-.012),(.292,1.205,-.035),(.338,.975,.04),(.356,.885,.07)
+HI,KN,AN=(.095,.93,0),(.122,.515,.02),(.146,.105,-.018)
 UA,FA,TH,SN=frame(SH,EL),frame(EL,WR),frame(HI,KN),frame(KN,AN)
+def facet(d,q,r,ax=(0,2),k=.7071,e=.003):
+    """cuts the two front corners of a limb plate flat, r from its middle"""
+    return smax(d,(np.abs(q[:,ax[0]])*k+q[:,ax[1]]*k)-r,e)
+def step(d,y,at,by=.004,e=.0015):
+    """a lower rim: everything past `at` sits `by` further in"""
+    return d+by*np.clip((y-at)/e,0,1)
 # ---------- the figure, one function per armour slot ----------
 def undersuit(p):
     q=p.copy(); q[:,0]=np.abs(q[:,0])
-    d=smin(ell(q,(0,1.33,0),(.15,.21,.09)),ell(q,(0,1.05,0),(.118,.17,.082)),.07)
-    d=smin(d,cap(q,(0,1.5,0),(0,1.62,.0),.068,.064),.04)
-    for a,b,r,s in ((SH,EL,.058,.046),(EL,WR,.046,.034),(HI,KN,.076,.058),(KN,AN,.058,.042)): d=smin(d,cap(q,a,b,r,s),.03)
-    rib=np.sin(p[:,1]*2*np.pi/.017); return d+.0016*np.clip(rib*2,-1,1)
-def hand(p):
-    F=frame(WR,HA); q=loc(p,F)*np.array([-1,1,1]); d=smin(box(q,(0,.045,0),(.021,.048,.042),.016),cap(q,(0,0,0),(0,.02,0),.034,.034),.02)
-    for i,z in enumerate((-.031,-.0105,.0105,.031)):
-        l=.066-.008*abs(i-1.6); d=smin(d,cap(q,(0,.088,z),(-.012,.088+l*.55,z*1.05),.0115,.0105),.006); d=np.minimum(d,cap(q,(-.012,.088+l*.55,z*1.05),(-.032,.088+l,z),.0105,.009))
-    d=smin(d,cap(q,(-.004,.03,.04),(-.022,.085,.068),.0135,.010),.012)
-    return np.minimum(d,box(q,(.021,.048,0),(.008,.03,.034),.005))
-def helmet(p):
-    x=np.abs(p[:,0]); d=ell(p,(0,1.735,-.008),(.112,.132,.136)); jaw=box(p,(0,1.655,.045),(.066,.05,.082),.03); d=smin(d,jaw,.045)
-    d=smax(d,-(p[:,1]-1.602),.01)
-    v=smax(ell(p,(0,1.728,.03),(.099,.072,.128)),-(p[:,2]-.028),.004); d=smax(d,-(v-.006),.005)
-    d=smin(d,smax(ell(p,(0,1.745,-.012),(.116,.14,.142)),x-.017,.003),.003)          # crest
-    d=np.minimum(d,cyl(np.c_[x,p[:,1],p[:,2]],(.108,1.715,-.012),(1,0,0),.036,.013)); d=smax(d,-cyl(np.c_[x,p[:,1],p[:,2]],(.124,1.715,-.012),(1,0,0),.021,.007),.002)
-    d=np.minimum(d,cap(np.c_[x,p[:,1],p[:,2]],(.05,1.64,.118),(.082,1.665,.07),.015,.015))           # breather
-    d=groove(d,p[:,1]-1.79-.35*(p[:,2]+.02),.003,.005); d=np.where(p[:,2]<.02,groove(d,p[:,2]+.052,.003,.005),d)
-    for i in range(3): d=np.where((x<.03)&(p[:,2]>.1),groove(d,p[:,1]-1.625-.013*i,.003,.006),d)
+    d=smin(ell(q,(0,1.34,0),(.158,.2,.092)),ell(q,(0,1.05,0),(.122,.16,.088)),.07)
+    d=smin(d,ell(q,(.075,1.4,.045),(.07,.06,.045)),.03)
+    d=smin(d,cap(q,(0,1.48,-.01),(0,1.62,.0),.066,.06),.04)
+    for a,b,r,s in ((SH,EL,.054,.042),(EL,WR,.043,.031),(HI,KN,.078,.052),(KN,AN,.050,.038)): d=smin(d,cap(q,a,b,r,s),.03)
+    d=smin(d,ell(loc(q,SN),(0,.12,-.022),(.043,.1,.045)),.02)                      # calf
+    d=smin(d,ell(loc(q,FA),(0,.07,0),(.044,.075,.046)),.02)
     return d
-def visor(p): 
-    d=ell(p,(0,1.728,.03),(.095,.068,.124)); return smax(d,-(p[:,2]-.035),.004)
-def torso(p):
+def hand(p):
+    F=frame(WR,HA); q=loc(p,F)*np.array([-1,1,1]); d=smin(box(q,(0,.045,0),(.019,.046,.040),.015),cap(q,(0,-.01,0),(0,.02,0),.031,.031),.02)
+    for i,z in enumerate((-.030,-.010,.010,.030)):
+        l=.066-.008*abs(i-1.6); d=smin(d,cap(q,(0,.088,z),(-.014,.088+l*.55,z*1.04),.0108,.0098),.005); d=np.minimum(d,cap(q,(-.014,.088+l*.55,z*1.04),(-.036,.088+l*.95,z),.0098,.0082))
+    d=smin(d,cap(q,(-.004,.03,.038),(-.026,.085,.062),.0128,.0095),.012)
+    return np.minimum(d,smax(box(q,(.019,.045,0),(.007,.03,.031),.004),np.abs(q[:,2])*.6+q[:,1]-.083,.003))
+def helmet(p):
     x=np.abs(p[:,0]); q=np.c_[x,p[:,1],p[:,2]]
-    t=np.clip((p[:,1]-1.17)/.33,0,1); rx=.15+.05*t-.05*np.clip((t-.8)/.2,0,1); rz=.118+.022*np.sin(t*2.6)
-    s=((x/rx)**2.9+(np.abs(p[:,2]-.004)/rz)**2.6)**(1/2.75); d=smax((s-1)*.12,np.abs(p[:,1]-1.345)-.175,.012)
-    d=smax(d,-cap(q,(.215,1.47,-.01),(.4,1.46,-.01),.078,.1),.008)
-    pec=smax(box(q,(.075,1.405,.1),(.062,.066,.05),.014),-(x-.011),.003); d=smin(d,pec,.004)
-    d=smin(d,box(p,(0,1.262,.108),(.052,.052,.026),.008),.004); d=np.minimum(d,box(p,(0,1.262,.133),(.03,.03,.006),.003)); d=groove(d,p[:,1]-1.318+.25*x,.0035,.007)
-    ring=smax(np.sqrt((np.sqrt(p[:,0]**2+(p[:,2]-.0)**2)-.098)**2+0*x)-.02,np.abs(p[:,1]-1.535-.12*(-p[:,2]))-.03,.008); d=np.minimum(d,ring)
-    d=np.where(p[:,2]>0,groove(d,x-.137+.2*(p[:,1]-1.4),.003,.006),d)
-    d=np.minimum(d,box(q,(.115,1.262,.093),(.03,.036,.022),.006)); d=np.where(x>.09,groove(d,p[:,1]-1.274,.0025,.004),d)
-    for i in range(3):                                                             # belly plates
-        y=1.142-.047*i; b=smax((((x/(.146+.004*i))**2.8+(np.abs(p[:,2])/(.118))**2.6)**(1/2.7)-1)*.11,np.abs(p[:,1]-y+.12*x)-.0195,.006); d=np.minimum(d,b)
+    d=ell(p,(0,1.742,-.012),(.107,.126,.134))
+    d=smin(d,box(p,(0,1.662,.028),(.062,.052,.082),.026),.05)                        # jaw
+    d=smax(d,x*.80+p[:,2]*.60-.122,.012); d=smax(d,x*.88+(1.70-p[:,1])*.47-.092,.012)   # flat cheeks
+    d=smax(d,(1.66-p[:,1])*.72+p[:,2]*.69-.112,.010); d=smax(d,1.600-p[:,1],.008)        # chin and rim
+    v=smax(smax(ell(p,(0,1.735,.0),(.112,.052,.150)),-(p[:,2]-.012-.35*x),.004),np.abs(p[:,1]-1.737)-.043+.10*x,.006)
+    d=smin(d,smax(d-.006,smax(v-.013,-(v-.001),.002),.003),.002); d=smax(d,-(v-.002),.003)   # visor frame
+    d=np.minimum(d,smax(ell(p,(0,1.742,-.012),(.112,.133,.141)),smax(x-.022,1.80-p[:,1]-.6*np.maximum(-p[:,2]-.02,0),.003),.003))  # crest
+    d=np.minimum(d,smax(cyl(q,(.100,1.715,-.030),(1,0,0),.031,.013),-(cyl(q,(.115,1.715,-.030),(1,0,0),.018,.006)),.002))
+    d=np.minimum(d,box(q,(.103,1.755,-.045),(.008,.038,.012),.004))
+    for i in range(3): d=np.where((x<.036-.006*i)&(p[:,2]>.06),groove(d,p[:,1]-1.668+.012*i,.0028,.005),d)
+    d=np.where(p[:,2]<.0,groove(d,p[:,2]+.055,.0028,.005),d); return np.where(p[:,2]<-.05,groove(d,p[:,1]-1.70,.0028,.005),d)
+def visor(p):
+    x=np.abs(p[:,0]); d=smax(ell(p,(0,1.735,.0),(.104,.050,.139)),-(p[:,2]-.018-.35*x),.004); d=smax(d,x*.80+p[:,2]*.60-.124,.02)
+    return smax(d,np.abs(p[:,1]-1.737)-.041+.10*x,.006)
+def torso(p):
+    x=np.abs(p[:,0]); q=np.c_[x,p[:,1],p[:,2]]; y=p[:,1]; z=p[:,2]
+    t=np.clip((y-1.19)/.30,0,1); rx=.128+.062*np.sin(t*1.9)**1.2; rz=.104+.024*np.sin(t*2.4)
+    s=((x/rx)**2.7+(np.abs(z-.002)/rz)**2.4)**(1/2.55); d=smax((s-1)*.115,np.abs(y-1.345)-.158,.010)
+    d=smax(d,-cap(q,(.200,1.475,-.01),(.4,1.44,-.02),.070,.10),.006)                    # arm holes
+    d=smax(d,(y-1.44)*.80+x*.42-.115,.008)                                         # sloped shoulders
+    d=step(d,1.40-y-.42*x,.078,.007)                                               # chest over ribs
+    pec=smax(smax(box(q,(.076,1.402,.098),(.062,.052,.044),.007),x*.55+(1.402-y)*.83-.066,.003),smax(-(x-.009),z*.82+(y-1.40)*.57-.128,.003),.002); d=smin(d,pec,.003)
+    d=np.minimum(d,smax(box(p,(0,1.375,.128),(.017,.060,.012),.004),(1.36-y)*.8+x-.046,.002))    # breast bone
+    d=np.minimum(d,smax(box(p,(0,1.248,.106),(.044,.036,.020),.006),x*.8+(1.248-y)*.6-.044,.002))
+    ring=smax(np.abs(np.sqrt(p[:,0]**2+(z+.004)**2)-.090+.12*(y-1.53))-.011,np.abs(y-1.538+.16*z)-.036,.005); d=np.minimum(d,ring)   # collar
+    st=smax(box(q,(.113,1.44,.0),(.017,.09,.128),.006),np.abs(d)-.009,.003); d=np.minimum(d,st)      # straps
+    d=np.where((z>0)&(x>.06),groove(d,x-.140+.30*(y-1.34),.0028,.005),d)
+    for i in range(4): d=np.where((x>.075)&(x<.118)&(z>0)&(y<1.30),groove(d,y-1.262+.011*i-.25*(x-.09),.0026,.005),d)
+    for i in range(3):                                                             # belly plates, each tucked under the last
+        c=1.160-.044*i; r=.125+.004*i-.10*np.abs(y-c-.022)
+        b=smax((((x/r)**2.5+(np.abs(z)/(r*.80))**2.4)**(1/2.45)-1)*.10,np.abs(y-c+.16*x-.012)-.021,.004); b=smax(b,-(z+.02),.004); d=np.minimum(d,b)
     return d
 def belt(p):
-    x=np.abs(p[:,0]); q=np.c_[x,p[:,1],p[:,2]]; r=((x/.176)**2.6+(np.abs(p[:,2])/.126)**2.6)**(1/2.6)
-    d=smax((r-1)*.12,np.abs(p[:,1]-.985)-.024,.005)
-    for c,h in (((.07,.965,.124),(.026,.036,.02)),((.142,.96,.086),(.026,.036,.024)),((.178,.955,-.01),(.02,.045,.034)),((.09,.96,-.12),(.036,.036,.022))): d=np.minimum(d,groove(box(q,c,h,.007),p[:,1]-c[1]-.012,.0025,.004))
-    d=np.minimum(d,box(p,(0,.985,.127),(.028,.021,.012),.004))
-    f=smax(box(p,(0,.9,.075),(.055+0*0,.075,.036),.012),(p[:,1]-.93)*-.35+x-.05,.006); return np.minimum(d,f)
-def upperarm(p0):
-    q=loc(p0,UA); L=UA[2]; c=np.array(SH)+[.018,.004,0]; p=(p0-c)*np.array([1.06,1.28,1.02])+c
-    a=ell(p,c,(.094,.1,.104)); a=smax(a,(p-c)@np.array([.28,.96,0])-.082,.006); a=smax(a,(p-c)@np.array([.97,.24,0])-.08,.006); a=smax(a,-(ell(p,c,(.08,.086,.09))),.004); n=np.array([.62,-.55,0]); 
-    o=np.array([.80,.6,0]); a=smax(a,-((p-c)@o)-.012,.005); a=groove(a,(p-c)@o-.034,.003,.006)
-    lip=smax(np.abs(ell(p,c,(.1,.106,.11)))-.006,np.abs((p-c)@o+.004)-.011,.003); d=np.minimum(a,lip)
-    low=smax(np.abs(ell(p,c-np.array([-.014,.034,0]),(.09,.098,.098)))-.006,np.abs((p-c)@o+.034)-.024,.004); d=np.minimum(d,low)
-    d=np.minimum(d,box((p-c)@frame((0,0,0),o)[1].T,(0,.098,0),(.026,.007,.04),.004)); d*=.8
-    b=plate(q,L,.5,.86,(.062,.064),(.054,.056)); b=groove(b,q[:,1]-L*.68,.003,.005); return np.minimum(d,b)
+    x=np.abs(p[:,0]); y=p[:,1]; q=np.c_[x,y,p[:,2]]; r=((x/.150)**2.5+(np.abs(p[:,2])/.112)**2.5)**(1/2.5)
+    d=smax((r-1)*.12,np.abs(y-.992)-.020,.004)
+    for c,h in (((.074,.966,.104),(.024,.031,.016)),((.128,.962,.066),(.021,.031,.022)),((.150,.950,-.018),(.015,.042,.030)),((.080,.962,-.108),(.034,.030,.018))): d=np.minimum(d,groove(smax(box(q,c,h,.005),(c[1]-y)-h[1]+.10*np.abs(q[:,0]-c[0]),.003),y-c[1]-.010,.0022,.004))
+    d=np.minimum(d,smax(box(p,(0,.992,.112),(.026,.019,.010),.003),x+np.abs(y-.992)-.036,.002))
+    f=smax(box(p,(0,.905,.070),(.050,.070,.026),.008),(y-.95)*-.55+x-.050,.004); f=step(f,.90-y,0,.004); return np.minimum(d,f)
+def upperarm(p):
+    q=loc(p,UA); L=UA[2]; out=-q[:,0]; x,y,z=q.T
+    s=ell(q,(-.004,.022,0),(.074,.094,.078)); s=smax(s,y-.070-.30*out,.004); s=smax(s,-out-.012,.004)       # shoulder cap
+    s=smax(s,out*.72+np.abs(z)*.69-.064,.003); s=smax(s,out*.80-y*.60-.052,.003); s=smax(s,out-.062,.003)
+    s=step(s,y,.034+.0,.006); s=np.where(out>.0,groove(s,np.abs(z)-.036,.0026,.004),s)
+    lame=smax(smax(ell(q,(-.006,.045,0),(.070,.090,.076)),y-.118-.25*out,.003),smax(.070-y,-out-.0,.003),.003); d=np.minimum(s,lame)   # plate below it
+    b=plate(q,L,.50,.88,(.052,.054),(.046,.048),2.8,.005); b=smax(b,out*.7071+z*.7071-.058,.003); b=smax(b,-out-.022,.004); b=step(b,y,L*.74,.004); b=np.where(out>.02,groove(b,z-.012,.0026,.004),b)
+    return np.minimum(d,b)
 def forearm(p):
-    q=loc(p,FA); L=FA[2]; d=plate(q,L,.13,.93,(.058,.062),(.043,.048),3.4,.008,bul=.1); d=groove(d,q[:,1]-L*.34,.003,.006); d=groove(d,q[:,1]-L*.8,.003,.006)
-    d=np.minimum(d,groove(box(q,(-.0,L*.56,.058),(.026,.052,.012),.005),q[:,1]-L*.56,.0025,.003)); d=np.minimum(d,box(q,(-.052,L*.53,0),(.012,.06,.026),.005))
-    e=cyl(p,np.array(EL)+[0,0,-.03],(0,0,1),.043,.026,.008); e=smax(e,-cyl(p,np.array(EL)+[0,0,-.06],(0,0,1),.024,.008),.003); return np.minimum(d,smin(e,box(p,np.array(EL)+[.0,0,-.02],(.05,.04,.03),.014),.01))
+    q=loc(p,FA); L=FA[2]; x,y,z=q.T; out=-x
+    d=plate(q,L,.16,.94,(.053,.057),(.038,.042),2.8,.006,bul=.07); d=facet(d,np.c_[out-.0,y,z],.0615-.055*np.clip(y/L-.3,0,1)*.45)
+    d=smax(d,-(out*.6+z*.8)-.030,.004); d=step(d,y,L*.78,.004); d=step(d,-y,-L*.27,.004)                    # open at the inside
+    d=np.minimum(d,smax(box(q,(-.034,L*.50,.034),(.024,.052,.024),.004),(out*.7071+z*.7071)-.066,.002))
+    g=smax(box(q,(-.020,L*.50,.050),(.020,.034,.010),.003),-(box(q,(-.020,L*.50,.061),(.014,.026,.004),.001)),.001); d=np.minimum(d,g)   # wrist screen
+    e=smax(ell(q,(.004,.0,-.026),(.040,.052,.034)),z+.012,.004); return np.minimum(d,groove(e,y,.0026,.004))      # elbow
 def thigh(p):
-    q=loc(p,TH); L=TH[2]; d=plate(q,L,.17,.86,(.1,.104),(.077,.083),3.0,.01,bul=.05); d=smax(d,-(box(q,(.12,L*.2,0),(.075,.12,.2),.03)),.01)
-    d=groove(d,q[:,1]-L*.36-.2*np.abs(q[:,0]),.0035,.007); d=groove(d,q[:,1]-L*.7,.003,.006); d=np.minimum(d,box(q,(0,L*.53,.088),(.04,.055,.016),.008))
-    return np.minimum(d,groove(box(q,(-.093,L*.46,.0),(.022,.07,.045),.008),q[:,1]-L*.4,.0025,.004))
+    q=loc(p,TH); L=TH[2]; x,y,z=q.T; out=-x
+    d=plate(q,L,.17,.80,(.088,.090),(.064,.068),2.7,.007,bul=.05); d=facet(d,q,.092-.026*np.clip(y/L,0,1))
+    d=smax(d,-(z+.030+.30*np.maximum(out,0)),.005); d=smax(d,.36*L-y-1.1*(out+.020),.006)                       # cut away inside, open behind
+    d=step(d,y,L*.62+.18*np.abs(x),.005); d=np.where(z>.0,groove(d,x-.034,.0028,.005),d)
+    k=smax(box(q,(-.006,L*.42,.078),(.030,.052,.012),.004),np.abs(x+.006)*.7+(y-L*.42)*.72-.046,.002); d=np.minimum(d,k)
+    return np.minimum(d,groove(smax(box(q,(-.078,L*.44,-.004),(.014,.056,.036),.005),out*.8+np.abs(z+.004)*.6-.100,.003),y-L*.36,.0024,.004))
 def shin(p):
-    q=loc(p,SN); L=SN[2]; d=plate(q,L,.12,.9,(.07,.076),(.052,.058),3.0,.01,off=(0,-.004),bul=.1)
-    r=smax(box(q,(0,L*.5,.066),(.024,L*.31,.024),.008),0*q[:,0]-1,.01); d=smin(d,r,.006); d=groove(d,q[:,1]-L*.32,.003,.006); d=groove(d,q[:,1]-L*.74-.25*np.abs(q[:,0]),.003,.006)
-    d=np.minimum(d,box(q,(0,L*.42,-.07),(.034,.075,.02),.01))
-    k=np.array(KN); kn=smin(ell(p,k+[0,.005,.035],(.062,.076,.056)),box(p,k+[0,0,.075],(.036,.046,.018),.012),.012); kn=groove(kn,p[:,1]-k[1]-.035,.003,.005); return np.minimum(d,kn)
+    q=loc(p,SN); L=SN[2]; x,y,z=q.T
+    d=plate(q,L,.15,.88,(.059,.064),(.045,.050),2.6,.007,bul=.08); d=facet(d,q,.0610-.012*np.clip(y/L,0,1),k=.60)
+    d=smax(d,-(z+.018),.005); d=step(d,y,L*.70+.35*np.abs(x),.005)
+    r=smax(smax(box(q,(0,L*.44,.058),(.017,L*.27,.018),.004),np.abs(x)*.7+z*.7-.058,.002),np.abs(x)+(y-L*.71)*.5-.016,.002); d=np.minimum(d,r)
+    d=np.where(np.abs(x)>.02,groove(d,y-L*.34-.5*np.abs(x),.0026,.005),d)
+    c=smax(plate(q,L,.30,.84,(.058,.068),(.046,.054),2.6,.006),z+.032,.004); c=groove(c,y-L*.56,.0026,.004); d=np.minimum(d,c)         # calf plate
+    k=np.array(KN); w=p-k; kx=np.abs(w[:,0]); kn=smax(ell(p,k+[0,.004,.018],(.052,.068,.058)),-(w[:,2]-.012),.004); kn=smax(kn,kx*.62+w[:,2]*.78-.066,.003); kn=smax(kn,np.abs(w[:,1])*.55+w[:,2]*.83-.068,.003)
+    kn=groove(kn,w[:,1]+.030-.4*kx,.0026,.005); return np.minimum(d,kn)
 def boot(p):
-    c=np.array(AN); x=p[:,0]-c[0]; z=p[:,2]; hw=.05+.012*np.clip((z)/.12,0,1)-.03*np.clip((z-.1)/.1,0,1)
-    top=.115-.62*np.clip(z-.0,0,.2)*np.clip((z)/.08,0,1)**.6
-    b=smax(smax(np.abs(x)-hw,np.abs(z-.045)-.135,.03),smax(p[:,1]-top,-(p[:,1]-.022),.012),.014)
-    sole=smax(smax(np.abs(x)-hw-.007,np.abs(z-.045)-.143,.03),np.abs(p[:,1]-.0135)-.0125,.004); sole=np.where(p[:,1]<.012,groove(sole,((z+.2)%.026)-.013,.004,.007),sole)
-    cuff=plate(np.c_[x,p[:,1],z-c[2]],1,.085,.165,(.062,.068),(.058,.064),3,.008); d=np.minimum(smin(b,cuff,.012),sole); d=np.minimum(d,box(np.c_[x,p[:,1],z],(0,.05,.155),(.04,.026,.026),.014)); return groove(d,z-.075-.3*(p[:,1]-.05),.003,.005)
+    c=np.array(AN); x=p[:,0]-c[0]-.10*np.clip(p[:,2],0,1); y,z=p[:,1],p[:,2]
+    hw=.036+.011*np.clip((z+.03)/.10,0,1)-.030*np.clip((z-.095)/.09,0,1)**1.4-.012*np.clip((-z-.03)/.05,0,1)
+    top=.105-.62*np.clip(z-.005,0,.105)-.12*np.clip(z-.11,0,.1)
+    b=smax(smax(np.abs(x)-hw,np.abs(z-.040)-.118,.026),smax((y-top)*.85,-(y-.020),.012),.014); b=smax(b,np.abs(x)*.75+(y-top)*.66-hw*.60,.006)
+    sole=smax(smax(np.abs(x)-hw-.005,np.abs(z-.040)-.124,.028),np.abs(y-.0125)-.0115,.003); sole=np.where(y<.011,groove(sole,((z+.2)%.022)-.011,.0035,.006),sole)
+    toe=smax(smax(b-.0045,-(z-.098+.25*np.abs(x)),.003),.026-y,.003); heel=smax(smax(b-.004,z+.040,.003),y-.070,.003)
+    q=np.c_[x,y,z-c[2]]; cuff=plate(q,1,.080,.175,(.047,.054),(.050,.055),2.7,.006); cuff=step(cuff,-y,-.105,.004)
+    d=np.minimum(np.minimum(smin(b,cuff,.008),sole),np.minimum(toe,heel))
+    strap=smax(np.abs(smax(b,-9+0*x,.01))-.0045,np.abs(z-.040-.4*(y-.06))-.013,.002); return np.minimum(d,smax(strap,.03-y,.003))
 def backpack(p):
     x=np.abs(p[:,0]); q=np.c_[x,p[:,1],p[:,2]]; d=box(p,(0,1.345,-.178),(.118,.165,.062),.022); d=smin(d,box(p,(0,1.4,-.235),(.075,.075,.024),.01),.003)
     d=np.minimum(d,cap(q,(.138,1.22,-.185),(.138,1.45,-.185),.031,.031)); 
@@ -158,34 +190,33 @@ def head(p):
     return smin(d,ell(q,(.079,1.745,-.012),(.009,.03,.018)),.006)                    # ears
 def rifle2(p): return rifle(p*np.array([-1,1,1]))
 def sidearm(p):   # in a holster on the right thigh
-    F=frame((-.225,.86,.0),(-.235,.66,.012),(-1,0,0)); q=loc(p,F)
+    F=frame((-.203,.86,-.005),(-.213,.66,.008),(-1,0,0)); q=loc(p,F)
     d=box(q,(0,.09,0),(.03,.075,.02),.008); d=np.minimum(d,box(q,(0,.0,0),(.017,.04,.012),.006)); d=np.minimum(d,box(q,(.026,-.02,0),(.03,.014,.012),.005))
     return groove(groove(d,q[:,1]-.05,.0025,.004),q[:,1]-.13,.0025,.004)
 def tool(p):      # on the left hip
-    F=frame((.225,.88,-.01),(.232,.72,-.004),(1,0,0)); q=loc(p,F)
+    F=frame((.203,.88,-.012),(.211,.72,-.006),(1,0,0)); q=loc(p,F)
     d=box(q,(0,.06,0),(.026,.05,.019),.008); d=np.minimum(d,cyl(q,(0,.13,0),(0,1,0),.015,.032)); d=np.minimum(d,box(q,(.02,.03,0),(.022,.014,.012),.005))
     return groove(d,q[:,1]-.075,.0025,.004)
 # name, function, low corner, high corner, grid step, part id, also mirrored
-JOBS=[(undersuit,(-.52,.05,-.16),(.52,1.7,.16),.0052,0,0),(hand,(.36,.74,-.03),(.58,1.02,.17),.0024,0,1),
-      (helmet,(-.14,1.58,-.17),(.14,1.9,.16),.0026,1,0),(visor,(-.12,1.64,0),(.12,1.81,.17),.0026,2,0),
-      (torso,(-.24,1.0,-.17),(.24,1.6,.18),.0034,3,0),(belt,(-.2,.8,-.16),(.2,1.03,.16),.003,3,0),
-      (upperarm,(.1,1.2,-.14),(.42,1.63,.13),.0028,4,1),(forearm,(.26,.93,-.13),(.53,1.3,.15),.0027,4,1),
-      (thigh,(-.03,.5,-.14),(.28,.92,.14),.0031,5,1),(shin,(.05,.08,-.13),(.26,.63,.14),.0031,5,1),
-      (boot,(.08,-.01,-.13),(.26,.19,.22),.0026,5,1),(backpack,(-.2,1.15,-.28),(.2,1.54,-.09),.003,6,0),
+JOBS=[(undersuit,(-.4,.05,-.16),(.4,1.7,.16),.0056,0,0),(hand,(.26,.72,-.03),(.46,1.02,.17),.0022,0,1),
+      (helmet,(-.13,1.58,-.17),(.13,1.9,.16),.0024,1,0),(visor,(-.12,1.67,0),(.12,1.8,.16),.0022,2,0),
+      (torso,(-.21,1.0,-.15),(.21,1.6,.17),.0030,3,0),(belt,(-.18,.8,-.14),(.18,1.03,.14),.0026,3,0),
+      (upperarm,(.12,1.18,-.12),(.37,1.6,.11),.0025,4,1),(forearm,(.21,.93,-.11),(.42,1.29,.14),.0024,4,1),
+      (thigh,(-.01,.52,-.12),(.25,.92,.13),.0026,5,1),(shin,(.04,.1,-.11),(.23,.62,.13),.0026,5,1),
+      (boot,(.07,-.01,-.12),(.24,.2,.2),.0024,5,1),(backpack,(-.2,1.15,-.28),(.2,1.54,-.09),.003,6,0),
       (rifle,(-.25,.88,-.3),(.24,1.75,-.22),.0026,7,0),(rifle2,(-.24,.88,-.3),(.25,1.75,-.22),.0026,8,0),
-      (sidearm,(-.29,.62,-.08),(-.18,.93,.09),.0022,9,0),(tool,(.18,.68,-.07),(.29,.92,.07),.0022,10,0),
+      (sidearm,(-.27,.62,-.08),(-.14,.93,.09),.0022,9,0),(tool,(.15,.68,-.07),(.27,.92,.07),.0022,10,0),
       (head,(-.1,1.5,-.12),(.1,1.87,.12),.0024,11,0)]
 def main():
     # The grid step is multiplied by this: larger is coarser and smaller.
     quality=float(sys.argv[1]) if len(sys.argv)>1 else 1.7
-    t=time.time(); parts={}
+    t=time.time(); parts=[]
     for f,lo,hi,h,i,m in JOBS:
-        r=mesh(f,lo,hi,h*quality); parts.setdefault(i,[]).append(r)
-        if m: parts[i].append(mirror(r))
-    allx=np.concatenate([x for ms in parts.values() for x,_,_ in ms])
+        r=mesh(f,lo,hi,h*quality); parts.append((i,[r,mirror(r)] if m else [r]))
+    allx=np.concatenate([x for _,ms in parts for x,_,_ in ms])
     c=(allx.max(0)+allx.min(0))/2; s=float(np.abs(allx-c).max())
     out=[b'GCF1',struct.pack('<I4f',len(parts),*c,s)]; tris=0
-    for i,ms in sorted(parts.items()):
+    for i,ms in parts:
         o=np.cumsum([0]+[len(x) for x,_,_ in ms]); X=np.concatenate([m[0] for m in ms]); N=np.concatenate([m[1] for m in ms]); T=np.concatenate([m[2]+k for m,k in zip(ms,o)])
         assert len(X)<65536,(i,len(X))
         V=np.zeros(len(X),dtype=[('p','<i2',3),('u','<i2'),('n','i1',4)]); V['p']=np.round((X-c)/s*32767); V['n'][:,:3]=np.round(N*127)

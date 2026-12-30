@@ -46,9 +46,34 @@ Short on purpose. Checked facts, with how each was checked, are in
 | One-screen Cockpit (`cockpit.rs`, `cockpit_ship.rs`) | Claude Code | Done 2026-12-27, in the test app. Design: `rust/docs/cockpit-one-screen.md` |
 | Shared notes for all agents | Claude Code | Done 2026-12-26: `rust/docs/collab/` and `rust/docs/inbox/` |
 
-- **New 2026-12-29: the On Foot page** (Neo: "Build On Foot page"), package 1
+- **Newest, 2026-12-29: the On Foot page rebuilt** (Neo: "Start step 1", after
+  naming Spooner's On Foot, Flight and Map screens "the standard of quality you
+  need to aim for"). **Committed here, not pushed and not in the test app:** Neo
+  sees the pictures first. Steps 2 (Flight) and 3 (Map) are not approved yet;
+  see "Quality bar" in `rust/docs/cockpit-parity-plan.md`.
+  - New look: near-black panels, a narrow font (the Archivo already in the
+    repo), our own icons, ten tiles for body and surroundings, gear boxes beside
+    the figure, health ring and heart line, status, event log, contract card
+    and your ships. None of Spooner's code, art or styling is used.
+  - Code: `gc-app/src/cockpit_look.rs` (the drawing kit), `cockpit_foot.rs`
+    (the page), `gc-telemetry/src/events.rs` (event log, memory only),
+    `figure3d.rs` and `figure3d/*.frag` (light and fine detail),
+    `rust/tools/figure/make_figure.py` (new model; the file grew from 6.8 to
+    9.8 MB).
+  - The heart line is drawn from the heart rate; the game sends no trace. The
+    calm, raised and high limits (100 and 140) are ours.
+  - `TelemetryHub::fixed` shows made-up readings, for pictures and tests only.
+    `boundaries.rs` fails if the app itself uses it.
+  - Pictures: `cargo run -p gc-app --example foot_pictures -- <folder>`;
+    `ONLY=live,off` takes just those.
+  - Checks on Neo's PC, with the game running: format and lint pass, and all
+    tests pass except `perf_mode_writes_a_report_without_a_window` (always fails
+    here). Two voice tests in `mesh.rs` and one server test each failed once
+    under load; the server test passed alone, the voice tests one at a time.
+  - **Not verified:** live readings from the game, and memory use.
+- **Earlier the same day: the first On Foot page** (Neo: "Build On Foot page"), package 1
   of `rust/docs/cockpit-parity-plan.md`. Pushed on 2026-12-29 at Neo's word
-  (code: `7b983c4`); it goes in the test app once GitHub's checks pass, see
+  (code: `7b983c4`); GitHub's checks passed on `a3a45b2` (run 52637927949); not installed yet, see
   "Windows test app" below. **Don't use `daaa132`**: its lint failed on Linux
   (the picture tool's `image` library was Windows only); the next commit fixes
   that. A 3D armoured figure of our own

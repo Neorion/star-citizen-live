@@ -46,7 +46,7 @@ void main() {
     float rim;
     float e = edges(a, p, rim);
     if (a.w < 0.5) {
-        color_out = vec4(color * rim * 0.75, rim * 0.5);
+        color_out = vec4(color * rim * 0.28, rim * 0.2);
         return;
     }
     float id = a.w - 1.0;
@@ -54,16 +54,23 @@ void main() {
     if (lit) id -= 64.0;
     bool glass = id > 31.5, dark = !glass && id > 15.5;
     vec3 n = a.xyz, v = normalize(vec3(0, 0, 3.6) - p), c = lit ? lit_color : color;
-    vec3 key = normalize(vec3(-0.55, 0.8, 0.7)), half_way = normalize(key + v);
-    float o = open_sky(p, n), d = max(dot(n, key), 0.0), f = pow(1.0 - max(dot(n, v), 0.0), 2.2);
-    vec3 x = c * (0.045 + 0.30 * d * o + 0.16 * (n.y * 0.5 + 0.5) * o + 0.75 * f);
-    if (dark) x *= 0.42;
+    vec3 key = normalize(vec3(-0.6, 0.75, 0.55)), back = normalize(vec3(0.9, 0.35, -0.35));
+    vec3 h1 = normalize(key + v);
+    float o = open_sky(p, n);
+    float d = max(dot(n, key), 0.0), b = max(dot(n, back), 0.0);
+    float f = pow(1.0 - max(dot(n, v), 0.0), 3.0), shine = pow(max(dot(n, h1), 0.0), 26.0);
+    // From deep shade to the accent to nearly white.
+    float sum = 0.02 + 0.72 * d * d * o + 0.09 * (n.y * 0.5 + 0.5) * o + 0.60 * b * o + 0.55 * f;
+    if (dark) sum *= 0.50;
+    vec3 x = c * sum + mix(c, vec3(1.0), 0.55) * shine * o * (dark ? 0.10 : 0.60);
     if (glass) {
-        x = c * 0.10 + mix(c, vec3(1.0), 0.75)
-            * (pow(max(dot(n, half_way), 0.0), 40.0) * 1.1 + f * 0.9 + 0.18 * smoothstep(-0.2, 0.5, n.y));
+        x = c * 0.05 + mix(c, vec3(1.0), 0.7)
+            * (pow(max(dot(n, h1), 0.0), 60.0) * 1.1 + f * 0.7 + 0.16 * smoothstep(0.0, 0.7, n.y));
     }
-    if (lit) x = x * 1.25 + c * 0.10;
-    x *= 0.88 + 0.12 * (0.5 + 0.5 * sin(gl_FragCoord.y * 1.05));
-    x += c * e * 0.62 * (dark ? 0.35 : 1.0) + c * rim * 0.7;
-    color_out = vec4(x, 0.93);
+    if (lit) x = x * 1.3 + c * 0.12;
+    // Fine lines, like a projected picture, and a slow fade towards the feet.
+    x *= 0.80 + 0.20 * (0.5 + 0.5 * sin(gl_FragCoord.y * 1.5708));
+    x *= mix(0.62, 1.0, smoothstep(-0.95, -0.35, p.y));
+    x += c * (e * (dark ? 0.04 : 0.09) * (0.3 + 0.7 * o) + rim * 0.22);
+    color_out = vec4(x, 0.94);
 }

@@ -28,6 +28,7 @@
 
 mod actions;
 pub mod alerts;
+pub mod events;
 pub mod moments;
 mod reader;
 pub mod secret;
@@ -36,6 +37,7 @@ mod status;
 
 pub use actions::ActionOutcome;
 pub use alerts::{Alert, AlertKind, AlertsOff, Severity};
+pub use events::Event;
 pub use moments::{HealthMinute, LeftShip, Moment, MomentSink};
 pub use reader::{Reader, ReaderConfig, Waker};
 pub use sc_telemetry_client::{Passphrase, PassphraseError, PASSPHRASE_HINT};

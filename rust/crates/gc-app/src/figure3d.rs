@@ -2,7 +2,7 @@
 //!
 //! The model is this project's own (`tools/figure/make_figure.py`), not taken
 //! from the game: it shows which slots are filled and how heavy they are, not
-//! the exact item. `assets/figure.bin` holds one mesh per [`Part`], so another
+//! the exact item. `assets/figure.bin` holds the meshes of each [`Part`], so another
 //! model with the same parts can replace it.
 //!
 //! How it is drawn: the parts go into an off-screen picture at twice the size,
@@ -378,7 +378,11 @@ impl Gpu {
         gl.uniform_matrix_3_f32_slice(at(p, "turn").as_ref(), false, &turn);
         let (fw, fh) = (w as f32, h as f32);
         // The whole figure fits; a narrow box shows it smaller.
-        let zoom = 3.25 * view.zoom * (fw / fh * 1.55).min(1.0);
+        let fit = 3.2 * (fw / fh * 1.72).min(1.0);
+        let zoom = fit * view.zoom;
+        // The feet stand on the floor that `floor_ring` paints.
+        let lift = fit / 3.6 - 0.87;
+        gl.uniform_1_f32(at(p, "lift").as_ref(), lift);
         gl.uniform_2_f32(at(p, "zoom").as_ref(), zoom * fh / fw, zoom);
         for (part, vao, count) in &self.parts {
             let look = fig.parts[*part];
@@ -540,26 +544,97 @@ impl Targets {
     }
 }
 
-/// A flat ring on the floor under the figure, filled to `level` clockwise.
-/// Painted by egui, so it also shows where the figure can't.
-pub fn floor_ring(p: &egui::Painter, rect: Rect, view: &View, level: Option<f32>, color: Color32) {
-    let center = rect.center_bottom() - vec2(0.0, rect.height() * 0.09);
-    let rx = (rect.width() * 0.4).min(rect.height() * 0.26);
-    let ry = rx * view.pitch.sin().abs().clamp(0.12, 1.0);
-    let arc = |from: f32, to: f32| -> Vec<egui::Pos2> {
-        let n = ((to - from) * 90.0).ceil().max(2.0) as usize;
-        (0..=n)
-            .map(|i| {
-                let a = (from + (to - from) * i as f32 / n as f32) * std::f32::consts::TAU;
-                center + vec2(rx * a.sin(), -ry * a.cos())
-            })
-            .collect()
+/// The light the figure stands in: a disc on the floor with its scale, a beam
+/// and drifting specks. The bright arc is filled to `level` clockwise. Painted
+/// by egui, so it also shows where the figure can't. `time` moves the specks.
+pub fn floor_ring(
+    p: &egui::Painter,
+    rect: Rect,
+    view: &View,
+    level: Option<f32>,
+    color: Color32,
+    time: f64,
+) {
+    use std::f32::consts::TAU;
+    // Light added to what is behind it.
+    let shine = |c: Color32, a: f32| {
+        let k = |v: u8| (f32::from(v) * a.clamp(0.0, 1.0)) as u8;
+        Color32::from_rgba_premultiplied(k(c.r()), k(c.g()), k(c.b()), 0)
+    };
+    let accent = theme::accent();
+    let center = rect.center_bottom() - vec2(0.0, rect.height() * 0.085);
+    let rx = (rect.width() * 0.47).min(rect.height() * 0.27);
+    let ry = rx * view.pitch.sin().abs().clamp(0.16, 1.0);
+    let on = |k: f32, turn: f32| {
+        let (s, c) = (turn * TAU).sin_cos();
+        center + vec2(rx * k * s, -ry * k * c)
+    };
+    let arc = |k: f32, to: f32| -> Vec<egui::Pos2> {
+        let n = (to * 96.0).ceil().max(2.0) as usize;
+        (0..=n).map(|i| on(k, to * i as f32 / n as f32)).collect()
     };
     let line = |pts, w, c| p.add(egui::Shape::line(pts, egui::Stroke::new(w, c)));
-    line(arc(0.0, 1.0), 1.5, theme::line_strong());
+
+    // A pool of light on the floor.
+    let mut pool = egui::Mesh::default();
+    pool.colored_vertex(center, shine(accent, 0.42));
+    for i in 0..=48 {
+        pool.colored_vertex(on(1.0, i as f32 / 48.0), shine(accent, 0.02));
+    }
+    for i in 1..=48 {
+        pool.add_triangle(0, i, i + 1);
+    }
+    p.add(egui::Shape::mesh(pool));
+
+    // The beam: brightest at the floor, gone at the top, soft at the sides.
+    let top = rect.top() + rect.height() * 0.04;
+    let side = [(-1.0, 0.0), (-0.45, 0.13), (0.45, 0.13), (1.0, 0.0)];
+    let mut beam = egui::Mesh::default();
+    for (k, a) in side {
+        let (foot, head) = (center.x + rx * 0.62 * k, center.x + rx * 0.80 * k);
+        beam.colored_vertex(egui::pos2(foot, center.y), shine(accent, a));
+        let mid = egui::pos2((foot + head) / 2.0, (center.y + top) / 2.0);
+        beam.colored_vertex(mid, shine(accent, a * 0.45));
+        beam.colored_vertex(egui::pos2(head, top), Color32::TRANSPARENT);
+    }
+    for i in 0..3u32 {
+        for a in [i * 3, i * 3 + 1] {
+            beam.add_triangle(a, a + 1, a + 3);
+            beam.add_triangle(a + 1, a + 4, a + 3);
+        }
+    }
+    p.add(egui::Shape::mesh(beam));
+
+    // Rings, and a scale that turns with the figure.
+    for (k, a) in [(1.0, 0.55), (0.80, 0.22), (0.55, 0.35)] {
+        line(arc(k, 1.0), 1.0, shine(accent, a));
+    }
+    for i in 0..72 {
+        let turn = i as f32 / 72.0 - view.yaw / TAU;
+        let (from, a) = if i % 6 == 0 {
+            (0.91, 0.75)
+        } else {
+            (0.955, 0.35)
+        };
+        let c = shine(accent, a);
+        p.line_segment([on(from, turn), on(0.99, turn)], egui::Stroke::new(1.0, c));
+    }
     if let Some(v) = level.map(|v| v.clamp(0.0, 1.0)).filter(|v| *v > 0.0) {
-        line(arc(0.0, v), 6.0, theme::fade(color, 0.25));
-        line(arc(0.0, v), 2.5, color);
+        line(arc(0.68, v), 7.0, shine(color, 0.20));
+        line(arc(0.68, v), 2.0, color);
+    }
+
+    // Specks that rise in the beam.
+    for i in 0..26u32 {
+        let random = |k: u32| {
+            let v = ((i * 7 + k) as f32 * 12.9898).sin() * 437.585;
+            v - v.floor()
+        };
+        let up = (random(1) + time as f32 * (0.012 + 0.02 * random(2))).fract();
+        let x = center.x + (random(3) * 2.0 - 1.0) * rx * 0.85;
+        let y = center.y - up * (center.y - top);
+        let a = (up * 8.0).min(1.0) * (1.0 - up) * (0.35 + 0.5 * random(4));
+        p.circle_filled(egui::pos2(x, y), 0.6 + 0.8 * random(5), shine(accent, a));
     }
 }
 
@@ -568,10 +643,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_model_file_has_every_part_once() {
+    fn the_model_file_has_every_part() {
         let m = meshes(MODEL).expect("a readable model");
         let mut ids: Vec<usize> = m.iter().map(|m| m.part).collect();
         ids.sort_unstable();
+        ids.dedup();
         assert_eq!(ids, (0..PARTS).collect::<Vec<_>>());
         for m in &m {
             let last = m.vertices.len() / VERTEX;

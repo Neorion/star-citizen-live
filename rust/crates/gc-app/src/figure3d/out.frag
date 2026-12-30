@@ -5,5 +5,5 @@ uniform sampler2D lit, glow;
 void main() {
     vec4 x = texture(lit, uv);
     vec3 b = texture(glow, uv).rgb;
-    color_out = vec4(min(x.rgb + b * b + b * 0.14, vec3(1.0)), x.a);
+    color_out = vec4(min(x.rgb + b * b * 0.7 + b * 0.13, vec3(1.0)), x.a);
 }

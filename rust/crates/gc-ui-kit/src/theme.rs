@@ -689,6 +689,16 @@ pub fn mono_bold() -> FontFamily {
     FontFamily::Name("mono-bold".into())
 }
 
+/// Archivo 500, condensed: names and values on the Cockpit. The same in every look.
+pub fn cond() -> FontFamily {
+    FontFamily::Name("cond".into())
+}
+
+/// Archivo 700, condensed: titles and big numbers on the Cockpit.
+pub fn cond_bold() -> FontFamily {
+    FontFamily::Name("cond-bold".into())
+}
+
 /// Which look [`apply`] installs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {

@@ -32,6 +32,8 @@ use crate::telemetry_view::TelemetryHub;
 // Private to this tab: it draws what the Cockpit hands it and nothing else.
 #[path = "cockpit_foot.rs"]
 mod cockpit_foot;
+#[path = "cockpit_look.rs"]
+mod cockpit_look;
 #[path = "cockpit_ship.rs"]
 mod cockpit_ship;
 
@@ -115,6 +117,8 @@ impl Screen for CockpitScreen {
         // Leaving the seat shows it anyway; the next ship starts on flight.
         self.foot_in_ship &= in_ship;
         let active = self.hub.active_alerts();
+        let events = self.hub.events();
+        let left = self.ships.ships();
         let now = ships::ms(&ships::now_stamp()).unwrap_or(0);
         // Every button is for a ship.
         let actions = if snap.is_some() {
@@ -140,6 +144,8 @@ impl Screen for CockpitScreen {
                                 snap: snap.as_ref(),
                                 status: &status,
                                 active: &active,
+                                events: &events,
+                                ships: &left,
                                 now_ms: now,
                             },
                             height,
@@ -676,6 +682,11 @@ fn strip(ui: &mut Ui, rect: Rect, s: &Snapshot, active: &[gc_telemetry::AlertKin
         .map(|k| crate::cockpit_alerts::color(k.severity()));
     let edge = worst.map_or(theme::hairline(), |c| Stroke::new(1.0, c));
     widgets::fx::surface(ui.painter(), rect, theme::controls(), edge);
+    strip_words(ui, rect, s, active);
+}
+
+/// What the bottom line says, without its box.
+fn strip_words(ui: &mut Ui, rect: Rect, s: &Snapshot, active: &[gc_telemetry::AlertKind]) {
     let mut net = Vec::new();
     if let Some(f) = s.server_fps {
         net.push(format!("Server {f:.0} fps"));

@@ -11,8 +11,8 @@
 use egui::{RichText, Ui};
 use gc_telemetry::secret::SecretStore;
 use gc_telemetry::{
-    ActionOutcome, Alert, AlertKind, AlertsOff, MomentSink, Passphrase, Reader, ReaderConfig,
-    Snapshot, Status, Waker,
+    ActionOutcome, Alert, AlertKind, AlertsOff, Event, MomentSink, Passphrase, Reader,
+    ReaderConfig, Snapshot, Status, Waker,
 };
 use gc_ui_kit::theme;
 use gc_ui_kit::widgets;
@@ -45,9 +45,26 @@ pub struct TelemetryHub {
     sink: Arc<Mutex<Option<MomentSink>>>,
     /// What the Cockpit's action buttons may do.
     actions: Arc<Mutex<ActionSetup>>,
+    /// Made-up readings, see [`TelemetryHub::fixed`].
+    fixed: Option<Arc<Fixed>>,
+}
+
+/// Made-up readings for pictures of the Cockpit.
+pub struct Fixed {
+    pub snapshot: Snapshot,
+    pub active: Vec<AlertKind>,
+    pub events: Vec<Event>,
 }
 
 impl TelemetryHub {
+    /// A hub that shows `f` and reads nothing. For the picture tool and
+    /// tests only (`gc-telemetry/tests/boundaries.rs` checks that).
+    pub fn fixed(f: Fixed) -> TelemetryHub {
+        TelemetryHub {
+            fixed: Some(Arc::new(f)),
+            ..Default::default()
+        }
+    }
     fn with<R>(&self, f: impl FnOnce(&Reader) -> R) -> Option<R> {
         self.reader
             .lock()
@@ -74,9 +91,17 @@ impl TelemetryHub {
             .unwrap_or_else(|| Arc::new(|_| {}))
     }
     pub fn status(&self) -> Status {
+        if self.fixed.is_some() {
+            return Status::Connected {
+                frames_per_second: 30,
+            };
+        }
         self.with(Reader::status).unwrap_or(Status::Off)
     }
     pub fn snapshot(&self) -> Option<Snapshot> {
+        if let Some(f) = &self.fixed {
+            return Some(f.snapshot.clone());
+        }
         self.with(Reader::snapshot).flatten()
     }
     /// Alerts that started since the last call (the shell takes them).
@@ -85,7 +110,17 @@ impl TelemetryHub {
     }
     /// Alerts that hold now, most urgent first.
     pub fn active_alerts(&self) -> Vec<AlertKind> {
+        if let Some(f) = &self.fixed {
+            return f.active.clone();
+        }
         self.with(Reader::active_alerts).unwrap_or_default()
+    }
+    /// What just happened, newest first.
+    pub fn events(&self) -> Vec<Event> {
+        if let Some(f) = &self.fixed {
+            return f.events.clone();
+        }
+        self.with(Reader::events).unwrap_or_default()
     }
     pub fn action_setup(&self) -> ActionSetup {
         self.actions
