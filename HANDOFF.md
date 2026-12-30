@@ -49,8 +49,8 @@ Short on purpose. Checked facts, with how each was checked, are in
 - **Newest, 2026-12-29: the On Foot page rebuilt** (Neo: "Start step 1", after
   naming Spooner's On Foot, Flight and Map screens "the standard of quality you
   need to aim for"). Neo saw the pictures and said "Push and
-  install" on 2026-12-30: pushed (code: `b926417`). It goes in the test app once
-  GitHub's checks pass and the game is closed, instead of `a3a45b2`. Steps 2 (Flight) and 3 (Map) are not approved yet;
+  install" on 2026-12-30: pushed (code: `b926417`), and in the test app since
+  2026-12-30 as build `8a39525`. Steps 2 (Flight) and 3 (Map) are not approved yet;
   see "Quality bar" in `rust/docs/cockpit-parity-plan.md`.
   - New look: near-black panels, a narrow font (the Archivo already in the
     repo), our own icons, ten tiles for body and surroundings, gear boxes beside
@@ -122,11 +122,12 @@ Short on purpose. Checked facts, with how each was checked, are in
   failed the telemetry boundary test; the next commit fixes it.
 - **Code before that:** the last code change was `4a6fa19`; everything between
   is documents. All GitHub checks passed on `5bf7b83` (run 52039917475).
-- **Windows test app:** holds build **`0d016f9`** since 2026-12-27 (verified:
-  same file as the GitHub build; it starts and its window responds). All GitHub
-  checks passed on it (run 52198581496). The Cockpit action buttons are off
+- **Windows test app:** holds build **`8a39525`** since 2026-12-30 (verified:
+  same file as the GitHub build; it starts, its window responds and it shows
+  the unlock screen). All GitHub checks passed on it (run 52723106870). No agent
+  has looked at the On Foot page in this installed copy yet. The Cockpit action buttons are off
   there until Neo turns them on, and nobody has tried them in the game. The one
-  before it is kept as `app/gc-app.8ef72c1.exe`. Hologram look; Cockpit alert
+  before it is kept as `app/gc-app.0d016f9.exe`. Hologram look; Cockpit alert
   sounds off, at Neo's request.
 - **Telemetry, the one current answer:**
   - **Connection: yes, on 2026-12-24.** First on build `bc16443`, then on
