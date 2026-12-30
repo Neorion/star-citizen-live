@@ -48,8 +48,9 @@ Short on purpose. Checked facts, with how each was checked, are in
 
 - **Newest, 2026-12-29: the On Foot page rebuilt** (Neo: "Start step 1", after
   naming Spooner's On Foot, Flight and Map screens "the standard of quality you
-  need to aim for"). **Committed here, not pushed and not in the test app:** Neo
-  sees the pictures first. Steps 2 (Flight) and 3 (Map) are not approved yet;
+  need to aim for"). Neo saw the pictures and said "Push and
+  install" on 2026-12-30: pushed (code: `b926417`). It goes in the test app once
+  GitHub's checks pass and the game is closed, instead of `a3a45b2`. Steps 2 (Flight) and 3 (Map) are not approved yet;
   see "Quality bar" in `rust/docs/cockpit-parity-plan.md`.
   - New look: near-black panels, a narrow font (the Archivo already in the
     repo), our own icons, ten tiles for body and surroundings, gear boxes beside
@@ -77,7 +78,7 @@ Short on purpose. Checked facts, with how each was checked, are in
   - **Not verified:** live readings from the game, and memory use.
 - **Earlier the same day: the first On Foot page** (Neo: "Build On Foot page"), package 1
   of `rust/docs/cockpit-parity-plan.md`. Pushed on 2026-12-29 at Neo's word
-  (code: `7b983c4`); GitHub's checks passed on `a3a45b2` (run 52637927949); not installed yet, see
+  (code: `7b983c4`); GitHub's checks passed on `a3a45b2` (run 52637927949); never installed, the rebuild above replaces it, see
   "Windows test app" below. **Don't use `daaa132`**: its lint failed on Linux
   (the picture tool's `image` library was Windows only); the next commit fixes
   that. A 3D armoured figure of our own

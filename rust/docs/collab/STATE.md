@@ -8,7 +8,8 @@ One current picture, checked by Claude Code on 2026-12-26 (local time; some
 GitHub times read 2026-12-27 because they are in UTC).
 
 > **Also newer, 2026-12-29:** the On Foot page with a 3D figure is pushed
-> (`a3a45b2`) but not installed. Its rebuild in a new look is committed only. See `HANDOFF.md`, section 3.
+> (`a3a45b2`), and so is its rebuild in a new look (`b926417`). Neither is
+> installed yet. See `HANDOFF.md`, section 3.
 
 **Verified** means a command, a test or a person's own look showed it.
 **Inferred** means read from code, worked out, or reported by someone.
