@@ -110,11 +110,11 @@ impl Grid {
             status = rect(x, y, mid, sh);
             events = rect(x, y + sh + GAP, mid, low - sh - GAP);
             let (x, w) = (x + mid + GAP, right - mid - GAP);
-            let ch = (low * 0.52).floor().max(210.0);
+            let ch = (low * 0.56).floor().max(210.0);
             contract = rect(x, y, w, ch);
             ships = rect(x, y + ch + GAP, w, low - ch - GAP);
         } else {
-            let (top, th, low) = (500.0, 92.0, 230.0);
+            let (top, th, low) = (500.0, 92.0, 240.0);
             let half = ((w - GAP) / 2.0).floor();
             personal = rect(0.0, 0.0, w, top);
             ten = tiles(0.0, top + GAP, w, th);
