@@ -3,9 +3,71 @@
 //!
 //! Colours come from the active look, so every look keeps its own accent.
 
+use std::cell::Cell;
+
 use egui::epaint::{Mesh, PathShape, PathStroke, Vertex, WHITE_UV};
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Ui};
 use gc_ui_kit::theme;
+
+thread_local! {
+    static SCALE: Cell<f32> = const { Cell::new(1.0) };
+}
+
+/// How much larger things are drawn than they were designed.
+pub fn scale() -> f32 {
+    SCALE.get()
+}
+
+/// A designed size, at the size the window has room for.
+pub fn px(v: f32) -> f32 {
+    v * SCALE.get()
+}
+
+/// Draws at `k` until dropped, so nothing else in the window grows.
+pub struct Scaled(f32);
+
+impl Scaled {
+    pub fn new(k: f32) -> Scaled {
+        Scaled(SCALE.replace(k))
+    }
+}
+
+impl Drop for Scaled {
+    fn drop(&mut self) {
+        SCALE.set(self.0);
+    }
+}
+
+/// How much a page designed for `design` grows in `room`. Never below its
+/// designed size: a small window scrolls or stacks instead. It moves in steps,
+/// so dragging the window's edge doesn't draw every letter anew each frame.
+pub fn growth(room: egui::Vec2, design: egui::Vec2) -> f32 {
+    let k = (room.x / design.x).min(room.y / design.y);
+    ((k * 20.0 + 0.01).floor() / 20.0).clamp(1.0, 3.0)
+}
+
+/// A button in the kit's type.
+pub fn button(ui: &mut Ui, words: &str) -> egui::Response {
+    let t = caps(12.0, theme::accent_ink());
+    let g = ui.painter().layout_job(t.job(&words.to_uppercase()));
+    let size = g.size() + vec2(px(28.0), px(14.0));
+    let (r, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let (back, ink) = if resp.hovered() {
+        (theme::accent_ink(), opaque(theme::bg()))
+    } else {
+        (inset(), t.color)
+    };
+    let p = ui.painter();
+    let line = Stroke::new(px(1.0), theme::accent());
+    p.rect(r, 0.0, back, line, egui::StrokeKind::Inside);
+    if resp.has_focus() {
+        gc_ui_kit::widgets::focus_ring(p, r);
+    }
+    let at = r.center() - g.size() / 2.0;
+    p.galley_with_override_text_color(at, g, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, words));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
 
 /// The cut corner of a panel.
 const CUT: f32 = 12.0;
@@ -42,8 +104,8 @@ pub fn panel(p: &Painter, r: Rect) {
     let s = r.shrink(0.5);
     let points = vec![
         s.left_top(),
-        pos2(s.right() - CUT, s.top()),
-        pos2(s.right(), s.top() + CUT),
+        pos2(s.right() - px(CUT), s.top()),
+        pos2(s.right(), s.top() + px(CUT)),
         s.right_bottom(),
         s.left_bottom(),
     ];
@@ -51,11 +113,11 @@ pub fn panel(p: &Painter, r: Rect) {
         points,
         closed: true,
         fill: fill(),
-        stroke: PathStroke::new(1.0, edge()),
+        stroke: PathStroke::new(px(1.0), edge()),
     }));
-    let mut top = r.shrink(1.0);
-    top.set_right(r.right() - CUT);
-    top.set_height(r.height().min(70.0));
+    let mut top = r.shrink(px(1.0));
+    top.set_right(r.right() - px(CUT));
+    top.set_height(r.height().min(px(70.0)));
     let glow = light(theme::accent(), 0.045);
     shade(
         p,
@@ -63,11 +125,11 @@ pub fn panel(p: &Painter, r: Rect) {
         [glow, glow, Color32::TRANSPARENT, Color32::TRANSPARENT],
     );
     // The cut corner catches the light.
-    let bright = Stroke::new(1.5, theme::accent_ink());
+    let bright = Stroke::new(px(1.5), theme::accent_ink());
     p.line_segment(
         [
-            pos2(s.right() - CUT, s.top()),
-            pos2(s.right(), s.top() + CUT),
+            pos2(s.right() - px(CUT), s.top()),
+            pos2(s.right(), s.top() + px(CUT)),
         ],
         bright,
     );
@@ -115,9 +177,9 @@ pub struct Type {
 /// Names and sentences.
 pub fn plain(size: f32, color: Color32) -> Type {
     Type {
-        size,
+        size: px(size),
         bold: false,
-        spacing: 0.1,
+        spacing: px(0.1),
         color,
     }
 }
@@ -133,9 +195,9 @@ pub fn strong(size: f32, color: Color32) -> Type {
 /// Small spaced capitals; write the text in capitals.
 pub fn caps(size: f32, color: Color32) -> Type {
     Type {
-        size,
+        size: px(size),
         bold: true,
-        spacing: size * 0.09,
+        spacing: px(size) * 0.09,
         color,
     }
 }
@@ -378,21 +440,21 @@ pub fn icon(p: &Painter, which: Icon, center: Pos2, size: f32, color: Color32) {
 /// A panel's title line: icon and name on the left, `right` on the other
 /// side. Returns what is left of the panel below it.
 pub fn title(ui: &mut Ui, r: Rect, i: Icon, name: &str, right: &str, color: Color32) -> Rect {
-    let y = r.top() + 22.0;
+    let y = r.top() + px(22.0);
     let p = ui.painter();
-    icon(p, i, pos2(r.left() + 22.0, y), 17.0, color);
+    icon(p, i, pos2(r.left() + px(22.0), y), px(17.0), color);
     let t = text(
         p,
-        pos2(r.left() + 38.0, y),
+        pos2(r.left() + px(38.0), y),
         Align2::LEFT_CENTER,
         &name.to_uppercase(),
         caps(17.0, theme::ink_strong()),
     );
-    let room = r.right() - 16.0 - t.right() - 14.0;
-    if !right.is_empty() && room > 30.0 {
+    let room = r.right() - px(16.0) - t.right() - px(14.0);
+    if !right.is_empty() && room > px(30.0) {
         text_in(
             p,
-            pos2(r.right() - 16.0, y),
+            pos2(r.right() - px(16.0), y),
             Align2::RIGHT_CENTER,
             &right.to_uppercase(),
             caps(12.0, theme::dim()),
@@ -401,8 +463,8 @@ pub fn title(ui: &mut Ui, r: Rect, i: Icon, name: &str, right: &str, color: Colo
     }
     label(ui, t, name);
     Rect::from_min_max(
-        pos2(r.left() + 14.0, r.top() + 40.0),
-        r.max - vec2(14.0, 12.0),
+        pos2(r.left() + px(14.0), r.top() + px(40.0)),
+        r.max - vec2(px(14.0), px(12.0)),
     )
 }
 
@@ -432,17 +494,21 @@ pub fn dial(p: &Painter, r: Rect, d: Option<Dial>, color: Color32) {
     let mark = |at: f32| {
         let x = r.left() + at.clamp(0.0, 1.0) * r.width();
         let c = theme::ink_strong();
-        let top = r.top() - 3.0;
+        let top = r.top() - px(3.0);
         p.add(Shape::convex_polygon(
             vec![
-                pos2(x - 4.0, top - 4.0),
-                pos2(x + 4.0, top - 4.0),
-                pos2(x, top + 1.0),
+                pos2(x - px(4.0), top - px(4.0)),
+                pos2(x + px(4.0), top - px(4.0)),
+                pos2(x, top + px(1.0)),
             ],
             c,
             Stroke::NONE,
         ));
-        p.vline(x, (r.top() - 1.0)..=(r.bottom() + 1.0), Stroke::new(2.0, c));
+        p.vline(
+            x,
+            (r.top() - px(1.0))..=(r.bottom() + px(1.0)),
+            Stroke::new(px(2.0), c),
+        );
     };
     match d {
         None | Some(Dial::Level(_)) => {
@@ -451,7 +517,7 @@ pub fn dial(p: &Painter, r: Rect, d: Option<Dial>, color: Color32) {
                 _ => 0.0,
             };
             // Ten steps; the last lit one fills in part.
-            let (n, gap) = (10, 2.0);
+            let (n, gap) = (10, px(2.0));
             let w = (r.width() - gap * (n - 1) as f32) / n as f32;
             for i in 0..n {
                 let x = r.left() + i as f32 * (w + gap);
@@ -503,20 +569,20 @@ pub struct Tile<'a> {
 pub fn tile(ui: &mut Ui, r: Rect, t: &Tile<'_>) {
     let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
     panel(&p, r);
-    let inner = r.shrink2(vec2(11.0, 9.0));
-    let head = pos2(inner.left() + 7.0, inner.top() + 7.0);
-    icon(&p, t.icon, head, 14.0, theme::accent_ink());
+    let inner = r.shrink2(vec2(px(11.0), px(9.0)));
+    let head = pos2(inner.left() + px(7.0), inner.top() + px(7.0));
+    icon(&p, t.icon, head, px(14.0), theme::accent_ink());
     text_in(
         &p,
-        head + vec2(13.0, 0.0),
+        head + vec2(px(13.0), 0.0),
         Align2::LEFT_CENTER,
         &t.name.to_uppercase(),
         caps(11.5, theme::muted()),
-        (inner.width() - 22.0, 1),
+        (inner.width() - px(22.0), 1),
     );
     let mid = pos2(
         inner.left(),
-        (inner.top() + 14.0 + inner.bottom() - 9.0) / 2.0,
+        (inner.top() + px(14.0) + inner.bottom() - px(9.0)) / 2.0,
     );
     let known = t.value.is_some();
     let value = t.value.as_deref().unwrap_or("—");
@@ -529,7 +595,7 @@ pub fn tile(ui: &mut Ui, r: Rect, t: &Tile<'_>) {
     let size = if words {
         19.0
     } else {
-        (r.height() * 0.32).clamp(24.0, 34.0)
+        (r.height() / px(1.0) * 0.32).clamp(24.0, 34.0)
     };
     let v = text_in(
         &p,
@@ -542,7 +608,7 @@ pub fn tile(ui: &mut Ui, r: Rect, t: &Tile<'_>) {
     if known && !t.unit.is_empty() {
         text(
             &p,
-            pos2(v.right() + 4.0, v.bottom() - size * 0.24),
+            pos2(v.right() + px(4.0), v.bottom() - px(size) * 0.24),
             Align2::LEFT_BOTTOM,
             t.unit,
             plain(12.5, theme::dim()),
@@ -559,7 +625,7 @@ pub fn tile(ui: &mut Ui, r: Rect, t: &Tile<'_>) {
         );
     } else {
         let bar = Rect::from_min_max(
-            pos2(inner.left(), inner.bottom() - 5.0),
+            pos2(inner.left(), inner.bottom() - px(5.0)),
             inner.right_bottom(),
         );
         dial(&p, bar, t.dial, t.color.unwrap_or(theme::success()));
@@ -583,10 +649,13 @@ pub fn ring(p: &Painter, center: Pos2, radius: f32, value: Option<f32>, color: C
             })
             .collect()
     };
-    p.circle_stroke(center, radius, Stroke::new(5.0, inset()));
+    p.circle_stroke(center, radius, Stroke::new(px(5.0), inset()));
     if let Some(v) = value.map(|v| v.clamp(0.0, 1.0)).filter(|v| *v > 0.0) {
-        p.add(Shape::line(arc(v), Stroke::new(10.0, light(color, 0.12))));
-        p.add(Shape::line(arc(v), Stroke::new(5.0, color)));
+        p.add(Shape::line(
+            arc(v),
+            Stroke::new(px(10.0), light(color, 0.12)),
+        ));
+        p.add(Shape::line(arc(v), Stroke::new(px(5.0), color)));
     }
 }
 
@@ -603,7 +672,7 @@ fn beat(t: f32) -> f32 {
 pub fn heart_line(p: &Painter, r: Rect, bpm: f32, time: f64, color: Color32) {
     let base = r.center().y + r.height() * 0.18;
     if bpm <= 0.0 {
-        p.hline(r.x_range(), base, Stroke::new(1.5, theme::faint()));
+        p.hline(r.x_range(), base, Stroke::new(px(1.5), theme::faint()));
         return;
     }
     // The newest moment is on the right; 2.6 seconds are in view.
@@ -619,7 +688,7 @@ pub fn heart_line(p: &Painter, r: Rect, bpm: f32, time: f64, color: Color32) {
     // Fades in from the left.
     let fade = |a: f32| {
         let (left, w, c) = (r.left(), r.width(), color);
-        PathStroke::new_uv(if a < 1.0 { 5.0 } else { 1.6 }, move |_, at: Pos2| {
+        PathStroke::new_uv(px(if a < 1.0 { 5.0 } else { 1.6 }), move |_, at: Pos2| {
             let k = ((at.x - left) / w).clamp(0.0, 1.0);
             light(c, a * (0.1 + 0.9 * k))
         })
@@ -652,5 +721,20 @@ mod tests {
         assert!(top.clone().fold(0.0, f32::max) > 0.8);
         assert!(top.filter(|v| *v > 0.5).count() < 60);
         assert!((beat(0.0) - beat(1.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn it_grows_with_the_window_but_never_shrinks() {
+        let design = vec2(1216.0, 700.0);
+        assert_eq!(growth(vec2(700.0, 400.0), design), 1.0);
+        assert_eq!(growth(design, design), 1.0);
+        assert_eq!(growth(design * 2.0, design), 2.0);
+        // The tighter side decides, so nothing gets cut off.
+        assert_eq!(growth(vec2(4000.0, 700.0), design), 1.0);
+        {
+            let _k = Scaled::new(1.5);
+            assert_eq!((px(10.0), plain(12.0, Color32::WHITE).size), (15.0, 18.0));
+        }
+        assert_eq!(px(10.0), 10.0);
     }
 }

@@ -682,21 +682,7 @@ fn strip(ui: &mut Ui, rect: Rect, s: &Snapshot, active: &[gc_telemetry::AlertKin
         .map(|k| crate::cockpit_alerts::color(k.severity()));
     let edge = worst.map_or(theme::hairline(), |c| Stroke::new(1.0, c));
     widgets::fx::surface(ui.painter(), rect, theme::controls(), edge);
-    strip_words(ui, rect, s, active);
-}
-
-/// What the bottom line says, without its box.
-fn strip_words(ui: &mut Ui, rect: Rect, s: &Snapshot, active: &[gc_telemetry::AlertKind]) {
-    let mut net = Vec::new();
-    if let Some(f) = s.server_fps {
-        net.push(format!("Server {f:.0} fps"));
-    }
-    if let Some(p) = s.ping_ms {
-        net.push(format!("Ping {p:.0} ms"));
-    }
-    if let Some(f) = s.client_fps {
-        net.push(format!("Game {f:.0} fps"));
-    }
+    let net = net_words(s);
     ui.scope_builder(
         egui::UiBuilder::new()
             .id_salt("gc-cockpit-strip")
@@ -705,7 +691,7 @@ fn strip_words(ui: &mut Ui, rect: Rect, s: &Snapshot, active: &[gc_telemetry::Al
         |ui| {
             ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             if !net.is_empty() {
-                note(ui, &net.join("  ·  "));
+                note(ui, &net);
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if active.is_empty() {
@@ -717,6 +703,21 @@ fn strip_words(ui: &mut Ui, rect: Rect, s: &Snapshot, active: &[gc_telemetry::Al
             });
         },
     );
+}
+
+/// Frame rates and ping, as far as the game reports them.
+fn net_words(s: &Snapshot) -> String {
+    let mut net = Vec::new();
+    if let Some(f) = s.server_fps {
+        net.push(format!("Server {f:.0} fps"));
+    }
+    if let Some(p) = s.ping_ms {
+        net.push(format!("Ping {p:.0} ms"));
+    }
+    if let Some(f) = s.client_fps {
+        net.push(format!("Game {f:.0} fps"));
+    }
+    net.join("  ·  ")
 }
 
 fn header(ui: &mut Ui, s: &Snapshot) {

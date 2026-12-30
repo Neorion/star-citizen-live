@@ -323,6 +323,14 @@ fn main() -> eframe::Result {
                 [1900.0, 1000.0],
             ),
             sized(
+                live(shot("huge", &full, holo, Mouse::Away), false),
+                [2560.0, 1360.0],
+            ),
+            sized(
+                shot("large-off", &full, holo, Mouse::Away),
+                [1900.0, 1000.0],
+            ),
+            sized(
                 live(shot("narrow", &full, holo, Mouse::Away), false),
                 [860.0, 1000.0],
             ),

@@ -60,6 +60,10 @@ Short on purpose. Checked facts, with how each was checked, are in
     `figure3d.rs` and `figure3d/*.frag` (light and fine detail),
     `rust/tools/figure/make_figure.py` (new model; the file grew from 6.8 to
     9.8 MB).
+  - **It grows with the window** (Neo: "Yes, grow with window"): text, icons,
+    panels and gaps share one factor, set by the tighter side of the window
+    (designed at 1216 x 700, never smaller than that, in steps of 5 %). Sizes
+    go through `px()` in `cockpit_look.rs`. Flight and the rest do not grow yet.
   - The heart line is drawn from the heart rate; the game sends no trace. The
     calm, raised and high limits (100 and 140) are ours.
   - `TelemetryHub::fixed` shows made-up readings, for pictures and tests only.
@@ -69,7 +73,7 @@ Short on purpose. Checked facts, with how each was checked, are in
   - Checks on Neo's PC, with the game running: format and lint pass, and all
     tests pass except `perf_mode_writes_a_report_without_a_window` (always fails
     here). Two voice tests in `mesh.rs` and one server test each failed once
-    under load; the server test passed alone, the voice tests one at a time.
+    under load that day, and passed in the full run on the final code.
   - **Not verified:** live readings from the game, and memory use.
 - **Earlier the same day: the first On Foot page** (Neo: "Build On Foot page"), package 1
   of `rust/docs/cockpit-parity-plan.md`. Pushed on 2026-12-29 at Neo's word

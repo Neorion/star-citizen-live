@@ -11,13 +11,15 @@ use egui::{pos2, vec2, Align2, Color32, Rect, RichText, Sense, Stroke, Ui};
 use gc_insights::gear::{ago, item_name, Outfit, Slot, Weight};
 use gc_telemetry::{AlertKind, ContractInfo, Event, Severity, Snapshot, Status, Vitals};
 use gc_travel::ships::{place_text, Fate, ShipSpot};
-use gc_ui_kit::{theme, widgets};
+use gc_ui_kit::theme;
 use std::time::{Duration, Instant};
 
-use super::cockpit_look::{self as look, caps, plain, strong, Dial, Icon, Tile};
-use super::{duration, level_color, strip_words, GAP, STRIP_H, WIDE};
+use super::cockpit_look::{self as look, caps, plain, px, strong, Dial, Icon, Tile};
+use super::{advice, duration, level_color, net_words, GAP, STRIP_H, WIDE};
 use crate::figure3d::{floor_ring, Figure, Part, Stage, View};
 
+/// The page the sizes here are drawn for. A larger one grows them all.
+const DESIGN: egui::Vec2 = vec2(1216.0, 700.0);
 /// The least the main rows get; a shorter window scrolls.
 const MAIN_MIN_H: f32 = 520.0;
 /// The personal panel's lines above and below the figure.
@@ -134,6 +136,21 @@ impl Grid {
             strip: rect(0.0, main + GAP, w, STRIP_H),
         }
     }
+
+    /// The same page `k` times as large, on whole points so lines stay sharp.
+    fn scaled(self, k: f32) -> Grid {
+        let big = |r: Rect| Rect::from_min_max((r.min * k).round(), (r.max * k).round());
+        Grid {
+            height: (self.height * k).round(),
+            personal: big(self.personal),
+            tiles: self.tiles.map(big),
+            status: big(self.status),
+            events: big(self.events),
+            contract: big(self.contract),
+            ships: big(self.ships),
+            strip: big(self.strip),
+        }
+    }
 }
 
 /// How far heavier plates stand out from the body, in metres.
@@ -208,8 +225,12 @@ impl FootPage {
     /// Draws the page, `height` tall when it fits.
     pub fn show(&mut self, ui: &mut Ui, f: &Foot<'_>, height: f32) -> Asked {
         let mut asked = Asked::default();
-        let grid = Grid::new(ui.available_width(), height);
-        let size = vec2(ui.available_width(), grid.height);
+        let w = ui.available_width();
+        // Everything on the page is drawn `k` times as large as designed.
+        let k = look::growth(vec2(w, height), DESIGN);
+        let _k = look::Scaled::new(k);
+        let grid = Grid::new(w / k, height / k).scaled(k);
+        let size = vec2(w, grid.height);
         let (page, _) = ui.allocate_exact_size(size, Sense::hover());
         let at = |r: Rect| r.translate(page.min.to_vec2());
         // Panels place their own parts. Drawn in a child, they can't move
@@ -228,12 +249,12 @@ impl FootPage {
         let r = at(grid.strip);
         look::panel(ui.painter(), r);
         match f.snap {
-            Some(s) => strip_words(ui, r, s, f.active),
+            Some(s) => strip(ui, r, s, f.active),
             None => {
                 let line = format!("Game telemetry: {}", f.status.line());
                 let t = plain(14.0, theme::muted());
-                let left = r.left_center() + vec2(14.0, 0.0);
-                let room = (r.width() - 28.0, 1);
+                let left = r.left_center() + vec2(px(14.0), 0.0);
+                let room = (r.width() - px(28.0), 1);
                 let said = look::text_in(ui.painter(), left, Align2::LEFT_CENTER, &line, t, room);
                 look::label(ui, said, &line);
             }
@@ -257,15 +278,15 @@ impl FootPage {
         }
         place_line(ui, inner, f);
 
-        let foot = Rect::from_min_max(pos2(inner.left(), inner.bottom() - BODY_H), inner.max);
+        let foot = Rect::from_min_max(pos2(inner.left(), inner.bottom() - px(BODY_H)), inner.max);
         body_line(ui, foot, f.vitals());
         let log = Rect::from_min_max(
-            pos2(inner.left(), foot.top() - LOG_H),
+            pos2(inner.left(), foot.top() - px(LOG_H)),
             pos2(inner.right(), foot.top()),
         );
         let mid = Rect::from_min_max(
-            pos2(inner.left(), inner.top() + PLACE_H),
-            pos2(inner.right(), log.top() - 4.0),
+            pos2(inner.left(), inner.top() + px(PLACE_H)),
+            pos2(inner.right(), log.top() - px(4.0)),
         );
         if let Some(e) = &f.gear_error {
             line_in(ui, log, e, theme::hostile());
@@ -275,10 +296,10 @@ impl FootPage {
 
         // The boxes first: the one under the pointer lights the figure.
         let mut pointed = None;
-        let col = (mid.width() * 0.26).clamp(108.0, 210.0).floor();
+        let col = (mid.width() * 0.26).clamp(px(108.0), px(210.0)).floor();
         let boxes = |x: f32, n: usize, i: usize| {
-            let h = ((mid.height() - 5.0 * (n - 1) as f32) / n as f32).floor();
-            Rect::from_min_size(pos2(x, mid.top() + i as f32 * (h + 5.0)), vec2(col, h))
+            let h = ((mid.height() - px(5.0) * (n - 1) as f32) / n as f32).floor();
+            Rect::from_min_size(pos2(x, mid.top() + i as f32 * (h + px(5.0))), vec2(col, h))
         };
         let worn = Slot::WORN;
         for (i, s) in worn.into_iter().enumerate() {
@@ -307,8 +328,8 @@ impl FootPage {
         }
 
         let stage = Rect::from_min_max(
-            pos2(mid.left() + col + 4.0, mid.top()),
-            pos2(mid.right() - col - 4.0, mid.bottom()),
+            pos2(mid.left() + col + px(4.0), mid.top()),
+            pos2(mid.right() - col - px(4.0), mid.bottom()),
         );
         let health = f.vitals().and_then(|v| v.health);
         let c = health.map_or(accent, |h| level_color(h, 0.5, 0.3));
@@ -320,12 +341,15 @@ impl FootPage {
 
         if let Some(e) = self.stage.error() {
             let said = format!("The 3D figure can't be drawn here: {e}.");
-            line_in(ui, stage.shrink(6.0), &said, theme::warning());
+            line_in(ui, stage.shrink(px(6.0)), &said, theme::warning());
         }
         if f.outfit.is_empty() {
             // Over the figure's feet, which wears nothing yet.
-            let w = stage.width().min(210.0);
-            let r = Rect::from_center_size(stage.center_bottom() - vec2(0.0, 44.0), vec2(w, 80.0));
+            let w = stage.width().min(px(210.0));
+            let r = Rect::from_center_size(
+                stage.center_bottom() - vec2(0.0, px(44.0)),
+                vec2(w, px(80.0)),
+            );
             ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
                 ui.vertical_centered(|ui| {
                     ui.label(
@@ -333,8 +357,7 @@ impl FootPage {
                             .font(plain(13.0, theme::muted()).font())
                             .color(theme::muted()),
                     );
-                    asked.reread =
-                        widgets::secondary_button(ui, "Read the game logs again").clicked();
+                    asked.reread = look::button(ui, "Read the game logs again").clicked();
                 });
             });
         }
@@ -353,12 +376,48 @@ fn moving(ui: &Ui) -> f64 {
 
 /// A small button in the top right corner of a cell.
 pub(super) fn corner_button(ui: &mut Ui, cell: Rect, text: &str) -> bool {
-    let size = vec2(110.0, 22.0);
-    let rect = Rect::from_min_size(cell.right_top() + vec2(-size.x - 8.0, 5.0), size);
-    let b = egui::Button::new(RichText::new(text).small().color(theme::accent_ink()))
+    let small = egui::TextStyle::Small.resolve(ui.style()).size * look::scale();
+    let size = vec2(px(110.0), px(22.0));
+    let rect = Rect::from_min_size(cell.right_top() + vec2(-size.x - px(8.0), px(5.0)), size);
+    let b = egui::Button::new(RichText::new(text).size(small).color(theme::accent_ink()))
         .fill(theme::controls())
         .stroke(theme::hairline());
     ui.put(rect, b).clicked()
+}
+
+/// The bottom line: what needs you now, and how the connection does.
+fn strip(ui: &mut Ui, r: Rect, s: &Snapshot, active: &[AlertKind]) {
+    let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+    let y = r.center().y;
+    let net = net_words(s);
+    let t = plain(14.0, theme::muted());
+    let end = pos2(r.right() - px(14.0), y);
+    let n = look::text(&p, end, Align2::RIGHT_CENTER, &net, t);
+    if !net.is_empty() {
+        look::label(ui, n, &net);
+    }
+    let mut x = r.left() + px(14.0);
+    let left = Align2::LEFT_CENTER;
+    if active.is_empty() {
+        let said = look::text(&p, pos2(x, y), left, "No alerts", t);
+        look::label(ui, said, "No alerts");
+    }
+    // The connection stays readable; alerts beyond it are cut.
+    let p = p.with_clip_rect(r.with_max_x(n.left() - px(10.0)).intersect(p.clip_rect()));
+    for k in active {
+        let c = crate::cockpit_alerts::color(k.severity());
+        let back = p.add(egui::Shape::Noop);
+        let words = advice(*k);
+        let at = pos2(x + px(9.0), y);
+        let said = look::text(&p, at, left, &words.to_uppercase(), caps(11.5, c));
+        let tag = said.expand2(vec2(px(9.0), px(4.0)));
+        let line = Stroke::new(px(1.0), c);
+        let fill = theme::lerp(look::fill(), c, 0.16);
+        let shape = egui::epaint::RectShape::new(tag, 0.0, fill, line, egui::StrokeKind::Inside);
+        p.set(back, shape);
+        look::label(ui, tag, words);
+        x = tag.right() + px(8.0);
+    }
 }
 
 /// One line of words that fills `r`, cut where it ends.
@@ -378,11 +437,17 @@ fn place_line(ui: &mut Ui, r: Rect, f: &Foot<'_>) {
         theme::faint()
     };
     let words = place.unwrap_or_else(|| "Place not reported".to_string());
-    let y = r.top() + 6.0;
-    look::icon(ui.painter(), Icon::Pin, pos2(r.left() + 8.0, y), 15.0, c);
-    let at = pos2(r.left() + 24.0, y);
+    let y = r.top() + px(6.0);
+    look::icon(
+        ui.painter(),
+        Icon::Pin,
+        pos2(r.left() + px(8.0), y),
+        px(15.0),
+        c,
+    );
+    let at = pos2(r.left() + px(24.0), y);
     let t = plain(14.5, c);
-    let room = (r.width() - 28.0, 1);
+    let room = (r.width() - px(28.0), 1);
     let said = look::text_in(ui.painter(), at, Align2::LEFT_CENTER, &words, t, room);
     look::label(ui, said, &words);
 }
@@ -414,30 +479,36 @@ fn log_line(ui: &mut Ui, r: Rect, f: &Foot<'_>) {
 fn body_line(ui: &mut Ui, r: Rect, v: Option<&Vitals>) {
     let health = v.and_then(|v| v.health);
     let c = health.map_or(theme::faint(), |h| level_color(h, 0.5, 0.3));
-    let ring = pos2(r.left() + 36.0, r.center().y + 3.0);
+    let ring = pos2(r.left() + px(36.0), r.center().y + px(3.0));
     let p = ui.painter().clone();
     p.hline(
         r.x_range(),
         r.top(),
-        Stroke::new(1.0, theme::fade(look::edge(), 0.7)),
+        Stroke::new(px(1.0), theme::fade(look::edge(), 0.7)),
     );
-    look::ring(&p, ring, 28.0, health, c);
+    look::ring(&p, ring, px(28.0), health, c);
     let percent = health.map(|h| format!("{:.0}", h * 100.0));
     let number = percent.as_deref().unwrap_or("—");
     let ink = theme::ink_strong();
     let mid = Align2::CENTER_CENTER;
-    look::text(&p, ring - vec2(0.0, 4.0), mid, number, strong(20.0, ink));
-    let under = ring + vec2(0.0, 11.0);
+    look::text(
+        &p,
+        ring - vec2(0.0, px(4.0)),
+        mid,
+        number,
+        strong(20.0, ink),
+    );
+    let under = ring + vec2(0.0, px(11.0));
     look::text(&p, under, mid, "HEALTH", caps(8.5, theme::muted()));
     let said = match &percent {
         Some(n) => format!("Health {n} %"),
         None => "Health not reported".to_string(),
     };
-    let around = Rect::from_center_size(ring, vec2(60.0, 60.0));
+    let around = Rect::from_center_size(ring, vec2(px(60.0), px(60.0)));
     look::label(ui, around, &said);
 
     let bpm = v.map_or(0.0, |v| v.heart_rate);
-    let x = r.left() + 82.0;
+    let x = r.left() + px(82.0);
     // This app's own words for the rate; the game sends the number only.
     let (word, c) = match bpm {
         b if b <= 0.0 => ("Heart rate", theme::faint()),
@@ -446,7 +517,7 @@ fn body_line(ui: &mut Ui, r: Rect, v: Option<&Vitals>) {
         _ => ("Heart rate · high", theme::hostile()),
     };
     let left = Align2::LEFT_CENTER;
-    let top = pos2(x, r.center().y - 12.0);
+    let top = pos2(x, r.center().y - px(12.0));
     let head = look::text(
         &p,
         top,
@@ -461,13 +532,13 @@ fn body_line(ui: &mut Ui, r: Rect, v: Option<&Vitals>) {
     };
     let n = look::text(
         &p,
-        pos2(x, r.center().y + 12.0),
+        pos2(x, r.center().y + px(12.0)),
         left,
         &number,
         strong(27.0, ink),
     );
     if bpm > 0.0 {
-        let unit = pos2(n.right() + 5.0, n.bottom() - 6.0);
+        let unit = pos2(n.right() + px(5.0), n.bottom() - px(6.0));
         look::text(
             &p,
             unit,
@@ -483,10 +554,10 @@ fn body_line(ui: &mut Ui, r: Rect, v: Option<&Vitals>) {
     };
     look::label(ui, head.union(n), &said);
     let trace = Rect::from_min_max(
-        pos2(x + 142.0, r.top() + 10.0),
-        pos2(r.right(), r.bottom() - 2.0),
+        pos2(x + px(142.0), r.top() + px(10.0)),
+        pos2(r.right(), r.bottom() - px(2.0)),
     );
-    if trace.width() > 40.0 {
+    if trace.width() > px(40.0) {
         let time = if bpm > 0.0 { moving(ui) } else { 0.0 };
         look::heart_line(&p, trace, bpm, time, c);
     }
@@ -520,22 +591,22 @@ fn gear_box(ui: &mut Ui, r: Rect, f: &Foot<'_>, s: Slot, name: &str, pointed: &m
         r,
         0.0,
         back,
-        Stroke::new(1.0, line),
+        Stroke::new(px(1.0), line),
         egui::StrokeKind::Inside,
     );
     let side = if lit || held { line } else { theme::accent() };
     if item.is_some() {
-        let bar = Rect::from_min_max(r.min, pos2(r.left() + 2.0, r.bottom()));
+        let bar = Rect::from_min_max(r.min, pos2(r.left() + px(2.0), r.bottom()));
         p.rect_filled(bar, 0.0, side);
     }
-    let x = r.left() + 10.0;
+    let x = r.left() + px(10.0);
     let weight = item.and_then(|i| Weight::of(&i.class));
     // Name and item sit together, in the middle of the box.
-    let two = r.height() >= 56.0;
-    let big = r.height() >= 100.0;
-    let top = r.center().y - if two { 21.0 } else { 15.0 };
+    let two = r.height() >= px(56.0);
+    let big = r.height() >= px(100.0);
+    let top = r.center().y - if two { px(21.0) } else { px(15.0) };
     let head = caps(9.5, if lit { line } else { theme::muted() });
-    let room = (r.width() - 40.0, 1);
+    let room = (r.width() - px(40.0), 1);
     look::text_in(
         &p,
         pos2(x, top),
@@ -546,7 +617,7 @@ fn gear_box(ui: &mut Ui, r: Rect, f: &Foot<'_>, s: Slot, name: &str, pointed: &m
     );
     let Some(item) = item else {
         let t = plain(13.0, theme::faint());
-        look::text(&p, pos2(x, top + 13.0), Align2::LEFT_TOP, "—", t);
+        look::text(&p, pos2(x, top + px(13.0)), Align2::LEFT_TOP, "—", t);
         let said = format!("{name}: none");
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, said.clone()));
         return;
@@ -558,19 +629,26 @@ fn gear_box(ui: &mut Ui, r: Rect, f: &Foot<'_>, s: Slot, name: &str, pointed: &m
             Weight::Heavy => 3,
         };
         for i in 0..3 {
-            let at = pos2(r.right() - 22.0 + i as f32 * 5.0, top + 2.0);
+            let at = pos2(r.right() - px(22.0) + i as f32 * px(5.0), top + px(2.0));
             let c = if i < n {
                 theme::accent_ink()
             } else {
                 look::edge()
             };
-            p.rect_filled(Rect::from_min_size(at, vec2(3.0, 7.0)), 0.0, c);
+            p.rect_filled(Rect::from_min_size(at, vec2(px(3.0), px(7.0))), 0.0, c);
         }
     }
     let full = item_name(&item.class);
     let t = strong(if big { 15.0 } else { 13.0 }, theme::ink_strong());
-    let room = (r.width() - 16.0, if two { 2 } else { 1 });
-    look::text_in(&p, pos2(x, top + 13.0), Align2::LEFT_TOP, &full, t, room);
+    let room = (r.width() - px(16.0), if two { 2 } else { 1 });
+    look::text_in(
+        &p,
+        pos2(x, top + px(13.0)),
+        Align2::LEFT_TOP,
+        &full,
+        t,
+        room,
+    );
     let tag = if held && !hand {
         Some("in hand")
     } else {
@@ -720,13 +798,13 @@ fn status(ui: &mut Ui, r: Rect, f: &Foot<'_>) -> bool {
     let Some(s) = f.snap else {
         let mut asked = false;
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-            ui.spacing_mut().item_spacing.y = 7.0;
+            ui.spacing_mut().item_spacing.y = px(7.0);
             words(
                 ui,
                 "Your body, the air, your contract and what happens come from the game.",
                 plain(14.0, theme::muted()),
             );
-            asked = widgets::secondary_button(ui, "Game telemetry settings").clicked();
+            asked = look::button(ui, "Game telemetry settings").clicked();
         });
         return asked;
     };
@@ -740,15 +818,15 @@ fn status(ui: &mut Ui, r: Rect, f: &Foot<'_>) -> bool {
         Some(_) => ("Overdose", theme::hostile()),
         None => ("—", theme::faint()),
     };
-    let y = inner.top() + 10.0;
+    let y = inner.top() + px(10.0);
     pair(ui, &p, inner.x_range(), y, "Drink and drugs", word, c);
     let bar = Rect::from_min_size(
-        pos2(inner.left(), y + 15.0),
-        vec2((inner.width() - 6.0) / 3.0, 6.0),
+        pos2(inner.left(), y + px(15.0)),
+        vec2((inner.width() - px(6.0)) / 3.0, px(6.0)),
     );
     for i in 0..3 {
         let on = high.is_some_and(|h| i < h);
-        let step = bar.translate(vec2(i as f32 * (bar.width() + 3.0), 0.0));
+        let step = bar.translate(vec2(i as f32 * (bar.width() + px(3.0)), 0.0));
         p.rect_filled(step, 0.0, if on { c } else { look::edge() });
     }
 
@@ -773,19 +851,23 @@ fn status(ui: &mut Ui, r: Rect, f: &Foot<'_>) -> bool {
         ("Seat", known(seat)),
         ("Game", known(Some(menu.to_string()))),
     ];
-    let half = (inner.width() - 20.0) / 2.0;
-    let first = bar.bottom() + 20.0;
-    let step = ((inner.bottom() - first) / 2.0).clamp(24.0, 36.0);
+    let half = (inner.width() - px(20.0)) / 2.0;
+    let first = bar.bottom() + px(20.0);
+    let step = ((inner.bottom() - first) / 2.0).clamp(px(24.0), px(36.0));
     for (i, (name, (value, c))) in rows.iter().enumerate() {
-        let x = inner.left() + (i % 2) as f32 * (half + 20.0);
+        let x = inner.left() + (i % 2) as f32 * (half + px(20.0));
         let y = first + (i / 2) as f32 * step;
         pair(ui, &p, egui::Rangef::new(x, x + half), y, name, value, *c);
-        p.hline(x..=(x + half), y + 13.0, Stroke::new(1.0, look::edge()));
+        p.hline(
+            x..=(x + half),
+            y + px(13.0),
+            Stroke::new(px(1.0), look::edge()),
+        );
     }
     // Aboard someone's ship in quantum: where it goes, if there is room.
     if let Some(q) = &s.quantum {
         let y = first + 2.0 * step;
-        if y + 8.0 < r.bottom() {
+        if y + px(8.0) < r.bottom() {
             let to = q.destination.as_deref().unwrap_or("quantum");
             let eta = q
                 .eta_seconds
@@ -811,7 +893,7 @@ fn pair(
     let head = caps(11.5, theme::muted());
     let left = pos2(x.min, y);
     let n = look::text(p, left, Align2::LEFT_CENTER, &name.to_uppercase(), head);
-    let room = ((x.max - n.right() - 10.0).max(20.0), 1);
+    let room = ((x.max - n.right() - px(10.0)).max(px(20.0)), 1);
     let t = strong(17.0, c);
     let v = look::text_in(p, pos2(x.max, y), Align2::RIGHT_CENTER, value, t, room);
     look::label(ui, n.union(v), &format!("{name}: {value}"));
@@ -859,7 +941,7 @@ fn events(ui: &mut Ui, r: Rect, f: &Foot<'_>) {
         egui::ScrollArea::vertical()
             .id_salt("gc-foot-events")
             .auto_shrink([false, false])
-            .show_rows(ui, 25.0, n, |ui, rows| {
+            .show_rows(ui, px(25.0), n, |ui, rows| {
                 for e in &f.events[rows] {
                     event_row(ui, e);
                 }
@@ -868,7 +950,7 @@ fn events(ui: &mut Ui, r: Rect, f: &Foot<'_>) {
 }
 
 fn event_row(ui: &mut Ui, e: &Event) {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 25.0), Sense::hover());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), px(25.0)), Sense::hover());
     let c = match e.severity {
         None => theme::success(),
         Some(Severity::Notice) => theme::accent_ink(),
@@ -877,20 +959,20 @@ fn event_row(ui: &mut Ui, e: &Event) {
     };
     let p = ui.painter();
     let y = r.center().y;
-    p.circle_filled(pos2(r.left() + 5.0, y), 7.0, look::light(c, 0.18));
-    p.circle_filled(pos2(r.left() + 5.0, y), 3.5, c);
+    p.circle_filled(pos2(r.left() + px(5.0), y), px(7.0), look::light(c, 0.18));
+    p.circle_filled(pos2(r.left() + px(5.0), y), px(3.5), c);
     let when = since(e.at);
     let left = Align2::LEFT_CENTER;
     look::text(
         p,
-        pos2(r.left() + 20.0, y),
+        pos2(r.left() + px(20.0), y),
         left,
         &when,
         plain(13.0, theme::dim()),
     );
-    let room = (r.width() - 74.0, 1);
+    let room = (r.width() - px(74.0), 1);
     let t = plain(15.0, theme::ink());
-    look::text_in(p, pos2(r.left() + 68.0, y), left, &e.text, t, room);
+    look::text_in(p, pos2(r.left() + px(68.0), y), left, &e.text, t, room);
     let said = format!("{when}: {}", e.text);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, said.clone()));
 }
@@ -909,30 +991,30 @@ fn ships(ui: &mut Ui, r: Rect, f: &Foot<'_>) {
         return;
     }
     let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-    let row = 40.0;
-    let fit = ((inner.height() + 6.0) / row).floor().max(1.0) as usize;
+    let row = px(43.0);
+    let fit = ((inner.height() + px(6.0)) / row).floor().max(1.0) as usize;
     for (i, s) in f.ships.iter().take(fit).enumerate() {
         let y = inner.top() + i as f32 * row;
-        let (left, room) = (pos2(inner.left(), y + 8.0), inner.width());
+        let (left, room) = (pos2(inner.left(), y + px(8.0)), inner.width());
         let (tag, c) = match s.fate {
             Fate::Left => ("", accent),
             Fate::Stored => ("STORED", theme::muted()),
             Fate::Destroyed => ("DESTROYED", theme::hostile()),
         };
-        let end = pos2(inner.right(), y + 8.0);
+        let end = pos2(inner.right(), y + px(8.0));
         let t = look::text(&p, end, Align2::RIGHT_CENTER, tag, caps(9.5, c));
         let name = strong(15.0, theme::ink_strong());
-        let w = (t.left() - left.x - 8.0, 1);
+        let w = (t.left() - left.x - px(8.0), 1);
         look::text_in(&p, left, Align2::LEFT_CENTER, &s.name, name, w);
         let place = place_text(s, f.now_ms);
-        let at = left + vec2(0.0, 17.0);
+        let at = left + vec2(0.0, px(17.0));
         let t = plain(13.0, theme::muted());
         look::text_in(&p, at, Align2::LEFT_CENTER, &place, t, (room, 1));
         if i + 1 < fit.min(n) {
-            let line = Stroke::new(1.0, theme::fade(look::edge(), 0.7));
-            p.hline(inner.x_range(), y + 32.0, line);
+            let line = Stroke::new(px(1.0), theme::fade(look::edge(), 0.7));
+            p.hline(inner.x_range(), y + px(35.5), line);
         }
-        let all = Rect::from_min_size(pos2(inner.left(), y), vec2(room, row - 8.0));
+        let all = Rect::from_min_size(pos2(inner.left(), y), vec2(room, row - px(8.0)));
         look::label(ui, all, &format!("{}: {place}", s.name));
     }
 }
@@ -957,7 +1039,7 @@ fn contract(ui: &mut Ui, r: Rect, f: &Foot<'_>) {
     };
     let back = ui.painter().add(egui::Shape::Noop);
     let out = ui.scope_builder(
-        egui::UiBuilder::new().max_rect(inner.shrink2(vec2(14.0, 12.0))),
+        egui::UiBuilder::new().max_rect(inner.shrink2(vec2(px(14.0), px(12.0)))),
         |ui| {
             // Long contract text scrolls instead of leaving the card.
             egui::ScrollArea::vertical()
@@ -967,7 +1049,7 @@ fn contract(ui: &mut Ui, r: Rect, f: &Foot<'_>) {
         },
     );
     let mut card = inner;
-    card.set_bottom((out.response.rect.bottom() + 12.0).min(inner.bottom()));
+    card.set_bottom((out.response.rect.bottom() + px(12.0)).min(inner.bottom()));
     let mut m = egui::Mesh::default();
     let (warm, cool) = (theme::lerp(look::inset(), c, 0.13), look::fill());
     for (at, col) in [
@@ -980,8 +1062,8 @@ fn contract(ui: &mut Ui, r: Rect, f: &Foot<'_>) {
     }
     m.add_triangle(0, 1, 2);
     m.add_triangle(0, 2, 3);
-    let bar = Rect::from_min_max(card.min, pos2(card.left() + 3.0, card.bottom()));
-    let line = Stroke::new(1.0, theme::lerp(look::fill(), c, 0.35));
+    let bar = Rect::from_min_max(card.min, pos2(card.left() + px(3.0), card.bottom()));
+    let line = Stroke::new(px(1.0), theme::lerp(look::fill(), c, 0.35));
     ui.painter().set(
         back,
         egui::Shape::Vec(vec![
@@ -994,26 +1076,28 @@ fn contract(ui: &mut Ui, r: Rect, f: &Foot<'_>) {
 
 fn contract_words(ui: &mut Ui, k: &ContractInfo, now_ms: i64) {
     let c = theme::warning();
-    ui.spacing_mut().item_spacing.y = 4.0;
+    ui.spacing_mut().item_spacing.y = px(4.0);
+    // Rows as tall as the large time, so what stands beside it is centred.
+    ui.spacing_mut().interact_size.y = px(29.0);
     words(ui, &k.title, strong(20.0, theme::ink_strong()));
     if let Some(o) = &k.objective {
-        ui.add_space(6.0);
+        ui.add_space(px(6.0));
         words(ui, "DO NOW", caps(11.0, theme::muted()));
         ui.horizontal_top(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-            look::icon(ui.painter(), Icon::Target, r.center(), 18.0, c);
+            let (r, _) = ui.allocate_exact_size(vec2(px(20.0), px(20.0)), Sense::hover());
+            look::icon(ui.painter(), Icon::Target, r.center(), px(18.0), c);
             ui.vertical(|ui| words(ui, o, plain(16.0, theme::ink())));
         });
     }
     if k.objectives_total > 0 {
         let (done, total) = (k.objectives_completed, k.objectives_total);
-        ui.add_space(8.0);
-        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+        ui.add_space(px(8.0));
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), px(6.0)), Sense::hover());
         // One piece per step; many steps share one bar.
         let n = if total <= 12 { total } else { 1 };
-        let w = (r.width() - 3.0 * (n - 1) as f32) / n as f32;
+        let w = (r.width() - px(3.0) * (n - 1) as f32) / n as f32;
         for i in 0..n {
-            let at = pos2(r.left() + i as f32 * (w + 3.0), r.top());
+            let at = pos2(r.left() + i as f32 * (w + px(3.0)), r.top());
             let step = Rect::from_min_size(at, vec2(w, r.height()));
             ui.painter().rect_filled(step, 0.0, look::edge());
             let part = (done as f32 / total as f32 * n as f32 - i as f32).clamp(0.0, 1.0);
@@ -1025,7 +1109,7 @@ fn contract_words(ui: &mut Ui, k: &ContractInfo, now_ms: i64) {
         words(ui, &said, plain(13.5, theme::muted()));
     }
     if let Some(end) = k.ends_at_ms {
-        ui.add_space(8.0);
+        ui.add_space(px(8.0));
         let left = (end - now_ms) as f32 / 1000.0;
         let (value, c) = if left <= 0.0 {
             ("Time is up".to_string(), theme::hostile())
@@ -1035,8 +1119,14 @@ fn contract_words(ui: &mut Ui, k: &ContractInfo, now_ms: i64) {
             (duration(left), theme::ink_strong())
         };
         ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-            look::icon(ui.painter(), Icon::Clock, r.center(), 16.0, theme::muted());
+            let (r, _) = ui.allocate_exact_size(vec2(px(18.0), px(18.0)), Sense::hover());
+            look::icon(
+                ui.painter(),
+                Icon::Clock,
+                r.center(),
+                px(16.0),
+                theme::muted(),
+            );
             words(ui, "TIME LEFT", caps(11.5, theme::muted()));
             words(ui, &value, strong(24.0, c));
         });
@@ -1128,6 +1218,19 @@ pub(super) mod tests {
         }
         // The window opens at 1280 x 820; tabs and top bar take about 90.
         assert!(Grid::new(1240.0, 700.0).height <= 700.0);
+        // Grown, it still fits, fills the width and keeps its cells apart.
+        for size in [
+            vec2(1876.0, 976.0),
+            vec2(2536.0, 1300.0),
+            vec2(3816.0, 2000.0),
+        ] {
+            let k = look::growth(size, DESIGN);
+            assert!(k > 1.3, "{size:?} {k}");
+            let g = Grid::new(size.x / k, size.y / k).scaled(k);
+            assert!(g.height <= size.y + 1.0, "{size:?} {}", g.height);
+            assert!((g.strip.right() - size.x).abs() <= 1.0);
+            assert!(g.contract.top() > g.tiles[9].bottom());
+        }
     }
 
     fn harness(
